@@ -6,6 +6,7 @@ import type { BaseItemDto, GetItemsParams, ItemSortBy, ItemType, QueryResult, So
 import { useApi } from '@/store/auth';
 import { qk } from '@/lib/queryClient';
 import { Chip, PosterGrid, Segmented, SkeletonGrid, StateMessage, type CardShape } from '@/components/media';
+import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import './Library.css';
 
 const PAGE_SIZE = 60;
@@ -123,6 +124,7 @@ export default function Library() {
   });
 
   const flat = useMemo(() => items.data?.pages.flatMap((p) => p.Items) ?? [], [items.data]);
+  useAmbientFromItem(items.isLoading ? undefined : (flat[0] ?? null));
   const total = items.data?.pages[0]?.TotalRecordCount;
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = items;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
@@ -162,7 +164,7 @@ export default function Library() {
           <label className="library__select">
             <span className="jg-visually-hidden">Sort by</span>
             <select
-              className="glass glass--thin"
+              className="glass glass--control"
               value={sortKey}
               onChange={(e) => update({ sort: e.target.value === 'name' ? null : e.target.value, order: null })}
             >
@@ -175,7 +177,7 @@ export default function Library() {
           </label>
           <button
             type="button"
-            className="chip glass glass--thin"
+            className="chip glass glass--control"
             aria-label={order === 'Ascending' ? 'Ascending order, switch to descending' : 'Descending order, switch to ascending'}
             onClick={() => update({ order: order === 'Ascending' ? 'desc' : 'asc' })}
           >
@@ -192,7 +194,7 @@ export default function Library() {
           {genreNames.length ? (
             <label className="library__select">
               <span className="jg-visually-hidden">Genre</span>
-              <select className="glass glass--thin" value={genre} onChange={(e) => update({ genre: e.target.value })}>
+              <select className="glass glass--control" value={genre} onChange={(e) => update({ genre: e.target.value })}>
                 <option value="">All genres</option>
                 {genreNames.map((g) => (
                   <option key={g} value={g}>

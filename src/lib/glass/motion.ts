@@ -25,8 +25,10 @@ function scanAnimations(): void {
   anims = document.getAnimations().filter((a) => {
     const effect = a.effect;
     if (!(effect instanceof KeyframeEffect)) return false;
+    // Only the looping drift animations: never the ambient crossfade transitions.
+    if (typeof CSSAnimation !== 'undefined' && !(a instanceof CSSAnimation)) return false;
     const target = effect.target;
-    return !!target && !!target.closest?.('.orb-layer');
+    return !!target && !!target.closest?.('.orb-layer') && !target.closest?.('.ambient');
   });
   for (const a of anims) if (a.playState === 'running') a.pause();
 }

@@ -9,6 +9,7 @@ import { GlassButton } from '@/components/glass';
 import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { useParallax } from '@/hooks/useParallax';
+import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { cx } from '@/lib/cx';
 import {
   CastRow,
@@ -52,6 +53,7 @@ export default function ItemDetail() {
   const { id = '' } = useParams();
   const api = useApi();
   const item = useQuery({ queryKey: qk.item(id), queryFn: ({ signal }) => api.getItem(id, signal) });
+  useAmbientFromItem(item.data ?? (item.isError ? null : undefined));
 
   if (item.isError) {
     return (
@@ -247,7 +249,7 @@ function Detail({ item }: { item: BaseItemDto }) {
       </div>
 
       <div className="detail__nav">
-        <GlassButton size="sm" icon={<BackIcon width={18} height={18} />} onClick={goBack} aria-label="Back">
+        <GlassButton size="sm" lens icon={<BackIcon width={18} height={18} />} onClick={goBack} aria-label="Back">
           Back
         </GlassButton>
       </div>
@@ -310,7 +312,7 @@ function Detail({ item }: { item: BaseItemDto }) {
         {item.Genres?.length ? (
           <ul className="detail__genres" aria-label="Genres">
             {item.Genres.map((g) => (
-              <li key={g} className="chip glass glass--thin">
+              <li key={g} className="chip glass glass--control">
                 {g}
               </li>
             ))}
@@ -361,7 +363,7 @@ function Detail({ item }: { item: BaseItemDto }) {
                         type="button"
                         role="tab"
                         aria-selected={s.Id === selectedSeasonId}
-                        className={cx('chip', 'glass', 'glass--thin', s.Id === selectedSeasonId && 'is-active')}
+                        className={cx('chip', 'glass', 'glass--control', s.Id === selectedSeasonId && 'is-active')}
                         onClick={() =>
                           setSp(
                             (prev) => {

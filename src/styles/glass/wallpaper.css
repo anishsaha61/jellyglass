@@ -101,3 +101,39 @@
   .orb,
   .orb-layer::before { animation: none; }
 }
+
+/* ---- ambient: the current item's artwork, tiny, scaled up, heavily blurred and dimmed ----
+   One fixed layer; images crossfade with opacity only. The blur is rasterised once per image. */
+:root[data-wallpaper='ambient'] .orb-layer { background: var(--lg-ambient-base); }
+:root[data-wallpaper='ambient'] .orb-layer::before { display: none; }
+.ambient { position: absolute; inset: 0; }
+.ambient__layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--lg-ambient-base);
+  opacity: 0;
+  transition: opacity 1100ms ease;
+}
+.ambient__layer[data-shown] { opacity: 1; }
+.ambient[data-static] .ambient__layer { transition: none; }
+.ambient__img {
+  position: absolute;
+  inset: -18%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(70px) saturate(1.45);
+  opacity: var(--lg-ambient-opacity);
+  transform: translateZ(0);
+}
+.ambient__fallback { position: absolute; inset: 0; background: var(--lg-ambient-fallback); }
+/* Dim (dark) / wash (light) so text over the wallpaper keeps contrast whatever the artwork is. */
+.ambient::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--lg-ambient-overlay);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ambient__layer { transition-duration: 200ms; }
+}

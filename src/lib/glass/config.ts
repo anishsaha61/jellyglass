@@ -2,7 +2,9 @@
 
 export type GlassMode = 'liquid' | 'frosted' | 'solid';
 export type GlassPreference = GlassMode | 'auto';
-export type Wallpaper = 'aurora' | 'accent' | 'plain';
+export type Wallpaper = 'ambient' | 'aurora' | 'accent' | 'plain';
+/** Used when the user has never picked a wallpaper (an explicitly stored value always wins). */
+export const DEFAULT_WALLPAPER: Wallpaper = 'ambient';
 
 /** Optical parameters of one lens (all in CSS px). */
 export interface LensSpec {
@@ -34,14 +36,14 @@ export const LIGHT_DIR = { x: -0.5, y: -0.866 } as const;
  * Values follow the Expenser tuning (bezel / scale / blur), adjusted to the 1.6x rule.
  */
 export const LENS_PRESETS = {
-  tabbar: { bezel: 22, scale: 34, blur: 10 },
-  rail: { bezel: 22, scale: 34, blur: 10 },
+  tabbar: { bezel: 18, scale: 28, blur: 4 },
+  rail: { bezel: 18, scale: 28, blur: 4 },
   bubble: { bezel: 14, scale: 22, blur: 2 },
   fab: { bezel: 16, scale: 26, blur: 4 },
   pill: { bezel: 12, scale: 19, blur: 4 },
   button: { bezel: 12, scale: 19, blur: 4 },
   menu: { bezel: 16, scale: 24, blur: 14 },
-  bar: { bezel: 12, scale: 18, blur: 10 },
+  bar: { bezel: 12, scale: 18, blur: 6 },
   sheet: { bezel: 20, scale: 30, blur: 14 },
   panel: { bezel: 20, scale: 30, blur: 12 },
   toast: { bezel: 12, scale: 19, blur: 8 },

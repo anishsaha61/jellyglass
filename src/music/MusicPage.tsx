@@ -14,6 +14,7 @@ import { useArtwork } from '@/offline/useArtwork';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { MoreGlyph, NoteGlyph, PlayGlyph, ShuffleGlyph } from './icons';
 import { useMusicPlayer } from './useMusicPlayer';
+import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import './music.css';
 
 type Tab = 'albums' | 'artists' | 'playlists' | 'songs';
@@ -246,6 +247,9 @@ export default function MusicPage() {
   const active = tab === 'albums' ? albums : tab === 'artists' ? artists : tab === 'playlists' ? playlists : songs;
   const items = useMemo(() => active.data?.pages.flatMap((p) => p.Items) ?? [], [active.data]);
   const songItems = useMemo(() => songs.data?.pages.flatMap((p) => p.Items) ?? [], [songs.data]);
+
+  const ambientItem = (tab === 'albums' ? recent.data?.[0] : undefined) ?? items[0];
+  useAmbientFromItem(ambientItem ?? (active.isLoading || recent.isLoading || views.isLoading ? undefined : null));
 
   const loadingLibs = views.isLoading;
   const noMusic = !loadingLibs && !views.isError && libs.length === 0 && tab !== 'playlists';

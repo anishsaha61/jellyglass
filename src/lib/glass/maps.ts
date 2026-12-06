@@ -95,8 +95,9 @@ export function buildLensMaps(w: number, h: number, radius: number, bezel: numbe
       // Specular: a thin bright line at the very rim facing the light, weaker counter-light opposite.
       const facing = nx * lx + ny * ly; // LIGHT_DIR points toward the light; outward normals facing it are lit
       const lit = facing > 0 ? facing : -facing * 0.38;
-      const ramp = Math.pow(t, 4);
-      const a = Math.min(1, ramp * lit * 0.55);
+      // Very thin: only the outermost px or two light up (iOS 26 clear glass has a crisp rim, not a glow).
+      const ramp = Math.pow(t, 9);
+      const a = Math.min(1, ramp * lit * 0.5);
       S[i] = 255;
       S[i + 1] = 255;
       S[i + 2] = 255;

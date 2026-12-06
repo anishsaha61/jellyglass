@@ -9,8 +9,9 @@ export interface GlassButtonProps extends ButtonHTMLAttributes<HTMLButtonElement
   /** Optional leading icon node. With no children the button becomes a round icon button (add aria-label). */
   icon?: ReactNode;
   /**
-   * Refraction in liquid mode (true = 'button' preset, or a preset / "bezel/scale/blur").
-   * Default: on for `default` variant, off for primary/ghost. Ignored when nested in another glass surface.
+   * Makes this a real FLOATING glass button (backdrop blur; refraction in liquid mode).
+   * true = 'button' preset, or a preset / "bezel/scale/blur". Default off: buttons are flat translucent
+   * controls (fill + hairline). Use it only for buttons floating over artwork/video.
    */
   lens?: boolean | string;
 }
@@ -24,7 +25,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
     <button
       ref={ref}
       type={type}
-      data-lens={lensAttr(lens ?? variant === 'default', 'button')}
+      data-lens={lensAttr(lens, 'button')}
       className={cx(
         'glass',
         'glass-button',

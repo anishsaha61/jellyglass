@@ -21,7 +21,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cx('segmented', 'glass', 'glass--thin', className)} role="radiogroup" aria-label={label}>
+    <div className={cx('segmented', 'glass', 'glass--control', className)} role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -55,7 +55,7 @@ export function Chip({
   return (
     <button
       type="button"
-      className={cx('chip', 'glass', 'glass--thin', active && 'is-active', className)}
+      className={cx('chip', 'glass', 'glass--control', active && 'is-active', className)}
       aria-pressed={active}
       onClick={onClick}
       {...rest}

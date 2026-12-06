@@ -29,48 +29,57 @@
   --jg-warning: #ffcc66;
   --jg-success: #6bdc9a;
 
-  /* opaque grouped surfaces (content cards, list groups: iOS Settings style) */
-  --jg-surface: #15181f;
-  --jg-surface-2: #1d2029;
-  --jg-surface-hover: #1b1e27;
-  --jg-separator: rgba(255, 255, 255, 0.08);
-  --jg-field-bg: rgba(0, 0, 0, 0.28);
-  --jg-scrim: rgba(3, 4, 8, 0.42);
+  /* opaque grouped surfaces (content cards, list groups: iOS Settings style). Flat, no blur, no gradients.
+     Slightly see-through so the (already heavily blurred) ambient wallpaper tints them a touch. */
+  --jg-surface: rgb(28 28 32 / 0.9);
+  --jg-surface-2: rgb(44 44 50 / 0.92);
+  --jg-surface-hover: rgb(38 38 44 / 0.92);
+  --jg-surface-solid: #1c1c1e;
+  --jg-separator: rgba(255, 255, 255, 0.09);
+  --jg-hairline: rgba(255, 255, 255, 0.1);
+  --jg-fill: rgba(118, 118, 128, 0.24);        /* iOS tertiary fill: flat controls */
+  --jg-fill-hover: rgba(118, 118, 128, 0.32);
+  --jg-fill-on-media: rgba(255, 255, 255, 0.16); /* controls sitting on artwork */
+  --jg-field-bg: rgba(118, 118, 128, 0.2);
+  --jg-scrim: rgba(0, 0, 0, 0.4);
+  --jg-edge: rgba(0, 0, 0, 0.55);             /* scroll-edge fade under floating bars */
 
   /* ---- legacy glass tokens (kept for compatibility; map onto the liquid material) ---- */
   --jg-glass-bg: rgba(255, 255, 255, 0.08);
   --jg-glass-bg-thin: rgba(255, 255, 255, 0.05);
-  --jg-glass-bg-thick: rgba(12, 14, 22, 0.62);
-  --jg-glass-border: rgba(255, 255, 255, 0.14);
-  --jg-glass-blur: 14px;
-  --jg-glass-saturate: 190%;
-  --jg-glass-shadow: 0 2px 8px rgba(0, 0, 0, 0.4), 0 20px 52px rgba(0, 0, 0, 0.55);
+  --jg-glass-bg-thick: rgba(22, 22, 28, 0.6);
+  --jg-glass-border: rgba(255, 255, 255, 0.12);
+  --jg-glass-blur: 12px;
+  --jg-glass-saturate: 180%;
+  --jg-glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 10px 30px rgba(0, 0, 0, 0.32);
 
-  /* ---- liquid glass material ---- */
-  --lg-tint: rgba(12, 14, 22, 0.52);          /* panel fill */
-  --lg-tint-strong: rgba(12, 14, 22, 0.62);   /* menus / sheets with text over busy content */
-  --lg-tint-float: rgba(10, 12, 20, 0.36);    /* floating chrome: clearer */
-  --lg-tint-control: rgba(255, 255, 255, 0.045); /* buttons / chips */
-  --lg-tint-control-hover: rgba(255, 255, 255, 0.08);
-  --lg-tint-button: rgba(26, 30, 42, 0.42);   /* standalone floating buttons / chips */
-  --lg-rim-hi: rgba(255, 255, 255, 0.26);
-  --lg-rim-mid: rgba(255, 255, 255, 0.12);
-  --lg-rim-lo: rgba(255, 255, 255, 0.04);
-  --lg-sheen: rgba(255, 255, 255, 0.035);     /* soft highlight following the pointer */
-  --lg-inner: inset 0 1px 0.5px rgba(255, 255, 255, 0.12), inset 0 -1px 0.5px rgba(255, 255, 255, 0.03),
-    inset 0 0 24px rgba(255, 255, 255, 0.012);
-  --lg-drop-float: 0 2px 8px rgba(0, 0, 0, 0.4), 0 20px 52px rgba(0, 0, 0, 0.55);
-  --lg-drop-control: 0 1px 3px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.26);
-  --lg-blur: 14px;           /* frosted mode */
-  --lg-saturate: 190%;
-  --lg-liquid-blur: 5px;     /* liquid mode: bend first, then only a whisper of frost */
-  --lg-nav-ink: rgba(255, 255, 255, 0.78);
+  /* ---- liquid glass material (iOS 26 "clear") ----
+     Floating chrome only. Very transparent tint, thin bright rim (top-left), faint counter-light
+     (bottom-right), soft drop shadow, tiny inner highlight. */
+  --lg-tint: rgba(22, 22, 28, 0.3);           /* panels with text (mini player, banners) */
+  --lg-tint-strong: rgba(24, 24, 30, 0.62);   /* sheets / menus: lots of text over busy content */
+  --lg-tint-float: rgba(18, 18, 24, 0.16);    /* bars, pills: clearest */
+  --lg-tint-control: rgba(255, 255, 255, 0.07); /* controls inside glass */
+  --lg-tint-control-hover: rgba(255, 255, 255, 0.12);
+  --lg-tint-button: rgba(255, 255, 255, 0.1); /* standalone floating glass buttons */
+  --lg-rim-hi: rgba(255, 255, 255, 0.5);
+  --lg-rim-mid: rgba(255, 255, 255, 0.2);
+  --lg-rim-lo: rgba(255, 255, 255, 0.06);
+  --lg-sheen: rgba(255, 255, 255, 0.05);
+  --lg-inner: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -0.5px 0 rgba(255, 255, 255, 0.05);
+  --lg-drop-float: 0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 28px rgba(0, 0, 0, 0.3);
+  --lg-drop-control: 0 1px 2px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.18);
+  --lg-blur: 10px;           /* frosted mode */
+  --lg-saturate: 180%;
+  --lg-liquid-blur: 3px;     /* liquid mode: bend first, then only a whisper of frost */
+  --lg-nav-ink: rgba(255, 255, 255, 0.86);
   --lg-nav-ink-active: #ffffff;
-  --lg-ink-shadow: 0 0 8px rgba(5, 6, 10, 0.55), 0 1px 2px rgba(5, 6, 10, 0.35); /* bar label contrast */
-  --lg-seg-ink: rgba(255, 255, 255, 0.72);
+  --lg-ink-shadow: 0 0 6px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3); /* bar label contrast */
+  --lg-seg-ink: rgba(255, 255, 255, 0.7);
   --lg-seg-ink-active: #ffffff;
-  --lg-bubble-tint: rgba(255, 255, 255, 0.10);
-  --lg-bubble-rim: rgb(var(--accent-rgb) / 0.55);
+  --lg-bubble-tint: rgba(255, 255, 255, 0.15);
+  --lg-bubble-rim: rgba(255, 255, 255, 0.6);
+  --lg-thumb-tint: rgba(255, 255, 255, 0.16);  /* segmented thumb (clear lens) */
 
   /* wallpaper (aurora) */
   --lg-wall-base: linear-gradient(160deg, #0b0e18 0%, #0a0c13 45%, #06070b 100%);
@@ -80,12 +89,21 @@
   --lg-orb-4: rgb(255 92 170 / 0.3);  /* pink */
   --lg-band: rgb(255 255 255 / 0.035);
   --lg-grain-opacity: 0.045;
+  /* wallpaper (ambient: blurred artwork of the current item) */
+  --lg-ambient-base: #08090d;
+  --lg-ambient-opacity: 0.9;
+  --lg-ambient-overlay: linear-gradient(180deg, rgba(6, 7, 10, 0.38) 0%, rgba(6, 7, 10, 0.5) 55%, rgba(6, 7, 10, 0.66) 100%);
+  --lg-ambient-fallback:
+    radial-gradient(120% 70% at 15% 0%, rgb(var(--accent-rgb) / 0.34), transparent 70%),
+    radial-gradient(90% 60% at 100% 35%, rgb(132 92 255 / 0.2), transparent 70%),
+    radial-gradient(110% 60% at 30% 100%, rgb(38 196 186 / 0.14), transparent 70%);
 
   /* ---- shape & spacing ---- */
   --jg-radius-sm: 10px;
   --jg-radius-md: 16px;
-  --jg-radius-lg: 24px;
-  --jg-radius-xl: 32px;
+  --jg-radius-lg: 22px;
+  --jg-radius-xl: 28px;
+  --jg-radius-group: 18px;  /* iOS inset grouped list */
   --jg-radius-pill: 999px;
   --jg-space-1: 4px;
   --jg-space-2: 8px;
@@ -110,7 +128,7 @@
   --jg-safe-bottom: env(safe-area-inset-bottom, 0px);
   --jg-safe-left: env(safe-area-inset-left, 0px);
   --jg-safe-right: env(safe-area-inset-right, 0px);
-  --jg-tabbar-height: 64px;
+  --jg-tabbar-height: 62px;
   --jg-rail-width: 88px;
 }
 
@@ -132,40 +150,54 @@
     --jg-danger: #d63a3a;
     --jg-warning: #a86b00;
     --jg-success: #1f8a4c;
-    --jg-surface: #ffffff;
-    --jg-surface-2: #f7f7fa;
-    --jg-surface-hover: #fafafc;
-    --jg-separator: rgba(0, 0, 0, 0.08);
-    --jg-field-bg: rgba(255, 255, 255, 0.6);
+    --jg-surface: rgb(255 255 255 / 0.9);
+    --jg-surface-2: rgb(255 255 255 / 0.96);
+    --jg-surface-hover: rgb(250 250 252 / 0.96);
+    --jg-surface-solid: #ffffff;
+    --jg-separator: rgba(60, 60, 67, 0.14);
+    --jg-hairline: rgba(0, 0, 0, 0.08);
+    --jg-fill: rgba(118, 118, 128, 0.12);
+    --jg-fill-hover: rgba(118, 118, 128, 0.18);
+    --jg-fill-on-media: rgba(255, 255, 255, 0.22);
+    --jg-field-bg: rgba(118, 118, 128, 0.12);
     --jg-scrim: rgba(20, 22, 30, 0.22);
+    --jg-edge: rgba(242, 242, 247, 0.7);
     --jg-glass-bg: rgba(255, 255, 255, 0.5);
     --jg-glass-bg-thin: rgba(255, 255, 255, 0.35);
     --jg-glass-bg-thick: rgba(255, 255, 255, 0.66);
     --jg-glass-border: rgba(0, 0, 0, 0.08);
-    --jg-glass-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.14);
+    --jg-glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 10px 30px rgba(0, 0, 0, 0.1);
 
-    --lg-tint: rgba(255, 255, 255, 0.56);
-    --lg-tint-strong: rgba(255, 255, 255, 0.7);
-    --lg-tint-float: rgba(255, 255, 255, 0.42);
+    --lg-tint: rgba(255, 255, 255, 0.42);
+    --lg-tint-strong: rgba(250, 250, 252, 0.74);
+    --lg-tint-float: rgba(255, 255, 255, 0.26);
     --lg-tint-control: rgba(255, 255, 255, 0.4);
     --lg-tint-control-hover: rgba(255, 255, 255, 0.55);
-    --lg-tint-button: rgba(255, 255, 255, 0.5);
-    --lg-rim-hi: rgba(255, 255, 255, 0.98);
-    --lg-rim-mid: rgba(255, 255, 255, 0.62);
-    --lg-rim-lo: rgba(0, 0, 0, 0.07);   /* dark low segment so the edge reads on white */
-    --lg-sheen: rgba(255, 255, 255, 0.35);
-    --lg-inner: inset 0 1px 0.5px rgba(255, 255, 255, 0.85), inset 0 -1px 0.5px rgba(255, 255, 255, 0.4),
-      inset 0 0 24px rgba(255, 255, 255, 0.18);
-    --lg-drop-float: 0 2px 8px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.14);
-    --lg-drop-control: 0 1px 3px rgba(0, 0, 0, 0.08), 0 6px 16px rgba(0, 0, 0, 0.08);
+    --lg-tint-button: rgba(255, 255, 255, 0.42);
+    --lg-rim-hi: rgba(255, 255, 255, 0.95);
+    --lg-rim-mid: rgba(255, 255, 255, 0.6);
+    --lg-rim-lo: rgba(0, 0, 0, 0.05);   /* dark low segment so the edge reads on white */
+    --lg-sheen: rgba(255, 255, 255, 0.3);
+    --lg-inner: inset 0 1px 0 rgba(255, 255, 255, 0.8), inset 0 -0.5px 0 rgba(255, 255, 255, 0.4);
+    --lg-drop-float: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 28px rgba(0, 0, 0, 0.12);
+    --lg-drop-control: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.08);
     --lg-saturate: 170%;
-    --lg-nav-ink: rgba(0, 0, 0, 0.66);
+    --lg-nav-ink: rgba(0, 0, 0, 0.72);
     --lg-nav-ink-active: rgba(0, 0, 0, 0.92);
-    --lg-ink-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+    --lg-ink-shadow: 0 0 6px rgba(255, 255, 255, 0.75);
     --lg-seg-ink: rgba(0, 0, 0, 0.62);
     --lg-seg-ink-active: rgba(0, 0, 0, 0.9);
-    --lg-bubble-tint: rgba(255, 255, 255, 0.55);
-    --lg-bubble-rim: rgb(var(--accent-rgb) / 0.45);
+    --lg-bubble-tint: rgba(255, 255, 255, 0.5);
+    --lg-bubble-rim: rgba(255, 255, 255, 0.95);
+    --lg-thumb-tint: rgba(255, 255, 255, 0.92);
+
+    --lg-ambient-base: #eef0f6;
+    --lg-ambient-opacity: 0.7;
+    --lg-ambient-overlay: linear-gradient(180deg, rgba(242, 242, 247, 0.42) 0%, rgba(242, 242, 247, 0.55) 55%, rgba(242, 242, 247, 0.7) 100%);
+    --lg-ambient-fallback:
+      radial-gradient(120% 70% at 15% 0%, rgb(var(--accent-rgb) / 0.22), transparent 70%),
+      radial-gradient(90% 60% at 100% 35%, rgb(150 110 255 / 0.14), transparent 70%),
+      radial-gradient(110% 60% at 30% 100%, rgb(40 200 190 / 0.12), transparent 70%);
 
     --lg-wall-base: linear-gradient(160deg, #f4f5fb 0%, #eef0f7 50%, #e8eaf3 100%);
     --lg-orb-1: rgb(var(--accent-rgb) / 0.3);

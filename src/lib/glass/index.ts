@@ -4,7 +4,8 @@
 //                                  lighting and wallpaper motion, and follows preference changes.
 //   setGlassPreference(mode|auto)  persisted in localStorage 'jellyglass.glassMode' (absent = auto)
 //   getGlassPreference()
-//   setWallpaper(aurora|accent|plain)  persisted in 'jellyglass.wallpaper'
+//   setWallpaper(ambient|aurora|accent|plain)  persisted in 'jellyglass.wallpaper' (absent = ambient)
+//   setAmbient(url|null)           ambient wallpaper source (see ./ambient)
 //   useGlass(), useLens(ref, spec)     React bindings
 import { applyToDocument, getGlassState, subscribeGlass, watchMediaPreferences } from './prefs';
 import { refreshLenses, startLenses, stopLenses } from './lenses';
@@ -35,6 +36,7 @@ export {
   type LensPreset,
 } from './config';
 export { useGlass, useLens, type UseGlassResult } from './react';
+export { setAmbient, getAmbient, useAmbient } from './ambient';
 
 let initialised = false;
 let lastMode: string | null = null;

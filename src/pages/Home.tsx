@@ -1,5 +1,5 @@
 // OWNER: pages agent. Home: hero carousel, continue watching, library chips, per-library "Latest" rows.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -17,6 +17,7 @@ import {
 } from '@/components/media';
 import { GearIcon } from '@/components/media/icons';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
+import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import './Home.css';
 
 const LATEST_TYPES = new Set(['movies', 'tvshows', 'music', 'homevideos', 'musicvideos']);
@@ -86,6 +87,10 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resume.data, latest.map((q) => q.dataUpdatedAt).join(','), latestViews, api]);
 
+  const [heroActive, setHeroActive] = useState<BaseItemDto | null>(null);
+  // Ambient wallpaper follows the hero; null (accent fallback) once we know there is no hero.
+  useAmbientFromItem(heroItems.length ? (heroActive ?? heroItems[0]) : resume.isLoading || latest.some((q) => q.isLoading) ? undefined : null);
+
   const online = useOnlineStatus();
   const initialLoading = views.isLoading;
   const heroLoading = resume.isLoading || latest.some((q) => q.isLoading);
@@ -117,13 +122,13 @@ export default function Home() {
           <p className="home__eyebrow jg-muted">Welcome back</p>
           <h1 className="home__title">{userName ?? 'Home'}</h1>
         </div>
-        <Link to="/settings" className="home__settings glass glass--thin" aria-label="Settings">
+        <Link to="/settings" className="home__settings glass glass--control" aria-label="Settings">
           <GearIcon />
         </Link>
       </header>
 
       {heroItems.length ? (
-        <Hero items={heroItems} />
+        <Hero items={heroItems} onActiveChange={setHeroActive} />
       ) : heroLoading ? (
         <Skeleton className="home__hero-skeleton" />
       ) : null}
@@ -136,7 +141,7 @@ export default function Home() {
       ) : views.data?.Items.length ? (
         <nav className="home__chips" aria-label="Libraries">
           {views.data.Items.map((v) => (
-            <Link key={v.Id} to={`/library/${v.Id}`} className="chip glass glass--thin">
+            <Link key={v.Id} to={`/library/${v.Id}`} className="chip glass glass--control">
               {v.Name}
             </Link>
           ))}

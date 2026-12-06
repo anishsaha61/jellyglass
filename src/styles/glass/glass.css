@@ -1,28 +1,50 @@
 /* OWNER: glass design system agent. Liquid glass material + component styles.
    Modes on <html data-glass>:  liquid (refraction, Chromium) | frosted (blur + saturate) | solid (opaque).
    Base rules below ARE the frosted look; liquid adds refraction on [data-lg-lens]; solid strips blur.
-   Rule of thumb: only FLOATING chrome is real glass. Content cards are opaque grouped surfaces. */
+
+   Look: iOS 26 "clear" Liquid Glass. Only FLOATING chrome is real glass (tab bar, mini player, sheets,
+   menus, toasts, player controls, small floating pills). Everything else is flat: opaque grouped
+   surfaces (.glass-card, .jg-group) and flat translucent controls (.glass--control, buttons, chips,
+   segmented track) with a 1px hairline and NO gradient fills and NO backdrop-filter. */
 
 /* ====================================================================== material */
 .glass {
   --lg-fill: var(--lg-tint);
   --lg-drop: var(--lg-drop-float);
   color: var(--jg-text);
-  border: 1px solid transparent;
+  /* Hairline edge all round; the directional specular rim is drawn with inset shadows (top-left bright,
+     bottom-right faint). NOT a border-box gradient: under a translucent tint that gradient shows through
+     the whole surface and reads as brushed grey plastic. */
+  border: 1px solid var(--lg-rim-lo);
   background:
     /* pointer sheen (--lg-x/--lg-y written by JS on fine pointers) */
-    radial-gradient(circle 220px at var(--lg-x, 22%) var(--lg-y, -90%), var(--lg-sheen), transparent 70%) padding-box,
-    /* tint */
-    linear-gradient(var(--lg-fill), var(--lg-fill)) padding-box,
-    /* specular rim: bright where light enters, dim counter-light opposite, dark between */
-    linear-gradient(var(--lg-angle), var(--lg-rim-hi) 0%, var(--lg-rim-lo) 32%, var(--lg-rim-lo) 62%, var(--lg-rim-mid) 100%) border-box;
-  box-shadow: var(--lg-drop), var(--lg-inner);
+    radial-gradient(circle 180px at var(--lg-x, 22%) var(--lg-y, -90%), var(--lg-sheen), transparent 70%),
+    /* tint: flat */
+    linear-gradient(var(--lg-fill), var(--lg-fill));
+  box-shadow:
+    var(--lg-drop),
+    inset 1px 1px 0 -0.5px var(--lg-rim-hi),
+    inset -1px -1px 0 -0.5px var(--lg-rim-mid),
+    var(--lg-inner);
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
 }
 .glass--thin { --lg-fill: var(--lg-tint-float); }
 .glass--regular { --lg-fill: var(--lg-tint); }
 .glass--thick { --lg-fill: var(--lg-tint-strong); }
+
+/* Flat control material: a translucent fill + 1px hairline. No blur (the wallpaper behind is already
+   blurred, so it reads as glass for free), no gradients. Used by chips, selects, small round buttons. */
+.glass.glass--control {
+  background: var(--jg-fill);
+  border: 1px solid var(--jg-hairline);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .glass.glass--control:is(a, button, select):hover { background: var(--jg-fill-hover); }
+}
 
 /* Liquid: bend first, then only a whisper of frost. --lg-refract (url(#lg-N)) and data-lg-lens are
    written together by the engine, so this never applies with an undefined filter. */
@@ -32,10 +54,10 @@
 }
 
 /* Glass inside another glass surface: its backdrop is just that surface's flat fill, so don't blur
-   again (expensive, nothing to show). It keeps the rim/specular CSS only. */
+   again (expensive, nothing to show). */
 :is(.glass, .glass-sheet, .glass-menu) .glass:not([data-lg-lens]):not(.glass-card) {
-  --lg-tint-button: var(--lg-tint-control); /* only controls switch tint; primary/selected keep theirs */
-  --lg-drop-control: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --lg-tint-button: var(--lg-tint-control);
+  --lg-drop-control: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -43,15 +65,19 @@
 /* Solid: opaque surfaces, no blur, no wallpaper. Tints are swapped at the token level so variants
    (primary buttons, selected chips) keep their own fills. */
 html:root[data-glass='solid'] {
-  --lg-tint: var(--jg-surface);
-  --lg-tint-strong: var(--jg-surface);
-  --lg-tint-float: var(--jg-bg-elevated);
+  --lg-tint: var(--jg-surface-solid);
+  --lg-tint-strong: var(--jg-surface-solid);
+  --lg-tint-float: var(--jg-surface-solid);
   --lg-tint-button: var(--jg-surface-2);
   --lg-tint-control: var(--jg-surface-2);
   --lg-tint-control-hover: var(--jg-surface-hover);
-  --lg-bubble-tint: var(--jg-surface-2);
+  --lg-bubble-tint: var(--jg-fill);
   --lg-sheen: transparent;
   --lg-ink-shadow: none;
+  --jg-surface: var(--jg-surface-solid);
+  --lg-rim-hi: var(--jg-hairline);
+  --lg-rim-mid: var(--jg-hairline);
+  --lg-rim-lo: var(--jg-hairline);
 }
 :root[data-glass='solid'] .glass,
 :root[data-glass='solid'] .glass-tabbar__bubble {
@@ -101,15 +127,16 @@ html:root[data-glass='solid'] {
 }
 
 /* ====================================================================== card
-   Default: OPAQUE grouped surface (no backdrop-filter), like iOS Settings. `glass` prop opts in. */
+   Default: OPAQUE grouped surface (no backdrop-filter, no gradient, no border), like iOS Settings.
+   `glass` prop opts in to the real material. */
 .glass-card {
-  border-radius: var(--jg-radius-md);
+  border-radius: var(--jg-radius-group);
   overflow: hidden;
 }
 .glass-card:not(.glass-card--glass) {
   background: var(--jg-surface);
   border: 0;
-  box-shadow: inset 0 0 0 0.5px var(--jg-separator);
+  box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -122,10 +149,11 @@ html:root[data-glass='solid'] {
   .glass-card--interactive:not(.glass-card--glass):hover { background: var(--jg-surface-hover); }
 }
 
-/* ====================================================================== button */
+/* ====================================================================== button
+   default: flat translucent fill + hairline (no blur, no rim gradient).
+   primary: solid accent.  ghost: transparent.
+   With `lens` (GlassButton lens / data-lens) it becomes a real floating glass button. */
 .glass-button {
-  --lg-fill: var(--lg-tint-button);
-  --lg-drop: var(--lg-drop-control);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -143,23 +171,40 @@ html:root[data-glass='solid'] {
   white-space: nowrap;
   text-decoration: none;
 }
+.glass.glass-button:not([data-lens]) {
+  background: var(--jg-fill);
+  border: 1px solid var(--jg-hairline);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.glass.glass-button[data-lens] {
+  --lg-fill: var(--lg-tint-button);
+  --lg-drop: var(--lg-drop-control);
+}
 .glass-button:disabled,
 .glass-button[aria-disabled='true'] { opacity: 0.45; cursor: default; }
 .glass-button__icon { display: inline-flex; line-height: 0; }
 .glass-button__icon > svg { width: 1.25em; height: 1.25em; }
 @media (hover: hover) and (pointer: fine) {
-  .glass-button--default:hover:not(:disabled) { --lg-fill: var(--lg-tint-control-hover); }
+  .glass.glass-button--default:not([data-lens]):hover:not(:disabled) { background: var(--jg-fill-hover); }
+  .glass.glass-button--default[data-lens]:hover:not(:disabled) { --lg-fill: var(--lg-tint-control-hover); }
 }
 
-.glass-button--primary {
-  --lg-fill: rgb(var(--accent-rgb) / 0.92);
-  --lg-rim-hi: rgba(255, 255, 255, 0.6);
-  --lg-rim-mid: rgba(255, 255, 255, 0.25);
-  --lg-rim-lo: rgba(255, 255, 255, 0.08);
-  --lg-drop: 0 2px 6px rgb(var(--accent-rgb) / 0.25), 0 10px 26px rgba(0, 0, 0, 0.3);
+.glass.glass-button.glass-button--primary,
+.glass.glass-button.glass-button--primary[data-lens] {
+  background: rgb(var(--accent-rgb));
+  border: 1px solid transparent;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 4px 14px rgb(var(--accent-rgb) / 0.22);
   color: var(--jg-accent-contrast);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
-.glass-button--ghost {
+@media (hover: hover) and (pointer: fine) {
+  .glass.glass-button--primary:hover:not(:disabled) { filter: brightness(1.06); }
+}
+.glass.glass-button.glass-button--ghost,
+.glass.glass-button.glass-button--ghost[data-lens] {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -167,8 +212,10 @@ html:root[data-glass='solid'] {
   backdrop-filter: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .glass-button--ghost:hover:not(:disabled) { background: var(--lg-tint-control-hover); }
+  .glass.glass-button.glass-button--ghost:hover:not(:disabled) { background: var(--jg-fill); }
 }
+/* Destructive text style (iOS red text button). */
+.glass.glass-button--danger { color: var(--jg-danger); }
 
 .glass-button--sm { min-height: 32px; padding: 5px 12px; font-size: 13px; }
 .glass-button--lg { min-height: 50px; padding: 13px 26px; font-size: 17px; }
@@ -182,8 +229,8 @@ html:root[data-glass='solid'] {
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 2px;
-  padding: 5px;
+  gap: 0;
+  padding: 4px;
   border-radius: var(--jg-radius-pill);
 }
 .glass-tabbar--rail { flex-direction: column; border-radius: 28px; }
@@ -200,12 +247,12 @@ html:root[data-glass='solid'] {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 6px 8px;
+  gap: 1px;
+  padding: 4px 6px;
   border-radius: var(--jg-radius-pill);
   color: var(--lg-nav-ink);
   text-decoration: none;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.01em;
   /* contrast against the LIGHTEST composite behind the clear bar */
@@ -217,7 +264,7 @@ html:root[data-glass='solid'] {
 }
 .glass-tab:active { transform: scale(0.92); transition-duration: 90ms; }
 .glass-tab.active { color: var(--lg-nav-ink-active); }
-.glass-tab__icon { display: block; font-size: 20px; line-height: 1; filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.3)); }
+.glass-tab__icon { display: block; width: 24px; height: 24px; line-height: 1; filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.28)); }
 .glass-tab.active .glass-tab__icon { color: rgb(var(--accent-rgb)); }
 .glass-tab__label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glass-tab:focus-visible { outline-offset: -2px; }
@@ -240,11 +287,9 @@ html:root[data-glass='solid'] {
   height: var(--bubble-h, 0px);
   transform: translate3d(var(--bubble-x, 0px), var(--bubble-y, 0px), 0) scale(var(--bubble-sx, 1), var(--bubble-sy, 1));
   border-radius: var(--jg-radius-pill);
-  border: 1px solid transparent;
-  background:
-    linear-gradient(var(--lg-bubble-tint), var(--lg-bubble-tint)) padding-box,
-    linear-gradient(var(--lg-angle), var(--lg-bubble-rim) 0%, rgba(255, 255, 255, 0.06) 38%, rgba(255, 255, 255, 0.05) 64%, rgb(var(--accent-rgb) / 0.28) 100%) border-box;
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.2), inset 0 0 14px rgba(255, 255, 255, 0.04), 0 2px 10px rgba(0, 0, 0, 0.22);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  background: var(--lg-bubble-tint);
+  box-shadow: inset 1px 1px 0 -0.5px var(--lg-bubble-rim), inset -1px -1px 0 -0.5px rgba(255, 255, 255, 0.28), 0 1px 6px rgba(0, 0, 0, 0.12);
   pointer-events: none;
   opacity: 0;
   /* Only transform/opacity animate: a size transition would rebuild the lens filter every frame. */
@@ -262,8 +307,8 @@ html:root[data-glass='solid'] {
 }
 .glass-tabbar--rail .glass-tabbar__bubble { border-radius: 20px; }
 :root[data-glass='liquid'] .glass-tabbar__bubble[data-lg-lens] {
-  -webkit-backdrop-filter: var(--lg-refract) saturate(170%) brightness(1.1);
-  backdrop-filter: var(--lg-refract) saturate(170%) brightness(1.1);
+  -webkit-backdrop-filter: var(--lg-refract) saturate(160%) brightness(1.16);
+  backdrop-filter: var(--lg-refract) saturate(160%) brightness(1.16);
 }
 @media (prefers-reduced-motion: reduce) {
   .glass-tabbar__bubble { transition: opacity 150ms linear; }
@@ -397,10 +442,8 @@ html:root[data-glass='solid'] {
   padding: 11px 14px;
   border-radius: 14px;
   border: 1px solid transparent;
-  background:
-    linear-gradient(var(--jg-field-bg), var(--jg-field-bg)) padding-box,
-    linear-gradient(var(--lg-angle), var(--lg-rim-lo) 0%, var(--lg-rim-lo) 60%, var(--lg-rim-mid) 100%) border-box;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.22);
+  background: var(--jg-field-bg);
+  box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   color: var(--jg-text);
@@ -411,7 +454,7 @@ html:root[data-glass='solid'] {
 .glass.glass-input__field::placeholder { color: var(--jg-text-tertiary); }
 .glass.glass-input__field:focus {
   border-color: rgb(var(--accent-rgb) / 0.75);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.22), 0 0 0 3px rgb(var(--accent-rgb) / 0.25);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.25);
 }
 .glass-input--error .glass.glass-input__field { border-color: var(--jg-danger); }
 .glass-input__hint { font-size: 12px; color: var(--jg-text-tertiary); padding-left: 2px; }
@@ -505,10 +548,8 @@ html:root[data-glass='solid'] {
   .glass-toast--bottom { bottom: calc(var(--jg-space-5) + var(--jg-miniplayer-height, 0px)); }
 }
 
-/* ====================================================================== chip */
+/* ====================================================================== chip (flat) */
 .glass-chip {
-  --lg-fill: var(--lg-tint-button);
-  --lg-drop: var(--lg-drop-control);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -523,45 +564,65 @@ html:root[data-glass='solid'] {
   user-select: none;
   -webkit-user-select: none;
 }
+.glass.glass-chip:not([data-lens]) {
+  background: var(--jg-fill);
+  border: 1px solid var(--jg-hairline);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.glass.glass-chip[data-lens] { --lg-fill: var(--lg-tint-button); --lg-drop: var(--lg-drop-control); }
 .glass-chip:disabled { opacity: 0.45; cursor: default; }
 .glass-chip__icon { display: inline-flex; line-height: 0; }
 .glass-chip__icon > svg { width: 16px; height: 16px; }
-.glass-chip--selected {
-  --lg-fill: rgb(var(--accent-rgb) / 0.3);
-  --lg-rim-hi: rgb(var(--accent-rgb) / 0.85);
-  --lg-rim-mid: rgb(var(--accent-rgb) / 0.4);
+.glass.glass-chip.glass-chip--selected,
+.glass.glass-chip.glass-chip--selected[data-lens] {
+  background: rgb(var(--accent-rgb));
+  border-color: transparent;
+  color: var(--jg-accent-contrast);
 }
 @media (hover: hover) and (pointer: fine) {
-  .glass-chip:not(.glass-chip--selected):hover:not(:disabled) { --lg-fill: var(--lg-tint-control-hover); }
+  .glass.glass-chip:not(.glass-chip--selected):hover:not(:disabled) { background: var(--jg-fill-hover); }
 }
 
-/* ====================================================================== segmented control */
+/* ====================================================================== segmented control
+   iOS: a flat track with a sliding clear-glass thumb. The track is NOT a glass surface. */
 .glass-segmented {
-  --lg-fill: var(--lg-tint-float);
-  --lg-drop: var(--lg-drop-control);
   position: relative;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  padding: 3px;
+  padding: 2px;
   border-radius: var(--jg-radius-pill);
+}
+.glass.glass-segmented:not([data-lens]) {
+  background: var(--jg-fill);
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .glass-segmented__indicator {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc((100% - 6px) / var(--seg-count, 1));
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / var(--seg-count, 1));
   transform: translateX(calc(100% * var(--seg-index, 0)));
   border-radius: var(--jg-radius-pill);
-  border: 1px solid transparent;
-  background:
-    linear-gradient(var(--lg-bubble-tint), var(--lg-bubble-tint)) padding-box,
-    linear-gradient(var(--lg-angle), rgba(255, 255, 255, 0.4) 0%, rgba(255, 255, 255, 0.06) 40%, rgba(255, 255, 255, 0.05) 65%, rgba(255, 255, 255, 0.18) 100%) border-box;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22), inset 0 1px 0.5px rgba(255, 255, 255, 0.16);
+  border: 0;
+  background: var(--lg-thumb-tint);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 3px 8px rgba(0, 0, 0, 0.1), inset 1px 1px 0 -0.5px rgba(255, 255, 255, 0.45), inset -1px -1px 0 -0.5px rgba(255, 255, 255, 0.16);
   transition: transform 380ms var(--lg-spring-soft);
   pointer-events: none;
 }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .glass-segmented__indicator {
+    background: var(--lg-thumb-tint);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 3px 8px rgba(0, 0, 0, 0.08), inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  }
+}
+:root[data-glass='solid'] .glass-segmented__indicator { background: var(--jg-surface-2); border-color: var(--jg-hairline); }
 .glass-segmented__indicator[hidden] { display: none; }
 .glass-segmented__option {
   position: relative;
@@ -596,7 +657,7 @@ html:root[data-glass='solid'] {
 }
 
 /* ====================================================================== settings picker */
-.glass-settings-picker { display: grid; gap: var(--jg-space-5); }
+.glass-settings-picker { display: grid; gap: var(--jg-space-4); }
 .glass-settings-picker__group { display: grid; gap: var(--jg-space-2); }
 .glass-settings-picker__label { font-size: 13px; font-weight: 600; color: var(--jg-text-secondary); padding-left: 4px; }
 .glass-settings-picker__hint { font-size: 12px; line-height: 1.45; color: var(--jg-text-tertiary); padding-left: 4px; }

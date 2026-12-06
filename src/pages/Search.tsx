@@ -107,7 +107,7 @@ export default function Search() {
           <ul className="search__recent-list">
             {recent.map((r) => (
               <li key={r}>
-                <button type="button" className="chip glass glass--thin" onClick={() => setTerm(r)}>
+                <button type="button" className="chip glass glass--control" onClick={() => setTerm(r)}>
                   {r}
                 </button>
               </li>

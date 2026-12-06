@@ -10,8 +10,43 @@
   padding-top: var(--jg-safe-top);
   padding-left: var(--jg-safe-left);
   padding-right: var(--jg-safe-right);
-  /* leave room for floating tab bar + optional mini player */
-  padding-bottom: calc(var(--jg-tabbar-height) + var(--jg-space-6) + var(--jg-safe-bottom) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
+  /* leave room for floating tab bar + optional mini player + install pill, plus the fade zone, so the
+     last items can scroll fully clear of the chrome */
+  padding-bottom: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + var(--jg-space-6) + var(--jg-space-4) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
+}
+
+/* ---- scroll-edge effect (iOS 26): content softly fades/blurs out under the floating bars instead of
+   being cut. One fixed layer per edge: a light blur masked by a gradient + a gradient tint. */
+.shell::before,
+.shell::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 98; /* below overlay (99) and tab bar (100), above content */
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.shell::after {
+  bottom: 0;
+  height: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + 36px + var(--jg-miniplayer-height, 0px));
+  background: linear-gradient(to top, var(--jg-edge) 0%, var(--jg-edge) 22%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%);
+}
+.shell::before {
+  top: 0;
+  height: calc(var(--jg-safe-top) + 14px);
+  background: linear-gradient(to bottom, var(--jg-edge), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent);
+  mask-image: linear-gradient(to bottom, #000 40%, transparent);
+}
+:root[data-glass='solid'] .shell::before,
+:root[data-glass='solid'] .shell::after {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  --jg-edge: var(--jg-bg);
 }
 
 .shell__tabbar {
@@ -35,6 +70,12 @@
 .shell__overlay:empty { display: none; }
 
 @media (min-width: 900px) {
+  .shell::after { display: none; }
+  .shell:has(.miniplayer)::after {
+    display: block;
+    left: calc(var(--jg-rail-width) + var(--jg-safe-left));
+    height: calc(var(--jg-space-4) + 36px + var(--jg-miniplayer-height, 0px));
+  }
   .shell__main {
     padding-left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));
     padding-bottom: calc(var(--jg-space-5) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));

@@ -1,6 +1,7 @@
 // OWNER: glass design system agent. Glass mode + wallpaper preferences, capability detection,
 // and a tiny external store (read by the useGlass() hook).
 import {
+  DEFAULT_WALLPAPER,
   STORAGE_MODE_KEY,
   STORAGE_WALLPAPER_KEY,
   type GlassMode,
@@ -25,7 +26,7 @@ export interface GlassState {
 const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
 
 const MODES: readonly GlassMode[] = ['liquid', 'frosted', 'solid'];
-const WALLPAPERS: readonly Wallpaper[] = ['aurora', 'accent', 'plain'];
+const WALLPAPERS: readonly Wallpaper[] = ['ambient', 'aurora', 'accent', 'plain'];
 
 function readStorage(key: string): string | null {
   try {
@@ -90,7 +91,7 @@ function readPreference(): GlassPreference {
 }
 function readWallpaper(): Wallpaper {
   const v = readStorage(STORAGE_WALLPAPER_KEY);
-  return v && (WALLPAPERS as readonly string[]).includes(v) ? (v as Wallpaper) : 'aurora';
+  return v && (WALLPAPERS as readonly string[]).includes(v) ? (v as Wallpaper) : DEFAULT_WALLPAPER;
 }
 
 function compute(preference: GlassPreference, wallpaper: Wallpaper): GlassState {

@@ -579,7 +579,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
           <GlassButton variant="ghost" className="vp__iconbtn vp__iconbtn--md" aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => skip(-SKIP_SECONDS)}>
             <Back10Glyph />
           </GlassButton>
-          <GlassButton className="vp__iconbtn vp__iconbtn--lg" aria-label={vs.paused ? 'Play' : 'Pause'} onClick={togglePlay}>
+          <GlassButton lens="fab" className="vp__iconbtn vp__iconbtn--lg" aria-label={vs.paused ? 'Play' : 'Pause'} onClick={togglePlay}>
             {vs.paused ? <PlayGlyph /> : <PauseGlyph />}
           </GlassButton>
           <GlassButton variant="ghost" className="vp__iconbtn vp__iconbtn--md" aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => skip(SKIP_SECONDS)}>

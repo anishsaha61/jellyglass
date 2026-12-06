@@ -254,6 +254,22 @@ on the video player; the update/offline-ready toast sits at the top (offline-rea
 Safe-area insets are exposed as `--jg-safe-top|bottom|left|right`.
 Floating chrome refracts in liquid mode by carrying `data-lens="<preset>"` (tab bar, mini player = `bar`, sheets, ...);
 see `src/lib/glass/config.ts` for presets.
+Scroll edges: `.shell::after` (bottom, under tab bar + mini player) and `.shell::before` (top safe area) are fixed
+layers with a light blur masked by a gradient plus a `--jg-edge` tint, so content fades out under the chrome instead of
+being cut. `.shell__main` bottom padding covers bar gap + tab bar + mini player + install pill + the fade zone.
+
+## Visual language (iOS 26 "clear" Liquid Glass)
+
+- **Real glass only on floating chrome**: tab bar/rail, mini player, sheets, menus, toasts, player controls, sticky
+  library bar, small floating buttons over artwork (`GlassButton lens`). Very transparent tint (`--lg-tint-float`
+  ~.16 dark), light blur, thin directional rim drawn with inset shadows (bright top-left, faint bottom-right).
+  Never put the rim in a `border-box` gradient under a translucent tint: it shows through and looks like grey plastic.
+- **Everything else is flat**: content groups are opaque `--jg-surface` (iOS inset grouped list, radius
+  `--jg-radius-group`, hairline `--jg-separator`, no borders/gradients). Controls are flat translucent fills
+  (`--jg-fill` + `--jg-hairline`): `GlassButton` default, `GlassChip`, the `GlassSegmented` track, and the
+  `.glass.glass--control` class for hand-rolled chips/selects. Primary = solid accent. Segmented thumb = clear
+  `--lg-thumb-tint` lens.
+- Keep `backdrop-filter` surfaces few (a typical screen: tab bar, its bubble, bottom/top edge, maybe mini player).
 
 ## Glass component contracts (`@/components/glass`)
 
@@ -263,21 +279,32 @@ Names and props below are stable; the glass agent may add optional props and new
 | Component | Element / ref | Props (beyond native) |
 |---|---|---|
 | `GlassPanel` | `div` | `variant?: 'thin'\|'regular'\|'thick'` |
-| `GlassButton` | `button` (default `type="button"`) | `variant?: 'default'\|'primary'\|'ghost'`, `size?: 'sm'\|'md'\|'lg'`, `icon?: ReactNode` |
+| `GlassButton` | `button` (default `type="button"`) | `variant?: 'default'\|'primary'\|'ghost'`, `size?: 'sm'\|'md'\|'lg'`, `icon?: ReactNode`, `lens?` (makes it a floating glass button; default flat). Add class `glass-button--danger` for red text |
 | `GlassTabBar` | `nav` (`HTMLElement`) | `orientation?: 'auto'\|'bottom'\|'rail'`; children are tab links with class `glass-tab` (+ `active`) |
 | `GlassCard` | `div` | `interactive?: boolean` |
 | `GlassSlider` | `input[type=range]` | **controlled** `value: number`, `min?`, `max?`, `step?`, `buffered?: number`, `onChange?(value: number)`, `onCommit?(value: number)` |
 | `GlassSheet` | `div[role=dialog]` | `open: boolean`, `onClose?()`, `title?: ReactNode`; renders null when closed |
 | `GlassInput` | ref -> `input`; `className` on wrapper | `label?`, `hint?`, `error?: ReactNode` |
-| `GlassBackdrop` | wallpaper/orb layer (rendered once in `main.tsx`) | |
+| `GlassBackdrop` | wallpaper layer (rendered once in `main.tsx`): ambient artwork or orbs | |
 | `GlassMenu`, `GlassMenuItem`, `GlassMenuSeparator` | popover menu | see file |
 | `GlassToast` | `div` | see file |
 | `GlassChip` | `button` | see file |
 | `GlassSegmented` | radiogroup with sliding indicator | `options`, `value`, `onChange`, `size?`, `disabled?` |
-| `GlassSettingsPicker` | appearance settings (glass mode + wallpaper) | used by `pages/Settings` |
+| `GlassSettingsPicker` | appearance settings (glass mode + wallpaper: Ambient/Aurora/Accent/Plain) | used by `pages/Settings` |
 
 Most glass components also accept `lens?: boolean | string` (refraction preset). Hooks re-exported: `useGlass`,
 `useLens`, `setGlassPreference`, `getGlassPreference`, `setWallpaper`.
+
+### Wallpaper (`<html data-wallpaper>`)
+`ambient` (default when nothing is stored) | `aurora` | `accent` | `plain`; an explicitly stored value always wins.
+Ambient = one fixed layer showing the current item's artwork: a tiny image (`maxWidth` 64) scaled up, `blur(70px)
+saturate(1.45)`, over `--lg-ambient-base` with a `--lg-ambient-overlay` dim (dark) / wash (light) for text contrast.
+Changes crossfade with opacity only (instant on low-memory devices, short under reduced motion); with no artwork it
+shows `--lg-ambient-fallback` (soft accent gradient). Disabled in solid mode.
+- Store: `src/lib/glass/ambient.ts` (zustand): `setAmbient(url | null)`, `getAmbient()`, `useAmbient`.
+- Hook: `src/hooks/useAmbientFromItem.ts`: `useAmbientFromItem(item)` (item = set, `null` = fallback,
+  `undefined` = leave as is while loading). Called by Home (active hero slide via `Hero onActiveChange`), ItemDetail,
+  Library (first item), MusicPage (first recent album / first item). The player does not use it.
 
 Design tokens are CSS variables in `src/styles/glass/tokens.css` (`--jg-*`: colors, glass bg/border/blur,
 radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width`). Use them; don't hardcode.
@@ -291,7 +318,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.rememberServer` | `pages/Login` | remember-server checkbox |
 | `jellyglass.recentSearches` | `pages/Search` | recent search terms |
 | `jellyglass.playbackPrefs` | `hooks/usePlaybackPrefs` / `player/streamPlan` | `{ maxBitrateMbps, preferDirectPlay }` |
-| `jellyglass.glassMode`, `jellyglass.wallpaper` | `lib/glass/prefs` | appearance |
+| `jellyglass.glassMode`, `jellyglass.wallpaper` | `lib/glass/prefs` | appearance (wallpaper: `ambient`\|`aurora`\|`accent`\|`plain`; absent = ambient) |
 | `jellyglass.music.volume` | `music/useMusicPlayer` | volume |
 | `jellyglass.installDismissedAt` | `pwa/useInstallPrompt` | install pill snoozed for 14 days |
 | IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs |

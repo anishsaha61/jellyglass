@@ -1,9 +1,10 @@
 // OWNER: pages agent. Settings: account, sign out, appearance (glass system prefs), playback prefs (localStorage `jellyglass.playbackPrefs`).
+// Layout: iOS inset grouped list (flat opaque groups, hairline separators, no glass on content).
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CLIENT_NAME, CLIENT_VERSION } from '@/api/jellyfin';
 import { useApi, useAuth } from '@/store/auth';
-import { GlassButton, GlassPanel, GlassSettingsPicker, GlassSheet } from '@/components/glass';
+import { GlassButton, GlassSettingsPicker, GlassSheet } from '@/components/glass';
 import { usePlaybackPrefs } from '@/hooks/usePlaybackPrefs';
 import { cx } from '@/lib/cx';
 import './Settings.css';
@@ -33,8 +34,9 @@ function ListPicker<T extends string | number | null>({
   return (
     <>
       <button type="button" className="settings__row settings__row--button" onClick={() => setOpen(true)} aria-haspopup="dialog">
-        <span>{label}</span>
-        <span className="jg-muted settings__value">{current}</span>
+        <span className="settings__label">{label}</span>
+        <span className="settings__value">{current}</span>
+        <Chevron />
       </button>
       <GlassSheet open={open} onClose={() => setOpen(false)} title={title} aria-label={title}>
         <div role="radiogroup" aria-label={title} className="settings__options">
@@ -60,14 +62,30 @@ function ListPicker<T extends string | number | null>({
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Chevron() {
+  return (
+    <svg className="settings__chevron" width="8" height="13" viewBox="0 0 8 13" aria-hidden="true">
+      <path d="M1.5 1.5 6.5 6.5l-5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Section({ title, footer, children }: { title: string; footer?: ReactNode; children: ReactNode }) {
   return (
     <section className="settings__section">
       <h2 className="settings__h2">{title}</h2>
-      <GlassPanel variant="thin" className="settings__panel">
-        {children}
-      </GlassPanel>
+      <div className="settings__group">{children}</div>
+      {footer ? <p className="settings__footer">{footer}</p> : null}
     </section>
+  );
+}
+
+function Fact({ label, children, wrap = false }: { label: string; children: ReactNode; wrap?: boolean }) {
+  return (
+    <div className={cx('settings__row', wrap && 'settings__row--wrap')}>
+      <span className="settings__label">{label}</span>
+      <span className={cx('settings__value', wrap && 'settings__break')}>{children}</span>
+    </div>
   );
 }
 
@@ -110,7 +128,7 @@ export default function Settings() {
       <h1 className="settings__title">Settings</h1>
 
       <Section title="Account">
-        <div className="settings__account">
+        <div className="settings__row settings__account">
           <span className="settings__avatar" aria-hidden="true">
             {avatar ? <img src={avatar} alt="" /> : <span>{(userName ?? '?').slice(0, 1).toUpperCase()}</span>}
           </span>
@@ -119,19 +137,20 @@ export default function Settings() {
             <span className="jg-muted">{isAdmin ? 'Administrator' : 'User'}</span>
           </div>
         </div>
-        <dl className="settings__facts">
-          <dt>Server</dt>
-          <dd>{serverName ?? 'Jellyfin'}</dd>
-          <dt>Version</dt>
-          <dd>{serverVersion ?? 'Unknown'}</dd>
-          <dt>Address</dt>
-          <dd className="settings__break">{serverUrl ?? '-'}</dd>
-        </dl>
-        <GlassButton onClick={() => setConfirm(true)}>Sign out</GlassButton>
+        <Fact label="Server">{serverName ?? 'Jellyfin'}</Fact>
+        <Fact label="Version">{serverVersion ?? 'Unknown'}</Fact>
+        <Fact label="Address" wrap>
+          {serverUrl ?? '-'}
+        </Fact>
+        <button type="button" className="settings__row settings__row--button settings__row--danger" onClick={() => setConfirm(true)}>
+          Sign out
+        </button>
       </Section>
 
       <Section title="Appearance">
-        <GlassSettingsPicker className="settings__appearance" />
+        <div className="settings__row settings__row--stack">
+          <GlassSettingsPicker className="settings__appearance" />
+        </div>
       </Section>
 
       <Section title="Playback">
@@ -143,7 +162,7 @@ export default function Settings() {
           onChange={(v) => setPrefs((p) => ({ ...p, maxBitrateMbps: v }))}
         />
         <label className="settings__row settings__row--toggle">
-          <span>
+          <span className="settings__label">
             Prefer direct play
             <small className="jg-muted settings__hint">Play files without transcoding when your device supports them.</small>
           </span>
@@ -159,20 +178,19 @@ export default function Settings() {
 
       <Section title="Storage">
         <Link to="/downloads" className="settings__row settings__row--button">
-          <span>Downloads</span>
-          <span className="jg-muted settings__value">Manage offline media</span>
+          <span className="settings__label">Downloads</span>
+          <span className="settings__value">Manage offline media</span>
+          <Chevron />
         </Link>
       </Section>
 
       <Section title="About">
-        <dl className="settings__facts">
-          <dt>App</dt>
-          <dd>
-            {CLIENT_NAME} {CLIENT_VERSION}
-          </dd>
-          <dt>Device ID</dt>
-          <dd className="settings__break">{deviceId}</dd>
-        </dl>
+        <Fact label="App">
+          {CLIENT_NAME} {CLIENT_VERSION}
+        </Fact>
+        <Fact label="Device ID" wrap>
+          {deviceId}
+        </Fact>
       </Section>
 
       <GlassSheet open={confirm} onClose={() => !signingOut && setConfirm(false)} title="Sign out?" aria-label="Confirm sign out">
@@ -181,7 +199,7 @@ export default function Settings() {
           <GlassButton onClick={() => setConfirm(false)} disabled={signingOut}>
             Cancel
           </GlassButton>
-          <GlassButton variant="primary" onClick={() => void signOut()} disabled={signingOut}>
+          <GlassButton className="glass-button--danger" onClick={() => void signOut()} disabled={signingOut}>
             {signingOut ? 'Signing out...' : 'Sign out'}
           </GlassButton>
         </div>

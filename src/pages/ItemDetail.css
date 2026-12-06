@@ -38,7 +38,7 @@
 .detail__title { font-size: clamp(26px, 5vw, 42px); letter-spacing: -0.02em; line-height: 1.1; }
 .detail__logo { max-height: 110px; max-width: min(380px, 80%); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.6)); }
 .detail__meta { margin: 0; display: flex; flex-wrap: wrap; gap: var(--jg-space-2); align-items: center; color: var(--jg-text-secondary); font-size: 14px; }
-.detail__badge { border: 1px solid var(--jg-glass-border); border-radius: 6px; padding: 0 6px; font-size: 12px; color: var(--jg-text); }
+.detail__badge { border: 1px solid var(--jg-text-tertiary); border-radius: 6px; padding: 0 6px; font-size: 12px; color: var(--jg-text); }
 .detail__rating { color: var(--jg-warning); }
 .detail__tagline { margin: 0; font-style: italic; color: var(--jg-text-secondary); }
 @media (min-width: 700px) {
@@ -65,3 +65,9 @@
 .detail .row__header, .detail .row__track { padding-left: var(--detail-pad); padding-right: var(--detail-pad); scroll-padding: 0 var(--detail-pad); }
 
 @media (prefers-reduced-motion: reduce) { .detail__backdrop-img { transform: scale(1.02); will-change: auto; } }
+/* Light theme: wash the backdrop toward the light page instead of a dark scrim (dark ink sits below it). */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .detail__backdrop-scrim {
+    background: linear-gradient(180deg, rgba(242, 242, 247, 0) 0%, rgba(242, 242, 247, 0.35) 50%, rgba(242, 242, 247, 0.85) 100%);
+  }
+}

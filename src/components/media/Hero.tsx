@@ -52,7 +52,7 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
               {resumeTicks > 0 ? 'Resume' : 'Play'}
             </GlassButton>
           ) : null}
-          <Link to={`/item/${item.Id}`} tabIndex={active ? 0 : -1} className="glass glass-button glass-button--md hero__more">
+          <Link to={`/item/${item.Id}`} tabIndex={active ? 0 : -1} className="glass glass-button glass-button--md hero__more" data-lens="button">
             <span className="glass-button__icon">
               <InfoIcon width={18} height={18} />
             </span>
@@ -65,7 +65,7 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
   );
 }
 
-export function Hero({ items }: { items: BaseItemDto[] }) {
+export function Hero({ items, onActiveChange }: { items: BaseItemDto[]; onActiveChange?: (item: BaseItemDto | null) => void }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -97,6 +97,11 @@ export function Hero({ items }: { items: BaseItemDto[] }) {
     }, ADVANCE_MS);
     return () => clearInterval(t);
   }, [reduced, paused, count, index, goTo]);
+
+  const active = items[Math.min(index, Math.max(0, count - 1))] ?? null;
+  useEffect(() => {
+    onActiveChange?.(active);
+  }, [active, onActiveChange]);
 
   if (!count) return null;
 

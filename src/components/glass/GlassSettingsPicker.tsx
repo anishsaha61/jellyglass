@@ -14,6 +14,7 @@ const MODE_OPTIONS: ReadonlyArray<{ value: GlassPreference; label: string }> = [
   { value: 'solid', label: 'Solid' },
 ];
 const WALLPAPER_OPTIONS: ReadonlyArray<{ value: Wallpaper; label: string }> = [
+  { value: 'ambient', label: 'Ambient' },
   { value: 'aurora', label: 'Aurora' },
   { value: 'accent', label: 'Accent' },
   { value: 'plain', label: 'Plain' },

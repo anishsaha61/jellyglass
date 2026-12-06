@@ -2,7 +2,7 @@
 import { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
-import { GlassButton, GlassPanel } from '@/components/glass';
+import { GlassButton } from '@/components/glass';
 import { cx } from '@/lib/cx';
 import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
@@ -161,7 +161,7 @@ export default function DownloadsPage() {
         </div>
       ) : null}
 
-      <GlassPanel variant="thin" className="dl-storage">
+      <div className="dl-storage">
         <div className="dl-storage__head">
           <span>{formatBytes(used)} in downloads</span>
           <span className="jg-muted">{quota > 0 ? `${formatBytes(deviceUsed)} of ${formatBytes(quota)} browser storage used` : 'Storage size unknown'}</span>
@@ -173,7 +173,7 @@ export default function DownloadsPage() {
         {storage && !storage.persisted ? (
           <span className="dl-storage__note jg-muted">The browser may clear downloads when the device is low on space. Installing the app helps keep them.</span>
         ) : null}
-      </GlassPanel>
+      </div>
 
       {active.length ? (
         <section aria-label="In progress">
