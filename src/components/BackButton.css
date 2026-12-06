@@ -1,4 +1,6 @@
-/* OWNER: foundation (core). Floating Back chip: always visible, safe-area aware, readable over bright and dark artwork.
+/* OWNER: foundation (core). Floating Back chip: a 44x44 `.glass-float` lens (the tab bar's liquid glass: tokens, rim, sheen,
+   shadow stack, refraction lens, frosted and solid modes all come from styles/glass/navglass.css). Theme-aware like the tab bar.
+   This file only holds placement, size, ink and press feedback.
    z-index: above page content, hero/backdrops, sticky bars (20) and the top scroll edge (98); below the tab bar (200)
    and every sheet/menu/toast (>= 1000). */
 .jg-back {
@@ -12,57 +14,42 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0;
+  box-sizing: border-box;
   display: inline-grid;
   place-items: center;
-  border: 0;
-  border-radius: 50%;
+  border-radius: 999px;
   cursor: pointer;
-  color: #fff;
-  background: rgb(0 0 0 / 0.4);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  backdrop-filter: blur(16px) saturate(160%);
-  /* ring + soft shadow so the chip separates from any artwork */
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.3),
-    inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 2px 6px rgb(0 0 0 / 0.3),
-    0 8px 24px rgb(0 0 0 / 0.28);
+  color: var(--lg-nav-ink); /* the tab bar's inactive ink; accent ink while pressed (active tab styling) */
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 140ms var(--jg-ease, ease), background-color 140ms var(--jg-ease, ease);
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), filter .18s ease-out, color .18s ease-out;
 }
+/* Chevron stays legible over bright and dark artwork: the shared `.glass-float svg` drop shadow plus a tighter halo. */
 .jg-back svg {
   display: block;
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.55));
+  filter: drop-shadow(0 1px 2px #00000099) drop-shadow(0 0 3px #00000066);
 }
-.jg-back:active { transform: scale(0.92); background: rgb(0 0 0 / 0.55); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .jg-back svg { filter: drop-shadow(0 1px 2px #00000040) drop-shadow(0 0 1px #00000026); }
+}
+/* Press gel, as on the tab bar items */
+.jg-back:active {
+  transform: scale(.97);
+  filter: brightness(1.14) saturate(1.1);
+  color: var(--lg-active-ink);
+}
 .jg-back:focus-visible {
   outline: 3px solid var(--jg-accent, #0a84ff);
   outline-offset: 2px;
 }
+:root[data-glass='solid'] .jg-back { color: var(--nb-text-muted); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1); }
+:root[data-glass='solid'] .jg-back:active { filter: none; color: var(--nb-accent); }
+:root[data-glass='solid'] .jg-back svg { filter: none; }
 @media (prefers-reduced-motion: reduce) {
   .jg-back { transition: none; }
   .jg-back:active { transform: none; }
-}
-:root[data-glass='solid'] .jg-back {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: rgb(20 20 26 / 0.85);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) .jg-back {
-    color: rgb(0 0 0 / 0.88);
-    background: rgb(255 255 255 / 0.55);
-    box-shadow:
-      inset 0 0 0 1px rgb(0 0 0 / 0.14),
-      inset 0 1px 0 rgb(255 255 255 / 0.7),
-      0 2px 6px rgb(0 0 0 / 0.14),
-      0 8px 24px rgb(0 0 0 / 0.16);
-  }
-  :root:not([data-theme='dark']) .jg-back svg { filter: drop-shadow(0 1px 1px rgb(255 255 255 / 0.7)); }
-  :root:not([data-theme='dark']) .jg-back:active { background: rgb(255 255 255 / 0.75); }
-  :root:not([data-theme='dark'])[data-glass='solid'] .jg-back { background: rgb(255 255 255 / 0.92); }
 }
 
 /* Desktop: keep it at the top-left of the content area, right of the tab rail. */
