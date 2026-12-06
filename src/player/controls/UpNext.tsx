@@ -4,7 +4,8 @@ import { JellyImg } from '@/components/media/JellyImg';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
-import { GlassButton, GlassPanel } from '@/components/glass';
+import { GlassFloat } from '@/components/glass';
+import { PlayerButton } from './PlayerButton';
 import { NextGlyph } from './icons';
 
 export interface UpNextProps {
@@ -12,9 +13,11 @@ export interface UpNextProps {
   seconds?: number;
   onPlay: () => void;
   onCancel: () => void;
+  /** Lens while true (false = frosted fallback, e.g. while the main controls already hold lenses). */
+  lens?: boolean;
 }
 
-export function UpNext({ next, seconds = 10, onPlay, onCancel }: UpNextProps) {
+export function UpNext({ next, seconds = 10, onPlay, onCancel, lens = true }: UpNextProps) {
   const [left, setLeft] = useState(seconds);
   // Parent re-renders must not restart the countdown: read the callback through a ref.
   const onPlayRef = useRef(onPlay);
@@ -34,21 +37,21 @@ export function UpNext({ next, seconds = 10, onPlay, onCancel }: UpNextProps) {
     next.ParentIndexNumber !== undefined && next.IndexNumber !== undefined ? `S${next.ParentIndexNumber}:E${next.IndexNumber}` : '';
 
   return (
-    <GlassPanel variant="thick" className="vp-upnext" role="dialog" aria-label="Up next" aria-live="polite">
+    <GlassFloat dark active={lens} className="vp-upnext" role="dialog" aria-label="Up next" aria-live="polite">
       {img ? <JellyImg className="vp-upnext__img" src={img} alt="" /> : null}
       <div className="vp-upnext__body">
         <div className="vp-upnext__eyebrow">Up next in {left}s</div>
         <div className="vp-upnext__title">{[se, next.Name].filter(Boolean).join(' · ')}</div>
         <div className="vp-upnext__actions">
-          <GlassButton variant="primary" size="sm" icon={<NextGlyph width={16} height={16} />} onClick={onPlay} autoFocus>
-            Play now
-          </GlassButton>
-          <GlassButton variant="ghost" size="sm" onClick={onCancel}>
+          <PlayerButton accent className="vp-pill" onClick={onPlay} autoFocus>
+            <NextGlyph width={16} height={16} /> Play now
+          </PlayerButton>
+          <PlayerButton bubble className="vp-pill" onClick={onCancel}>
             Cancel
-          </GlassButton>
+          </PlayerButton>
         </div>
       </div>
       <div className="vp-upnext__progress" style={{ ['--vp-upnext-pct' as string]: `${((seconds - left) / seconds) * 100}%` }} />
-    </GlassPanel>
+    </GlassFloat>
   );
 }

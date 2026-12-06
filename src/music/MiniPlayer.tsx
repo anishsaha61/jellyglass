@@ -3,7 +3,7 @@
 // (its height plus a small gap) so the Shell pads page content.
 import { JellyImg } from '@/components/media/JellyImg';
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
-import { GlassPanel } from '@/components/glass';
+import { GlassFloat } from '@/components/glass';
 import { useArtwork } from '@/offline/useArtwork';
 import { NextGlyph, NoteGlyph, PauseGlyph, PlayGlyph } from './icons';
 import { useMusicPlayer } from './useMusicPlayer';
@@ -54,7 +54,7 @@ export function MiniPlayer() {
 
   return (
     <>
-      <GlassPanel ref={ref} variant="thick" lens="bar" className="miniplayer" role="region" aria-label="Mini player">
+      <GlassFloat ref={ref} className="miniplayer" role="region" aria-label="Mini player">
         <button type="button" className="miniplayer__main" onClick={openSheet} aria-label={`Open now playing: ${current.Name ?? 'track'}`}>
           <span className="miniplayer__art">
             {art.src ? <JellyImg src={art.src} alt="" onFail={art.onError} draggable={false} /> : <NoteGlyph width={20} height={20} />}
@@ -64,16 +64,16 @@ export function MiniPlayer() {
             <span className="miniplayer__artist">{artist}</span>
           </span>
         </button>
-        <button type="button" className="music-iconbtn" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
+        <button type="button" className="music-iconbtn glass-orb glass-press glass-bubble glass-bubble--accent" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
           {playing ? <PauseGlyph width={24} height={24} /> : <PlayGlyph width={24} height={24} />}
         </button>
-        <button type="button" className="music-iconbtn" onClick={next} aria-label="Next track">
+        <button type="button" className="music-iconbtn glass-orb glass-press" onClick={next} aria-label="Next track">
           <NextGlyph width={22} height={22} />
         </button>
         <span className="miniplayer__progress" aria-hidden="true">
           <span style={{ width: `${pct}%` }} />
         </span>
-      </GlassPanel>
+      </GlassFloat>
       {everOpened ? (
         <Suspense fallback={null}>
           <NowPlaying open={open} onClose={() => setOpen(false)} />

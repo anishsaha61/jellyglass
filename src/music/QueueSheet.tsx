@@ -100,7 +100,7 @@ export function QueueSheet({ open, onClose }: QueueSheetProps) {
             <button type="button" className="queue__text-btn" onClick={clear} disabled={queue.length <= 1}>
               Clear upcoming
             </button>
-            <button type="button" className="music-iconbtn" onClick={onClose} aria-label="Close queue">
+            <button type="button" className="music-iconbtn glass-float glass-orb glass-press" onClick={onClose} aria-label="Close queue">
               <CloseGlyph width={20} height={20} />
             </button>
           </span>

@@ -25,8 +25,18 @@
 /* ---------- mini player ---------- */
 .miniplayer {
   position: relative; display: flex; align-items: center; gap: var(--jg-space-1);
-  padding: 6px 8px 8px 8px; border-radius: var(--jg-radius-lg); overflow: hidden;
+  padding: 6px 8px 8px 8px; border-radius: 31px; overflow: hidden;
 }
+/* Tab-bar material (navglass.css .glass-float / .glass-orb / .glass-bubble): keep the orb geometry, drop the legacy hover fill. */
+.music-iconbtn.glass-orb { border: 1px solid transparent; border-radius: 50%; background: none; transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), filter .18s ease-out; }
+.music-iconbtn.glass-orb:hover:not(.glass-bubble):not(.glass-float) { background: none; }
+.music-iconbtn.glass-orb.is-on { color: var(--lg-active-ink); }
+.music-iconbtn.glass-orb:active { transform: none; }
+.music-iconbtn.glass-orb.glass-press:active:not(:disabled) { transform: scale(.97); }
+.np__top .music-iconbtn.glass-float { border-radius: 50%; }
+.np__transport.glass-float { border-radius: 999px; padding: 8px 10px; }
+.np__play.glass-orb { width: 68px; height: 68px; color: #fff; background: none; }
+
 .miniplayer__main {
   display: flex; align-items: center; gap: var(--jg-space-3); flex: 1; min-width: 0;
   background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;

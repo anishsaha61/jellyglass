@@ -6,6 +6,7 @@ import '@/styles/glass/glass.css';
 export { GlassPanel, type GlassPanelProps } from './GlassPanel';
 export { GlassButton, type GlassButtonProps } from './GlassButton';
 export { GlassTabBar, type GlassTabBarProps } from './GlassTabBar';
+export { GlassFloat, type GlassFloatProps } from './GlassFloat';
 export { GlassCard, type GlassCardProps } from './GlassCard';
 export { GlassSlider, type GlassSliderProps } from './GlassSlider';
 export { GlassSheet, type GlassSheetProps } from './GlassSheet';

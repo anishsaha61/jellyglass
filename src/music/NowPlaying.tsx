@@ -68,11 +68,11 @@ export default function NowPlaying({ open, onClose }: NowPlayingProps) {
     <>
       <GlassSheet open={open} onClose={queueOpen ? undefined : onClose} className="np" aria-label="Now playing">
         <div className="np__top">
-          <button type="button" className="music-iconbtn" onClick={onClose} aria-label="Close now playing">
+          <button type="button" className="music-iconbtn glass-float glass-orb glass-press" onClick={onClose} aria-label="Close now playing">
             <ChevronDownGlyph width={26} height={26} />
           </button>
           <span className="np__label">{buffering ? 'Buffering...' : 'Now Playing'}</span>
-          <button type="button" className="music-iconbtn" onClick={() => setQueueOpen(true)} aria-label="Open queue">
+          <button type="button" className="music-iconbtn glass-float glass-orb glass-press" onClick={() => setQueueOpen(true)} aria-label="Open queue">
             <QueueGlyph width={24} height={24} />
           </button>
         </div>
@@ -126,22 +126,22 @@ export default function NowPlaying({ open, onClose }: NowPlayingProps) {
           </div>
         </div>
 
-        <div className="np__transport">
-          <button type="button" className={`music-iconbtn${shuffle ? ' is-on' : ''}`} onClick={toggleShuffle} aria-label="Shuffle" aria-pressed={shuffle}>
+        <div className="np__transport glass-float">
+          <button type="button" className={`music-iconbtn glass-orb glass-press${shuffle ? ' is-on is-active glass-bubble' : ''}`} onClick={toggleShuffle} aria-label="Shuffle" aria-pressed={shuffle}>
             <ShuffleGlyph width={22} height={22} />
           </button>
-          <button type="button" className="music-iconbtn music-iconbtn--lg" onClick={prev} aria-label="Previous track">
+          <button type="button" className="music-iconbtn music-iconbtn--lg glass-orb glass-press" onClick={prev} aria-label="Previous track">
             <PrevGlyph width={30} height={30} />
           </button>
-          <button type="button" className="np__play" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
+          <button type="button" className="np__play glass-orb glass-press glass-bubble glass-bubble--accent" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
             {playing ? <PauseGlyph width={34} height={34} /> : <PlayGlyph width={34} height={34} />}
           </button>
-          <button type="button" className="music-iconbtn music-iconbtn--lg" onClick={next} aria-label="Next track">
+          <button type="button" className="music-iconbtn music-iconbtn--lg glass-orb glass-press" onClick={next} aria-label="Next track">
             <NextGlyph width={30} height={30} />
           </button>
           <button
             type="button"
-            className={`music-iconbtn${repeat !== 'off' ? ' is-on' : ''}`}
+            className={`music-iconbtn glass-orb glass-press${repeat !== 'off' ? ' is-on is-active glass-bubble' : ''}`}
             onClick={cycleRepeat}
             aria-label={`Repeat: ${repeat}`}
           >

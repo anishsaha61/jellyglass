@@ -6,7 +6,8 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
-import { GlassButton, GlassPanel, GlassSlider } from '@/components/glass';
+import { GlassButton, GlassFloat, GlassPanel, GlassSlider } from '@/components/glass';
+import { PlayerButton } from './controls/PlayerButton';
 import { cx } from '@/lib/cx';
 import { qk } from '@/lib/queryClient';
 import { formatTicksClock, ticksToSeconds } from '@/lib/time';
@@ -108,9 +109,9 @@ function PlayerLoader({ itemId }: { itemId: string }) {
   return (
     <div className="vp vp--controls">
       <div className="vp__top">
-        <GlassButton variant="ghost" className="vp__iconbtn" aria-label="Back" onClick={goBack}>
+        <PlayerButton float className="vp__iconbtn vp__fab" aria-label="Back" onClick={goBack}>
           <BackGlyph />
-        </GlassButton>
+        </PlayerButton>
       </div>
       {(query.isError || !online) && !query.data && !waitingForDownloads ? (
         <div className="vp__overlay">
@@ -561,15 +562,15 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
 
       {/* Top bar */}
       <div className="vp__top">
-        <GlassButton variant="ghost" className="vp__iconbtn" aria-label="Back" onClick={goBack}>
+        <PlayerButton float active={showControls} className="vp__iconbtn vp__fab" aria-label="Back" onClick={goBack}>
           <BackGlyph />
-        </GlassButton>
+        </PlayerButton>
         <div className="vp__titles">
           <div className="vp__title">{title}</div>
           {subtitle ? <div className="vp__subtitle">{subtitle}</div> : null}
         </div>
         {session.offline ? (
-          <span className="vp__offline-chip" role="status">
+          <span className="vp__offline-chip glass-float glass-float--dark" role="status">
             Playing offline
           </span>
         ) : null}
@@ -577,21 +578,21 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
 
       {/* Center transport */}
       {session.phase === 'ready' && !busy ? (
-        <div className="vp__center">
-          <GlassButton variant="ghost" className="vp__iconbtn vp__iconbtn--md" aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => skip(-SKIP_SECONDS)}>
+        <GlassFloat dark active={showControls} className="vp__center">
+          <PlayerButton bubble className="vp__iconbtn vp__iconbtn--md" aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => skip(-SKIP_SECONDS)}>
             <Back10Glyph />
-          </GlassButton>
-          <GlassButton lens="fab" className="vp__iconbtn vp__iconbtn--lg" aria-label={vs.paused ? 'Play' : 'Pause'} onClick={togglePlay}>
+          </PlayerButton>
+          <PlayerButton accent className="vp__iconbtn vp__iconbtn--lg" aria-label={vs.paused ? 'Play' : 'Pause'} onClick={togglePlay}>
             {vs.paused ? <PlayGlyph /> : <PauseGlyph />}
-          </GlassButton>
-          <GlassButton variant="ghost" className="vp__iconbtn vp__iconbtn--md" aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => skip(SKIP_SECONDS)}>
+          </PlayerButton>
+          <PlayerButton bubble className="vp__iconbtn vp__iconbtn--md" aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => skip(SKIP_SECONDS)}>
             <Fwd10Glyph />
-          </GlassButton>
-        </div>
+          </PlayerButton>
+        </GlassFloat>
       ) : null}
 
       {/* Bottom bar */}
-      <GlassPanel variant="regular" className="vp__bottom">
+      <GlassFloat dark active={showControls} className="vp__bottom">
         <SeekBar
           currentTime={vs.currentTime}
           duration={progressDuration}
@@ -602,20 +603,20 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
         />
         <div className="vp__row">
           <div className="vp__group">
-            <GlassButton variant="ghost" className="vp__iconbtn" aria-label={vs.paused ? 'Play' : 'Pause'} onClick={togglePlay}>
+            <PlayerButton accent className="vp__iconbtn" aria-label={vs.paused ? 'Play' : 'Pause'} onClick={togglePlay}>
               {vs.paused ? <PlayGlyph /> : <PauseGlyph />}
-            </GlassButton>
-            <GlassButton variant="ghost" className="vp__iconbtn vp__hide-sm" aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => skip(-SKIP_SECONDS)}>
+            </PlayerButton>
+            <PlayerButton className="vp__iconbtn vp__hide-sm" aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => skip(-SKIP_SECONDS)}>
               <Back10Glyph />
-            </GlassButton>
-            <GlassButton variant="ghost" className="vp__iconbtn vp__hide-sm" aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => skip(SKIP_SECONDS)}>
+            </PlayerButton>
+            <PlayerButton className="vp__iconbtn vp__hide-sm" aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => skip(SKIP_SECONDS)}>
               <Fwd10Glyph />
-            </GlassButton>
+            </PlayerButton>
             {finePointer ? (
               <div className="vp__volume">
-                <GlassButton variant="ghost" className="vp__iconbtn" aria-label={vs.muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+                <PlayerButton className="vp__iconbtn" aria-label={vs.muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
                   {vs.muted || vs.volume === 0 ? <MuteGlyph /> : <VolumeGlyph />}
-                </GlassButton>
+                </PlayerButton>
                 <GlassSlider
                   className="vp__volume-slider"
                   aria-label="Volume"
@@ -628,52 +629,52 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
               </div>
             ) : null}
             {nextEpisode ? (
-              <GlassButton variant="ghost" className="vp__iconbtn" aria-label="Next episode" title={nextEpisode.Name} onClick={() => playItem(nextEpisode)}>
+              <PlayerButton className="vp__iconbtn" aria-label="Next episode" title={nextEpisode.Name} onClick={() => playItem(nextEpisode)}>
                 <NextGlyph />
-              </GlassButton>
+              </PlayerButton>
             ) : null}
           </div>
           <div className="vp__group vp__group--end">
             {methodLabel ? <span className={cx('vp__badge', session.method === 'Transcode' && 'vp__badge--warn')}>{methodLabel}</span> : null}
-            <GlassButton
-              variant="ghost"
+            <PlayerButton
+              bubble={session.subtitleIndex >= 0}
               className={cx('vp__iconbtn', session.subtitleIndex >= 0 && 'is-active')}
               aria-label="Subtitles"
               onClick={() => setMenu('subtitles')}
               disabled={subs.length === 0}
             >
               <SubtitlesGlyph />
-            </GlassButton>
-            <GlassButton variant="ghost" className="vp__iconbtn" aria-label="Audio track" onClick={() => setMenu('audio')} disabled={audios.length < 2}>
+            </PlayerButton>
+            <PlayerButton className="vp__iconbtn" aria-label="Audio track" onClick={() => setMenu('audio')} disabled={audios.length < 2}>
               <AudioGlyph />
-            </GlassButton>
-            <GlassButton variant="ghost" className="vp__iconbtn" aria-label="Quality" onClick={() => setMenu('quality')}>
+            </PlayerButton>
+            <PlayerButton className="vp__iconbtn" aria-label="Quality" onClick={() => setMenu('quality')}>
               <QualityGlyph />
-            </GlassButton>
-            <GlassButton variant="ghost" className="vp__iconbtn" aria-label="Playback speed" onClick={() => setMenu('speed')}>
+            </PlayerButton>
+            <PlayerButton className="vp__iconbtn" aria-label="Playback speed" onClick={() => setMenu('speed')}>
               <SpeedGlyph />
-            </GlassButton>
+            </PlayerButton>
             {pres.pipSupported ? (
-              <GlassButton variant="ghost" className={cx('vp__iconbtn', pres.isPip && 'is-active')} aria-label="Picture in picture" onClick={() => void pres.togglePip()}>
+              <PlayerButton bubble={pres.isPip} className={cx('vp__iconbtn', pres.isPip && 'is-active')} aria-label="Picture in picture" onClick={() => void pres.togglePip()}>
                 <PipGlyph />
-              </GlassButton>
+              </PlayerButton>
             ) : null}
             {pres.airplayAvailable ? (
-              <GlassButton variant="ghost" className="vp__iconbtn" aria-label="AirPlay" onClick={pres.showAirplay}>
+              <PlayerButton className="vp__iconbtn" aria-label="AirPlay" onClick={pres.showAirplay}>
                 <AirPlayGlyph />
-              </GlassButton>
+              </PlayerButton>
             ) : null}
-            <GlassButton
-              variant="ghost"
+            <PlayerButton
+              
               className="vp__iconbtn"
               aria-label={pres.isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               onClick={() => void pres.toggleFullscreen()}
             >
               {pres.isFullscreen ? <ExitFullscreenGlyph /> : <FullscreenGlyph />}
-            </GlassButton>
+            </PlayerButton>
           </div>
         </div>
-      </GlassPanel>
+      </GlassFloat>
 
       {session.phase === 'error' ? (
         <div className="vp__overlay">
@@ -694,6 +695,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
       {upNext ? (
         <UpNext
           next={upNext}
+          lens={!showControls}
           onPlay={() => playItem(upNext)}
           onCancel={() => {
             setUpNext(null);

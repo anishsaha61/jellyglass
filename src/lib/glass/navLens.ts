@@ -33,6 +33,10 @@ interface LensConfig {
  */
 export const NAV_LENSES: readonly LensConfig[] = [
   { sel: '.bottom-nav', bezel: 22, scale: 36, blur: 10, maxArea: 320000 },
+  // Floating control groups that share the tab bar material (player chrome, mini player, up-next card). One engine, same
+  // maths; sizes follow the same rules (bezel <= 34% of the short side, scale <= 1.6 x bezel, skip < 24px or > maxArea).
+  // Per-surface override: data-nav-lens="bezel/scale/blur/maxArea" (any part may be left empty).
+  { sel: '.glass-float', bezel: 20, scale: 30, blur: 10, maxArea: 200000 },
   // Not lensed on purpose: .nav-pill-indicator sits inside the tab bar's backdrop-filter (a backdrop root),
   // so its backdrop is only the bar's flat fill.
 ];
@@ -261,7 +265,17 @@ function ensureFilter(w: number, h: number, r: number, bezel: number, scale: num
 }
 
 function configFor(el: Element): LensConfig | undefined {
-  return NAV_LENSES.find((l) => el.matches(l.sel));
+  const base = NAV_LENSES.find((l) => el.matches(l.sel));
+  const o = (el as HTMLElement).dataset?.navLens;
+  if (!base || !o) return base;
+  const [bezel, scale, blur, maxArea] = o.split('/').map((v) => (v.trim() === '' ? NaN : Number(v)));
+  return {
+    ...base,
+    ...(Number.isFinite(bezel) ? { bezel: bezel as number } : {}),
+    ...(Number.isFinite(scale) ? { scale: scale as number } : {}),
+    ...(Number.isFinite(blur) ? { blur: blur as number } : {}),
+    ...(Number.isFinite(maxArea) ? { maxArea: maxArea as number } : {}),
+  };
 }
 
 // Sizes come from the ResizeObserver entry (measured after layout): no forced layout.
@@ -334,7 +348,7 @@ export function navLensParams(el: Element | null): NavLensParams | null {
 }
 
 // ---------------------------------------------------------------- pointer sheen (reference initLighting)
-const SHEEN_SURFACES = '.bottom-nav';
+const SHEEN_SURFACES = '.bottom-nav, .glass-float';
 let sheenUsers = 0;
 let sheenFrame = 0;
 let sheenLast: PointerEvent | null = null;
