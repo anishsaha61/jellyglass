@@ -26,9 +26,17 @@ export const dismissOfflineReady = () => set({ offlineReady: false });
 /** Activate the waiting service worker and reload. */
 export const applyUpdate = () => updateSW?.(true);
 
+/** Legacy runtime caches that may hold poisoned opaque/failed images; workbox cleanupOutdatedCaches ignores runtime caches. */
+const LEGACY_CACHES = ['jellyfin-images-v1'];
+function deleteLegacyCaches(): void {
+  if (typeof caches === 'undefined') return;
+  for (const name of LEGACY_CACHES) void caches.delete(name).catch(() => undefined);
+}
+
 let started = false;
 /** Call once from main.tsx. No-op in dev (service worker disabled) and when unsupported. */
 export function registerServiceWorker(): void {
+  deleteLegacyCaches();
   if (started || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   started = true;
   updateSW = registerSW({

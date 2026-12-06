@@ -82,7 +82,7 @@ export default defineConfig({
             },
             handler: 'CacheFirst',
             options: {
-              cacheName: 'jellyfin-images-v1',
+              cacheName: 'jellyfin-images-v2',
               // Jellyfin 12 requires auth on image requests, so <img> URLs carry `ApiKey=<token>` (legacy `api_key` on
               // old servers). Strip it from the cache key: the token is never stored and cached images survive re-login.
               plugins: [
@@ -97,8 +97,9 @@ export default defineConfig({
                 },
               ],
               expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30, purgeOnQuotaError: true },
-              // status 0 = opaque (no-CORS <img>) responses; they are cached too (each counts as ~7 MB toward quota padding).
-              cacheableResponse: { statuses: [0, 200] },
+              // Only cache real 200s. Opaque (status 0) responses can hide a 401/404 and, CacheFirst + token-stripped key,
+              // would then be served forever. Opaque <img> responses simply fall through to network / HTTP cache.
+              cacheableResponse: { statuses: [200] },
             },
           },
         ],

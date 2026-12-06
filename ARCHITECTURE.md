@@ -323,7 +323,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.installDismissedAt` | `pwa/useInstallPrompt` | install pill snoozed for 14 days |
 | IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs |
 | Cache `jellyglass-media-v1` | `offline/downloads.ts` | downloaded media bytes (app-managed, not the SW) |
-| Cache `jellyfin-images-v1` | service worker (workbox) | Jellyfin images, CacheFirst |
+| Cache `jellyfin-images-v2` | service worker (workbox) | Jellyfin images, CacheFirst |
 
 ## Coding conventions
 

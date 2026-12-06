@@ -23,7 +23,7 @@ export interface DiagnosticsReport {
   startedAt: string;
 }
 
-const IMAGE_CACHE = 'jellyfin-images-v1';
+const IMAGE_CACHE = 'jellyfin-images-v2';
 const TIMEOUT_MS = 8000;
 
 // ---------------------------------------------------------------------------

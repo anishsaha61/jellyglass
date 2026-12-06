@@ -82,7 +82,9 @@ export const useAuth = create<AuthState>()(
         set({ ...signedOut });
         queryClient.clear();
         // Runtime-cached poster/backdrop images (service worker) belong to the signed-out user.
-        if (typeof caches !== 'undefined') void caches.delete('jellyfin-images-v1').catch(() => undefined);
+        if (typeof caches !== 'undefined') {
+          for (const name of ['jellyfin-images-v1', 'jellyfin-images-v2']) void caches.delete(name).catch(() => undefined);
+        }
       },
     }),
     {

@@ -66,8 +66,8 @@ directives with your exact Jellyfin origin in `nginx.conf`.
 ### What the service worker caches
 - Precached: the app shell (JS/CSS/HTML/icons).
 - Runtime: Jellyfin **image** requests (path contains `/Items/` and `/Images/`) are cached CacheFirst in
-  `jellyfin-images-v1` (max 500 entries, 30 days). Images loaded through `<img>` are cross-origin and therefore stored
-  as opaque responses. Image URLs carry `ApiKey=<token>`; the SW strips it from the cache key, so tokens are never
+  `jellyfin-images-v2` (max 500 entries, 30 days). Only status-200 responses are cached; opaque (no-CORS `<img>`) responses
+  are not, so they come from the network / HTTP cache. The legacy `jellyfin-images-v1` cache is deleted on app start. Image URLs carry `ApiKey=<token>`; the SW strips it from the cache key, so tokens are never
   stored and cached images survive re-login. The cache is deleted on logout.
 - Never cached by the SW: API calls, `/Videos/`, `/Audio/`, `/Sessions/`, HLS (`.m3u8`, `.ts`, `.m4s`), and the offline downloads cache `jellyglass-media-v1` (managed by the app itself).
 
