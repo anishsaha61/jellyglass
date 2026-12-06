@@ -4,6 +4,8 @@ import { api, tokenParamName, fetchPublicSystemInfo } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
 import { useImageErrors } from '@/store/imageErrors';
 import { IMAGE_CACHE_NAME, needsBlob, swRouteWouldIntercept } from '@/lib/jellyImage';
+import { getGlassState } from '@/lib/glass/prefs';
+import { NAV_LENSES, navLensParams, defaultMode as navDefaultMode } from '@/lib/glass/navLens';
 
 export type Status = 'pass' | 'warn' | 'fail';
 export interface CheckResult {
@@ -186,6 +188,79 @@ function loadedScripts(): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// Liquid glass tab bar
+// ---------------------------------------------------------------------------
+
+type AddFn = (group: string, id: string, status: Status, title: string, detail: string) => void;
+
+/** Tab bar glass: mode, lens state, computed backdrop-filter, lens params, SVG-backdrop-filter support hints. */
+export function glassChecks(add: AddFn): void {
+  const G = 'Glass tab bar';
+  const gs = getGlassState();
+  add(
+    G,
+    'glass-mode',
+    'pass',
+    'Glass mode',
+    `applied ${gs.mode} (preference ${gs.preference}, auto would pick ${gs.autoMode}; reference defaultMode() = ${navDefaultMode()})`,
+  );
+  const nav = document.querySelector<HTMLElement>('.bottom-nav');
+  if (!nav) {
+    add(G, 'glass-nav', 'warn', 'Tab bar', 'Not on screen (open Diagnostics from inside the app to inspect it)');
+    return;
+  }
+  const cs = getComputedStyle(nav);
+  const bf = cs.backdropFilter || (cs as CSSStyleDeclaration & { webkitBackdropFilter?: string }).webkitBackdropFilter || 'none';
+  const lensBuilt = nav.hasAttribute('data-lg-lens');
+  const p = navLensParams(nav);
+  const cfg = NAV_LENSES[0];
+  if (gs.mode === 'liquid') {
+    const filterId = p ? p.id : null;
+    const filterEl = filterId ? document.getElementById(filterId) : null;
+    const ok = lensBuilt && !!filterEl && /url\(/.test(bf);
+    add(
+      G,
+      'glass-lens',
+      ok ? 'pass' : 'warn',
+      'Refraction lens',
+      ok
+        ? `built: data-lg-lens set, backdrop-filter ${bf}`
+        : `not built (data-lg-lens ${lensBuilt ? 'set' : 'missing'}, filter element ${filterEl ? 'present' : 'missing'}, backdrop-filter ${bf})`,
+    );
+    if (p) {
+      add(
+        G,
+        'glass-lens-params',
+        'pass',
+        'Lens parameters',
+        `${p.w}x${p.h} r${p.r} bezel ${p.bezel} scale ${p.scale}/${+(p.scale * 0.97).toFixed(1)}/${+(p.scale * 0.94).toFixed(1)} blur ${p.blur} (config bezel ${cfg?.bezel} scale ${cfg?.scale} blur ${cfg?.blur})`,
+      );
+    }
+  } else {
+    add(G, 'glass-lens', 'pass', 'Refraction lens', `off in ${gs.mode} mode (backdrop-filter ${bf})`);
+  }
+  if (!gs.supportsRefraction) {
+    add(
+      G,
+      'glass-svg-backdrop',
+      'warn',
+      'SVG backdrop filters',
+      'This browser does not render SVG filters inside backdrop-filter (only Chromium does: Chrome, Edge, Samsung Internet, Android WebView). Liquid is replaced by frosted glass.',
+    );
+  } else if (gs.mode === 'liquid' && !/url\(/.test(bf)) {
+    add(
+      G,
+      'glass-svg-backdrop',
+      'warn',
+      'SVG backdrop filters',
+      'The browser looks like Chromium but the computed backdrop-filter has no url(#...): the lens did not apply. Try reloading; if it persists, pick Frosted in Settings.',
+    );
+  } else {
+    add(G, 'glass-svg-backdrop', 'pass', 'SVG backdrop filters', 'Supported (Chromium)');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
 
@@ -206,6 +281,8 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
     'Secure context',
     window.isSecureContext ? 'isSecureContext is true' : 'isSecureContext is false: service worker and some APIs are unavailable',
   );
+
+  glassChecks(add);
 
   let hasController = false;
   let waiting = false;

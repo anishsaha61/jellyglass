@@ -19,7 +19,7 @@
 .pwa-banner--install { bottom: calc(var(--jg-safe-bottom) + var(--jg-space-3)); }
 /* ...above the floating tab bar and the mini player inside the Shell (mirrors .shell__overlay)... */
 body:has(.shell__tabbar) .pwa-banner--install {
-  bottom: calc(max(var(--jg-space-3), calc(var(--jg-safe-bottom) - 4px)) + var(--jg-tabbar-height) + var(--jg-space-2) + var(--jg-miniplayer-height, 0px));
+  bottom: calc(var(--jg-nav-bottom) + var(--jg-tabbar-height) + var(--jg-space-2) + var(--jg-miniplayer-height, 0px));
 }
 @media (min-width: 900px) {
   body:has(.shell__tabbar) .pwa-banner--install { bottom: calc(var(--jg-space-4) + var(--jg-miniplayer-height, 0px)); }

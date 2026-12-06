@@ -46,11 +46,13 @@ export function Shell() {
           <Link
             key={to}
             to={to}
-            className={cx('glass-tab', active === to && 'active')}
+            className={cx('glass-tab', 'nav-item', active === to && 'active')}
             aria-current={own === to ? 'page' : active === to ? 'true' : undefined}
           >
-            <Icon className="glass-tab__icon" width={22} height={22} />
-            <span className="glass-tab__label">{label}</span>
+            <span className="nav-icon" aria-hidden="true">
+              <Icon className="glass-tab__icon" width={20} height={20} />
+            </span>
+            <span className="glass-tab__label nav-label">{label}</span>
           </Link>
         ))}
       </GlassTabBar>

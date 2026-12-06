@@ -1,8 +1,8 @@
 /* OWNER: foundation (core). Restyled by the glass design system agent (class names unchanged).
-   Floating liquid-glass tab bar (mobile) / rail (>= 900px), mini-player overlay above it. */
+   Floating liquid-glass tab bar (phone) / rail (>= 900px), mini-player overlay above it.
+   Bar geometry follows the reference liquid-glass tab bar: 62px tall, width min(480px,100vw) - 48px,
+   bottom = max(16px, safe-area-inset-bottom) + 14px (tokens --jg-nav-*). Material: styles/glass/navglass.css. */
 .shell {
-  --shell-bar-gap: max(var(--jg-space-3), calc(var(--jg-safe-bottom) - 4px));
-  --shell-bar-width: min(calc(100vw - 2 * var(--jg-space-4) - var(--jg-safe-left) - var(--jg-safe-right)), 440px);
   min-height: 100%;
 }
 .shell__main {
@@ -10,40 +10,29 @@
   padding-top: var(--jg-safe-top);
   padding-left: var(--jg-safe-left);
   padding-right: var(--jg-safe-right);
-  /* leave room for floating tab bar + optional mini player + install pill, plus the fade zone, so the
-     last items can scroll fully clear of the chrome */
-  padding-bottom: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + var(--jg-space-6) + var(--jg-space-4) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
+  /* like the reference's scroller: nav height + gap + safe bottom + 24px, plus the mini player and install pill,
+     so the last items scroll fully clear of the floating chrome */
+  padding-bottom: calc(var(--jg-tabbar-height) + var(--jg-nav-gap) + var(--jg-nav-safe-bottom) + 24px + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
 }
 
-/* ---- scroll-edge effect (iOS 26): content softly fades/blurs out under the floating bars instead of
-   being cut. One fixed layer per edge: a light blur masked by a gradient + a gradient tint. */
-.shell::before,
-.shell::after {
+/* Top scroll edge (status bar area). The bottom scroll-edge layer was removed: the reference bar has no scrim, and a
+   blurred/tinted layer under the bar would become the lens's backdrop (the refraction would bend a blur). */
+.shell::before {
   content: '';
   position: fixed;
   left: 0;
   right: 0;
-  z-index: 98; /* below overlay (99) and tab bar (100), above content */
-  pointer-events: none;
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-}
-.shell::after {
-  bottom: 0;
-  height: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + 36px + var(--jg-miniplayer-height, 0px));
-  background: linear-gradient(to top, var(--jg-edge) 0%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%);
-  mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%);
-}
-.shell::before {
   top: 0;
+  z-index: 98;
+  pointer-events: none;
   height: calc(var(--jg-safe-top) + 14px);
   background: linear-gradient(to bottom, var(--jg-edge), transparent);
   -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent);
   mask-image: linear-gradient(to bottom, #000 40%, transparent);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
-:root[data-glass='solid'] .shell::before,
-:root[data-glass='solid'] .shell::after {
+:root[data-glass='solid'] .shell::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   --jg-edge: var(--jg-bg);
@@ -51,31 +40,26 @@
 
 .shell__tabbar {
   position: fixed;
-  z-index: 100;
+  z-index: 200;
   left: 50%;
-  bottom: var(--shell-bar-gap);
   transform: translateX(-50%);
-  width: var(--shell-bar-width);
+  bottom: var(--jg-nav-bottom);
+  width: var(--jg-nav-width);
   height: var(--jg-tabbar-height);
 }
 
+/* Mini player: above the bar (bar top + 8px), same width. */
 .shell__overlay {
   position: fixed;
   z-index: 99;
   left: 50%;
   translate: -50% 0;
-  width: var(--shell-bar-width);
-  bottom: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + var(--jg-space-2));
+  width: var(--jg-nav-width);
+  bottom: calc(var(--jg-nav-bottom) + var(--jg-tabbar-height) + var(--jg-space-2));
 }
 .shell__overlay:empty { display: none; }
 
 @media (min-width: 900px) {
-  .shell::after { display: none; }
-  .shell:has(.miniplayer)::after {
-    display: block;
-    left: calc(var(--jg-rail-width) + var(--jg-safe-left));
-    height: calc(var(--jg-space-4) + 36px + var(--jg-miniplayer-height, 0px));
-  }
   .shell__main {
     padding-left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));
     padding-bottom: calc(var(--jg-space-5) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
@@ -87,8 +71,6 @@
     transform: translateY(-50%);
     width: calc(var(--jg-rail-width) - var(--jg-space-3));
     height: auto;
-    flex-direction: column;
-    border-radius: 28px;
   }
   .shell__overlay {
     left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));

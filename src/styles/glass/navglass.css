@@ -1,0 +1,228 @@
+/* OWNER: glass design system agent. Liquid-glass tab bar, ported from the reference (glass-nav-reference.html +
+   computed-values.json, measured at 412x915 DPR 2.625). Every NON-accent value is literal from the reference.
+   Accent mapping: --nb-accent = Jellyglass --jg-accent / --accent-rgb; active ink = color-mix(in oklch, accent 72%, #fff)
+   in dark, the accent itself in light (as in the reference).
+   Theme: dark is the default; light follows prefers-color-scheme unless <html data-theme="dark"> (same mechanism as
+   tokens.css). Tokens are scoped to the bar so they never leak into the app-wide --lg-* material tokens.
+   Modes on <html data-glass>: liquid (SVG refraction lens from src/lib/glass/navLens.ts) | frosted | solid. */
+
+/* ── Tokens (dark) ─────────────────────────────────────────────────────── */
+.bottom-nav {
+  --nb-accent: var(--jg-accent);
+  --nb-accent-rgb: var(--accent-rgb); /* space-separated: rgb(var(--nb-accent-rgb) / a) */
+  --nb-text-primary: #fff;
+  --nb-text-muted: #8c8c8c;
+  --nb-surface: #1c1c1e;
+  --nb-border: #ffffff1a;
+
+  /* tab inks */
+  --lg-nav-ink: #ebebf59e;                                          /* rgba(235,235,245,.62) */
+  --lg-active-ink: color-mix(in oklch, var(--nb-accent) 72%, #fff);
+
+  /* liquid */
+  --nav-fill: rgba(0, 0, 0, .36);
+  --lq-sheen: #ffffff13;
+  --lq-rim-t: #ffffff75; --lq-rim-r: #ffffff24; --lq-rim-b: #fff3; --lq-rim-l: #ffffff4d;
+  --rim-edge: 0 0 0 0 transparent;
+  --lg-drop-float: 0 1px 4px #0006, 0 12px 36px #00000080;
+  --lq-spec: inset 1px 1.5px 0 #fff3, inset -1px -1px 0 #ffffff17;
+  --lg-pill-fill: #ffffff1a;
+  --lq-bead: inset 0 1.5px 1px #ffffff61, inset 0 -1.5px 1.5px #ffffff24, inset 0 -8px 12px #00000029;
+
+  /* frosted */
+  --fr-fill: rgba(0, 0, 0, .34);
+  --gc-sheen: #ffffff0d;
+  --rim-t: #ffffff42; --rim-r: #ffffff12; --rim-b: #ffffff0d; --rim-l: #ffffff24;
+  --spec: inset 0 1px 0 #ffffff1a;
+
+  /* solid */
+  --solid-nav-shadow: 0 16px 48px #0000008c, 0 4px 16px #00000059, inset 0 1px 0 #ffffff1f;
+}
+
+/* ── Tokens (light) ────────────────────────────────────────────────────── */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .bottom-nav {
+    --nb-text-primary: #000;
+    --nb-text-muted: #6c6c70;
+    --nb-surface: #fff;
+    --nb-border: #3c3c431f;
+
+    --lg-nav-ink: #3c3c43c7;                                        /* rgba(60,60,67,.78) */
+    --lg-active-ink: var(--nb-accent);
+
+    --nav-fill: rgba(242, 242, 247, .36);
+    --lq-sheen: #ffffff6b;
+    --lq-rim-t: #fff; --lq-rim-r: #ffffff8c; --lq-rim-b: #fff9; --lq-rim-l: #ffffffd9;
+    --rim-edge: 0 0 0 .5px #0f172a1a;
+    --lg-drop-float: 0 1px 3px #0f172a14, 0 8px 28px #0f172a24;
+    --lq-spec: inset 1px 1.5px 0 #fffffff2, inset -1px -1px 0 #ffffff8c;
+    --lg-pill-fill: #3c3c431a;
+    --lq-bead: inset 0 1.5px 1px #fffffff2, inset 0 -1.5px 1.5px #ffffff73, inset 0 -6px 10px #0000000a;
+
+    --fr-fill: rgba(242, 242, 247, .34);
+    --gc-sheen: #ffffff4d;
+    --rim-t: #fffffff2; --rim-r: #ffffff73; --rim-b: #fff6; --rim-l: #ffffffb3;
+    --spec: inset 0 1px 0 #ffffffd9;
+
+    --solid-nav-shadow: 0 8px 32px #0003, 0 2px 8px #0000001f, inset 0 1px 0 #fff3;
+  }
+}
+
+/* ── The bar (all modes). Geometry (fixed position, width, bottom) lives in Shell.css. ── */
+.bottom-nav {
+  height: var(--jg-tabbar-height);                     /* 62px */
+  border-radius: calc(var(--jg-tabbar-height) / 2);    /* 31px */
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  overflow: hidden;
+  will-change: backdrop-filter;
+  color: var(--nb-text-primary);
+  font-size: 16px;
+  /* Rim: a 1px border with a different translucent white per side (light from the top-left). The fill paints under
+     the border (background-clip: border-box), so the rim reads as a brighter lip of the same glass. */
+  border: 1px solid transparent;
+}
+
+/* LIQUID: refraction lens + sheen + per-side rim */
+:root[data-glass='liquid'] .bottom-nav {
+  border-color: var(--lq-rim-t) var(--lq-rim-r) var(--lq-rim-b) var(--lq-rim-l);
+  background:
+    radial-gradient(circle 260px at var(--lg-x, 18%) var(--lg-y, 0%), var(--lq-sheen), transparent 70%),
+    linear-gradient(var(--nav-fill), var(--nav-fill));
+  box-shadow: var(--rim-edge), var(--lg-drop-float), var(--lq-spec);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);         /* until the lens is built */
+  backdrop-filter: blur(30px) saturate(200%);
+}
+/* Lens built (data-lg-lens + --lg-refract set by navLens.ts). The frost lives INSIDE the SVG filter. */
+:root[data-glass='liquid'] .bottom-nav[data-lg-lens] {
+  -webkit-backdrop-filter: saturate(185%) var(--lg-refract);
+  backdrop-filter: saturate(185%) var(--lg-refract);
+}
+
+/* FROSTED: blur only (Safari/iOS, Firefox, low-memory, Save-Data, or forced) */
+:root[data-glass='frosted'] .bottom-nav {
+  border-color: var(--rim-t) var(--rim-r) var(--rim-b) var(--rim-l);
+  background:
+    linear-gradient(180deg, var(--gc-sheen), transparent 90px),
+    linear-gradient(var(--fr-fill), var(--fr-fill));
+  box-shadow: var(--rim-edge), var(--lg-drop-float), var(--spec);
+  -webkit-backdrop-filter: blur(24px) saturate(200%);
+  backdrop-filter: blur(24px) saturate(200%);
+}
+
+/* SOLID: opaque (reduced transparency or forced) */
+:root[data-glass='solid'] .bottom-nav {
+  padding: 0 6px;
+  background: var(--nb-surface);
+  border-color: var(--nb-border);
+  box-shadow: var(--solid-nav-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ── Sliding selection bubble. JS sets width + translateX to the active tab. NOT a lens. ── */
+.nav-pill-indicator {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  z-index: 0;
+  height: calc(var(--jg-tabbar-height) - 12px);        /* 50px */
+  width: 64px;                                         /* replaced by JS */
+  border-radius: 999px;
+  pointer-events: none;
+  border: 1px solid transparent;
+  transform: translateY(-50%) translateX(0);
+  transition: transform .48s cubic-bezier(.34, 1.56, .64, 1), width .48s cubic-bezier(.34, 1.56, .64, 1);
+}
+:root[data-glass='liquid'] .nav-pill-indicator {
+  border-color: var(--lq-rim-t) var(--lq-rim-r) var(--lq-rim-b) var(--lq-rim-l);
+  background: var(--lg-pill-fill);
+  box-shadow: var(--rim-edge), 0 2px 6px #0000002e, var(--lq-bead);
+}
+:root[data-glass='frosted'] .nav-pill-indicator {
+  border-color: var(--rim-t) var(--rim-r) var(--rim-b) var(--rim-l);
+  background: var(--lg-pill-fill);
+  box-shadow: 0 1px 4px #0000001a, var(--spec);
+}
+:root[data-glass='solid'] .nav-pill-indicator {
+  background: rgb(var(--nb-accent-rgb) / .1);
+  border-color: rgb(var(--nb-accent-rgb) / .32);
+  box-shadow: 0 2px 14px rgb(var(--nb-accent-rgb) / .18), inset 0 1px 0 #fff3;
+}
+
+/* ── Tabs ──────────────────────────────────────────────────────────────── */
+.nav-item {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  height: calc(var(--jg-tabbar-height) - 12px);        /* 50px */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  /* App font (deliberate: the reference's Arial 13.333px came from an un-reset UA <button> font). */
+  font-family: inherit;
+  font-size: 13.3333px;
+  font-weight: 400;
+  line-height: normal;
+  text-decoration: none;
+  color: var(--lg-nav-ink);
+  text-shadow: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), filter .18s ease-out, box-shadow .22s ease-out;
+}
+.nav-item.active { color: var(--lg-active-ink); transform: scale(1.1); }
+/* Press "gel": squeeze + brighten */
+.nav-item:active { transform: scale(.97); filter: brightness(1.14) saturate(1.1); }
+.nav-item.active:active { transform: scale(1.02); }
+:root[data-glass='solid'] .nav-item { color: var(--nb-text-muted); transition: transform .15s cubic-bezier(.34, 1.56, .64, 1); }
+:root[data-glass='solid'] .nav-item.active { color: var(--nb-accent); }
+:root[data-glass='solid'] .nav-item:active { filter: none; }
+.nav-item:focus-visible { outline: 2px solid var(--nb-accent); outline-offset: -2px; }
+
+.nav-icon {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform .15s cubic-bezier(.34, 1.56, .64, 1);
+}
+.nav-item.active .nav-icon { transform: scale(1.05); }
+/* Jellyglass icons are 24-unit stroke icons (currentColor): 20x20 box, no fill override. */
+.nav-icon svg { width: 20px; height: 20px; display: block; }
+.nav-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .2px;
+  line-height: 11px;
+  white-space: nowrap;
+}
+
+/* ── Desktop rail (>= 900px, or orientation="rail"): same material, vertical layout ── */
+.glass-tabbar--rail.bottom-nav { flex-direction: column; height: auto; border-radius: 28px; padding: 4px; }
+.glass-tabbar--rail .nav-item { flex: 0 0 auto; width: 100%; height: 60px; border-radius: 20px; padding: 6px 2px; }
+.glass-tabbar--rail .nav-pill-indicator { top: 0; border-radius: 20px; }
+@media (min-width: 900px) {
+  .glass-tabbar--auto.bottom-nav { flex-direction: column; height: auto; border-radius: 28px; padding: 4px; }
+  :root[data-glass='solid'] .glass-tabbar--auto.bottom-nav { padding: 4px; }
+  .glass-tabbar--auto .nav-item { flex: 0 0 auto; width: 100%; height: 60px; border-radius: 20px; padding: 6px 2px; }
+  .glass-tabbar--auto .nav-pill-indicator { top: 0; border-radius: 20px; }
+}
+.glass-tabbar--no-bubble .nav-item.active { background: var(--lg-pill-fill); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item:active, .nav-item.active { transform: none !important; }
+}

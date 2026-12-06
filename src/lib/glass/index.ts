@@ -37,6 +37,14 @@ export {
 } from './config';
 export { useGlass, useLens, type UseGlassResult } from './react';
 export { setAmbient, getAmbient, useAmbient } from './ambient';
+export {
+  useNavLens,
+  navLensParams,
+  NAV_LENSES,
+  supportsRefraction as navSupportsRefraction,
+  defaultMode as navDefaultMode,
+  type NavLensParams,
+} from './navLens';
 
 let initialised = false;
 let lastMode: string | null = null;

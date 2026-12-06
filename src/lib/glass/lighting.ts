@@ -9,7 +9,7 @@
 
 const SHEEN_TARGET = '.glass, [data-lg-sheen]';
 /** Always included in the tilt rule, in case a stylesheet can't be read (cross-origin). */
-const TILT_FALLBACK_SELECTORS = ['.glass', '.glass-tabbar__bubble', '[data-lg-angle]'];
+const TILT_FALLBACK_SELECTORS = ['.glass', '[data-lg-angle]'];
 
 // ---------------------------------------------------------------- pointer sheen
 let pointerOn = false;

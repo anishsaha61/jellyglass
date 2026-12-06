@@ -205,8 +205,19 @@ ProductionYear, then SortName.
 ## Tab bar active state
 
 `Shell` highlights the tab that owns the path; pages under no tab (item, collection, library, settings) keep the tab the user came
-from highlighted (default Home) so the pill never disappears. `GlassTabBar` re-measures on class change (sync, pre-paint), resize,
-orientation, font load and per-tab resize, and forgets its cached measurement whenever it hides.
+from highlighted (default Home) so the pill never disappears. `GlassTabBar` (port of the reference liquid-glass tab bar) reads tab
+geometry once per nav size (ResizeObserver), places the `.nav-pill-indicator` on class change (MutationObserver, pre-paint), places
+it without a slide the first time and after any hide, then springs (.48s cubic-bezier(.34,1.56,.64,1)); it forgets its geometry
+cache whenever the pill hides.
+
+### Liquid-glass tab bar
+Markup: `nav.glass-tabbar.bottom-nav` > `div.nav-pill-indicator` + `a.glass-tab.nav-item` > `span.nav-icon` (20px icon) + `span.nav-label`.
+Styles: `src/styles/glass/navglass.css` (tokens scoped to `.bottom-nav`, dark default, light via prefers-color-scheme; liquid / frosted /
+solid on `<html data-glass>`). Refraction: `src/lib/glass/navLens.ts` (`useNavLens`), the reference engine verbatim (bezel 22, scale 36,
+blur 10, maxArea 320000 -> at 364x62: r31 bezel 21 scale 34/33/32), its own `<svg data-lg-nav-filters>` and ids `lg-nav-N`; the bar has
+no `data-lens`, so the app-wide engine (`lenses.ts`, ids `lg-N`) never touches it. The bubble is not a lens. Diagnostics reports mode,
+lens state, computed backdrop-filter and lens params (group "Glass tab bar"). Geometry tokens: `--jg-nav-safe-bottom`
+(max(16px, safe-area)), `--jg-nav-gap` (14px), `--jg-nav-bottom`, `--jg-nav-width` (min(480px,100vw) - 48px), `--jg-tabbar-height` (62px).
 
 ## Stores
 
@@ -269,11 +280,10 @@ Layout variables published on `:root` at runtime (both default to 0 when absent)
 The install pill sits above the tab bar + mini player inside the Shell, at the bottom safe area on Login, and is hidden
 on the video player; the update/offline-ready toast sits at the top (offline-ready auto-dismisses after 6 s).
 Safe-area insets are exposed as `--jg-safe-top|bottom|left|right`.
-Floating chrome refracts in liquid mode by carrying `data-lens="<preset>"` (tab bar, mini player = `bar`, sheets, ...);
-see `src/lib/glass/config.ts` for presets.
-Scroll edges: `.shell::after` (bottom, under tab bar + mini player) and `.shell::before` (top safe area) are fixed
-layers with a light blur masked by a gradient plus a `--jg-edge` tint, so content fades out under the chrome instead of
-being cut. `.shell__main` bottom padding covers bar gap + tab bar + mini player + install pill + the fade zone.
+Floating chrome refracts in liquid mode by carrying `data-lens="<preset>"` (mini player = `bar`, sheets, ...);
+see `src/lib/glass/config.ts` for presets. The tab bar uses its own engine (`navLens.ts`, see "Liquid-glass tab bar").
+Scroll edges: only `.shell::before` (top safe area) remains; there is no bottom scrim (the lens must see the content itself).
+`.shell__main` bottom padding = tab bar + gap + safe bottom + 24px + mini player + install pill.
 
 ## Visual language (iOS 26 "clear" Liquid Glass)
 

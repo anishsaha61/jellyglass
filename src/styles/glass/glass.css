@@ -79,8 +79,7 @@ html:root[data-glass='solid'] {
   --lg-rim-mid: var(--jg-hairline);
   --lg-rim-lo: var(--jg-hairline);
 }
-:root[data-glass='solid'] .glass,
-:root[data-glass='solid'] .glass-tabbar__bubble {
+:root[data-glass='solid'] .glass {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -237,151 +236,7 @@ html:root[data-glass='solid'] {
 .glass-button--icon-only.glass-button--lg { width: 50px; }
 
 /* ====================================================================== tab bar
-   iOS 26 clear glass: almost no fill, so the posters behind show through (blurred + saturated, and bent at the edges in
-   liquid mode). A thin specular rim (bright top-left, faint bottom edge), a soft inner glow/shadow and a faint scrim in the
-   ink's opposite colour keep icons readable on both bright and dark artwork.
-     liquid  = refraction (SVG displacement backdrop-filter, Chromium) + light blur
-     frosted = blur 20px + saturate 1.4, no displacement (Safari / Firefox / forced)
-     solid   = opaque (rules further up) */
-.glass-tabbar {
-  --lg-fill: var(--lg-bar-fill);
-  --lg-drop: var(--lg-bar-drop);
-  --lg-blur: 20px;
-  --lg-liquid-blur: 4px;
-  --lg-saturate: var(--lg-bar-saturate);
-  isolation: isolate;
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  padding: 4px;
-  border-radius: var(--jg-radius-pill);
-  border-color: rgba(255, 255, 255, 0.12);
-  background:
-    radial-gradient(circle 180px at var(--lg-x, 22%) var(--lg-y, -90%), var(--lg-sheen), transparent 70%),
-    linear-gradient(var(--lg-fill), var(--lg-fill));
-  box-shadow:
-    var(--lg-drop),
-    inset 1.5px 1.5px 1px -1px var(--lg-bar-rim-hi),
-    inset -1px -1px 1px -0.5px var(--lg-bar-rim-lo),
-    var(--lg-bar-glow),
-    var(--lg-bar-inner-shadow);
-}
-:root[data-glass='frosted'] .glass-tabbar { --lg-fill: var(--lg-bar-fill-frosted); }
-.glass-tabbar {
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate)) var(--lg-bar-tone);
-  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate)) var(--lg-bar-tone);
-}
-:root[data-glass='liquid'] .glass-tabbar[data-lg-lens] {
-  -webkit-backdrop-filter: var(--lg-refract) blur(var(--lg-liquid-blur)) saturate(var(--lg-saturate)) var(--lg-bar-tone);
-  backdrop-filter: var(--lg-refract) blur(var(--lg-liquid-blur)) saturate(var(--lg-saturate)) var(--lg-bar-tone);
-}
-/* faint adaptive scrim: darkens (dark theme) / lightens (light theme) just enough under the ink; never opaque */
-.glass-tabbar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  background: var(--lg-bar-scrim);
-  pointer-events: none;
-}
-/* No backdrop-filter at all (very old engines): blur is impossible, so raise the fill instead of looking broken. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass-tabbar { --lg-fill: rgba(30, 30, 38, 0.72); }
-  .glass-tabbar::before { background: none; }
-  @media (prefers-color-scheme: light) {
-    :root:not([data-theme='dark']) .glass-tabbar { --lg-fill: rgba(250, 250, 252, 0.8); }
-  }
-}
-:root[data-glass='solid'] .glass-tabbar { --lg-fill: var(--jg-surface-solid); }
-:root[data-glass='solid'] .glass-tabbar::before { display: none; }
-.glass-tabbar--rail { flex-direction: column; border-radius: 28px; }
-@media (min-width: 900px) {
-  .glass-tabbar--auto { flex-direction: column; border-radius: 28px; }
-}
-
-.glass-tab {
-  position: relative;
-  z-index: 1;
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  padding: 4px 6px;
-  border-radius: var(--jg-radius-pill);
-  color: var(--lg-nav-ink);
-  text-decoration: none;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  /* contrast against the LIGHTEST composite behind the clear bar */
-  text-shadow: var(--lg-bar-ink-shadow);
-  transition:
-    color 200ms ease-out,
-    transform 260ms var(--lg-spring);
-  -webkit-tap-highlight-color: transparent;
-}
-.glass-tab:active { transform: scale(0.92); transition-duration: 90ms; }
-.glass-tab.active { color: var(--lg-nav-ink-active); }
-.glass-tab__icon { display: block; width: 24px; height: 24px; line-height: 1; filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.4)); }
-.glass-tab.active .glass-tab__icon { color: rgb(var(--accent-rgb)); }
-.glass-tab__label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.glass-tab:focus-visible { outline-offset: -2px; }
-.glass-tabbar--rail .glass-tab { border-radius: 20px; min-height: 60px; flex: 0 0 auto; padding: 6px 2px; font-size: 9.5px; letter-spacing: 0; }
-@media (min-width: 900px) {
-  .glass-tabbar--auto .glass-tab { border-radius: 20px; min-height: 60px; flex: 0 0 auto; padding: 6px 2px; font-size: 9.5px; letter-spacing: 0; }
-}
-.glass-tabbar--no-bubble .glass-tab.active { background: var(--lg-bubble-tint); }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) .glass-tab__icon { filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.85)); }
-}
-
-/* Selected-tab bubble: a second, thicker lens riding inside the bar, sliding between tabs. */
-.glass-tabbar__bubble {
-  position: absolute;
-  z-index: 0;
-  left: 0;
-  top: 0;
-  width: var(--bubble-w, 0px);
-  height: var(--bubble-h, 0px);
-  transform: translate3d(var(--bubble-x, 0px), var(--bubble-y, 0px), 0) scale(var(--bubble-sx, 1), var(--bubble-sy, 1));
-  border-radius: var(--jg-radius-pill);
-  border: 0.5px solid rgba(255, 255, 255, 0.16);
-  /* a small glass lens: clear fill, bright top-left specular, faint bottom edge, soft inner glow */
-  background: var(--lg-pill-fill);
-  box-shadow:
-    inset 1.5px 1.5px 1px -1px var(--lg-bubble-rim),
-    inset -1px -1px 1px -0.5px rgba(255, 255, 255, 0.4),
-    inset 0 0 12px rgba(255, 255, 255, 0.12),
-    0 1px 6px rgba(0, 0, 0, 0.14);
-  pointer-events: none;
-  opacity: 0;
-  /* Only transform/opacity animate: a size transition would rebuild the lens filter every frame. */
-  transition:
-    transform 440ms var(--lg-spring-soft),
-    opacity 200ms ease-out;
-}
-.glass-tabbar__bubble[data-visible] { opacity: 1; }
-.glass-tabbar__bubble:not([data-ready]) { transition: none; }
-.glass-tabbar__bubble[data-moving] { --bubble-sx: 1.1; --bubble-sy: 0.9; }
-.glass-tabbar--rail .glass-tabbar__bubble[data-moving] { --bubble-sx: 0.92; --bubble-sy: 1.08; }
-@media (min-width: 900px) {
-  .glass-tabbar--auto .glass-tabbar__bubble { border-radius: 20px; }
-  .glass-tabbar--auto .glass-tabbar__bubble[data-moving] { --bubble-sx: 0.92; --bubble-sy: 1.08; }
-}
-.glass-tabbar--rail .glass-tabbar__bubble { border-radius: 20px; }
-:root[data-glass='liquid'] .glass-tabbar__bubble[data-lg-lens] {
-  -webkit-backdrop-filter: var(--lg-refract) saturate(160%) brightness(1.16);
-  backdrop-filter: var(--lg-refract) saturate(160%) brightness(1.16);
-}
-@media (prefers-reduced-motion: reduce) {
-  .glass-tabbar__bubble { transition: opacity 150ms linear; }
-  .glass-tabbar__bubble[data-moving] { --bubble-sx: 1; --bubble-sy: 1; }
-}
+   Moved to navglass.css (port of the reference liquid-glass tab bar; imported by GlassTabBar.tsx). */
 
 /* ====================================================================== slider */
 .glass-slider {
@@ -609,7 +464,7 @@ html:root[data-glass='solid'] {
   width: max-content;
 }
 .glass-toast--bottom {
-  bottom: calc(var(--jg-tabbar-height) + var(--jg-space-5) + var(--jg-safe-bottom) + var(--jg-miniplayer-height, 0px));
+  bottom: calc(var(--jg-nav-bottom) + var(--jg-tabbar-height) + var(--jg-space-3) + var(--jg-miniplayer-height, 0px));
 }
 .glass-toast--top { top: calc(var(--jg-safe-top) + var(--jg-space-3)); --lg-pour-origin: top center; }
 @media (min-width: 900px) {
