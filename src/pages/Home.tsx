@@ -16,6 +16,7 @@ import {
   type CardShape,
 } from '@/components/media';
 import { GearIcon } from '@/components/media/icons';
+import { cx } from '@/lib/cx';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { useBoxSets } from '@/hooks/useCollections';
@@ -122,7 +123,7 @@ export default function Home() {
   }
 
   return (
-    <div className="jg-page home">
+    <div className={cx('jg-page home', (heroItems.length > 0 || heroLoading) && 'home--hero')}>
       <header className="home__header">
         <div>
           <p className="home__eyebrow jg-muted">Welcome back</p>

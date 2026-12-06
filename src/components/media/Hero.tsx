@@ -32,7 +32,10 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
 
   return (
     <div className="hero__slide" role="group" aria-roledescription="slide" aria-label={title} aria-hidden={!active}>
-      {backdrop ? <JellyImg className="hero__img" src={backdrop} alt="" decoding="async" loading={active ? 'eager' : 'lazy'} draggable={false} /> : null}
+      <div className="hero__media" aria-hidden="true">
+        {backdrop ? <JellyImg className="hero__img" src={backdrop} alt="" decoding="async" loading={active ? 'eager' : 'lazy'} draggable={false} /> : null}
+        <div className="hero__tint" />
+      </div>
       <div className="hero__scrim" />
       <div className="hero__content">
         {logo ? (
@@ -41,6 +44,7 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
           <h2 className="hero__title">{title}</h2>
         )}
         {meta.length ? <p className="hero__meta">{meta.join(' · ')}</p> : null}
+        <ProgressBar value={progress} className="hero__progress" label="Watched" />
         {item.Overview ? <p className="hero__overview">{item.Overview}</p> : null}
         <div className="hero__actions">
           {playable ? (
@@ -61,7 +65,6 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
           </Link>
         </div>
       </div>
-      <ProgressBar value={progress} className="hero__progress" />
     </div>
   );
 }

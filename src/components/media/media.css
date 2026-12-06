@@ -122,11 +122,31 @@
 .hero__track::-webkit-scrollbar { display: none; }
 .hero__slide {
   position: relative; flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always;
-  aspect-ratio: 16 / 10; max-height: 64vh; min-height: 300px; overflow: hidden; background: var(--jg-bg-elevated);
+  aspect-ratio: 16 / 10; max-height: 64vh; min-height: 300px; overflow: hidden; background: transparent;
 }
 @media (min-width: 900px) { .hero__slide { aspect-ratio: 21 / 9; border-radius: var(--jg-radius-lg); } .hero { margin: 0; } .hero__track { border-radius: var(--jg-radius-lg); } }
-.hero__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.hero__scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(11, 13, 18, 0) 30%, rgba(11, 13, 18, 0.92) 100%), linear-gradient(90deg, rgba(11, 13, 18, 0.7), rgba(11, 13, 18, 0) 60%); }
+.hero__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(0.92) contrast(0.96); }
+/* The artwork is feathered into the ambient wallpaper with a mask (bottom ~45% fades out, soft side vignette),
+   so there is no hard edge and no seam: whatever is under the hero (the wallpaper) simply shows through. */
+.hero__media {
+  position: absolute; inset: 0; pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 50%, rgba(0, 0, 0, 0.62) 68%, rgba(0, 0, 0, 0.22) 86%, transparent 100%), linear-gradient(90deg, rgba(0, 0, 0, 0.6) 0%, #000 16%, #000 84%, rgba(0, 0, 0, 0.6) 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(180deg, #000 0%, #000 50%, rgba(0, 0, 0, 0.62) 68%, rgba(0, 0, 0, 0.22) 86%, transparent 100%), linear-gradient(90deg, rgba(0, 0, 0, 0.6) 0%, #000 16%, #000 84%, rgba(0, 0, 0, 0.6) 100%);
+  mask-composite: intersect;
+}
+/* Ambient tint: lets the wallpaper's base colour wash into the lower part of the artwork. */
+.hero__tint { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 30%, var(--lg-ambient-base) 100%); opacity: 0.45; mix-blend-mode: soft-light; }
+/* Soft legibility scrims (gradients, not a box): bottom-left for the text block, top for the greeting / status bar. */
+.hero__scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 130% 56% at 0% 80%, rgba(5, 7, 12, 0.6) 0%, rgba(5, 7, 12, 0.3) 48%, rgba(5, 7, 12, 0) 82%),
+    linear-gradient(180deg, rgba(5, 7, 12, 0.5) 0%, rgba(5, 7, 12, 0) 34%);
+  /* fade the scrim out before the slide's bottom edge so it never leaves a seam */
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
+}
 .hero__content { color: #fff; position: absolute; left: var(--jg-space-4); right: var(--jg-space-4); bottom: var(--jg-space-6); max-width: 620px; display: flex; flex-direction: column; gap: var(--jg-space-2); }
 .hero__logo { max-height: 90px; max-width: 70%; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.6)); }
 .hero__title { font-size: 30px; letter-spacing: -0.02em; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6); }
@@ -139,7 +159,8 @@
   --lg-fill: rgba(255, 255, 255, 0.14); --lg-rim-hi: rgba(255, 255, 255, 0.6); --lg-rim-mid: rgba(255, 255, 255, 0.24); --lg-rim-lo: rgba(255, 255, 255, 0.08);
   color: #fff;
 }
-.hero__progress { z-index: 1; }
+.hero__progress { position: relative; left: auto; right: auto; bottom: auto; width: min(160px, 52%); height: 4px; margin-top: 2px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.28); }
+.hero__progress .progress-bar__fill { border-radius: 999px; }
 .hero__dots { position: absolute; left: 0; right: 0; bottom: var(--jg-space-3); display: flex; justify-content: center; gap: 4px; }
 .hero__dot { width: 24px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; position: relative; }
 .hero__dot::after { content: ''; position: absolute; left: 6px; right: 6px; top: 10px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.35); transition: all var(--jg-duration) var(--jg-ease); }
@@ -205,3 +226,15 @@
   background: var(--jg-accent); transition: width var(--jg-duration) var(--jg-ease);
 }
 .state-message__link { color: var(--jg-accent); font-weight: 600; }
+
+/* Hero text is always white; on the light theme the wallpaper under the faded artwork is bright, so the
+   bottom-left legibility scrim is stronger (still a soft gradient) and the small text gets a shadow. */
+.hero__meta, .hero__overview { text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .hero__scrim {
+    background:
+      radial-gradient(ellipse 140% 60% at 0% 78%, rgba(5, 7, 12, 0.78) 0%, rgba(5, 7, 12, 0.5) 48%, rgba(5, 7, 12, 0) 85%),
+      linear-gradient(180deg, rgba(5, 7, 12, 0.5) 0%, rgba(5, 7, 12, 0) 34%);
+  }
+}
+@media (prefers-reduced-motion: reduce) { .hero__img { transition: none; } }

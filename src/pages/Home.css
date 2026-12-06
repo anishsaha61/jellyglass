@@ -1,5 +1,5 @@
 /* OWNER: pages agent. */
-.home { padding-left: 0; padding-right: 0; padding-top: var(--jg-space-4); overflow-x: clip; }
+.home { position: relative; padding-left: 0; padding-right: 0; padding-top: var(--jg-space-4); overflow-x: clip; }
 .home > .hero { margin-left: 0; margin-right: 0; }
 .home__header, .home__chips { padding: 0 var(--jg-space-4); }
 .home__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--jg-space-4); }
@@ -17,4 +17,18 @@
 }
 @media (min-width: 900px) {
   .home .row__header, .home .row__track { padding-left: 0; padding-right: 0; scroll-padding: 0; }
+}
+
+/* Hero extends under the greeting and the status bar (phones): the greeting overlays the artwork. */
+@media (max-width: 899px) {
+  .home--hero { padding-top: 0; }
+  .home--hero > .hero, .home--hero > .home__hero-skeleton { margin-top: calc(var(--jg-safe-top) * -1); }
+  .home--hero .hero__slide, .home--hero .home__hero-skeleton {
+    aspect-ratio: auto; max-height: none; min-height: 0;
+    height: calc(var(--jg-safe-top) + clamp(400px, 60svh, 540px));
+  }
+  .home--hero .home__header { position: absolute; z-index: 3; top: calc(var(--jg-safe-top) + var(--jg-space-4)); left: 0; right: 0; margin: 0; color: #fff; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45); }
+  .home--hero .home__eyebrow { color: rgba(255, 255, 255, 0.78); }
+  .home--hero .home__settings { color: #fff; text-shadow: none; }
+  .home--hero .home__chips { margin-top: var(--jg-space-2); }
 }
