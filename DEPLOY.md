@@ -80,3 +80,11 @@ directives with your exact Jellyfin origin in `nginx.conf`.
 - No install option: check you are on HTTPS and that `/manifest.webmanifest` and `/sw.js` load (DevTools -> Application).
 - Login says network error: usually CORS or mixed content (see section 3). Check the browser console.
 - Old version stuck: DevTools -> Application -> Service Workers -> Unregister, or confirm `sw.js` is served with `no-cache`.
+
+### If you get a 503 ("This site is not available at the moment")
+Traefik returns this when it has no healthy container behind the domain. Check, in order:
+1. **Coolify deployment logs**: did the build finish? A failed `npm ci` / `npm run build` leaves no container to route to.
+2. **Container logs** (resource -> Logs): look for an nginx error at startup (e.g. `[emerg]`, bind or config errors). If the container keeps restarting or exits, that message is the cause.
+3. **Ports Exposes = 80**: the container listens on 80; any other value makes Traefik route to a closed port.
+4. **Healthcheck status**: the container must report healthy (`wget -q --spider http://127.0.0.1/healthz`). In a terminal on the container, run `wget -qO- http://127.0.0.1/healthz` (should print `ok`) and `nginx -t`. Traefik will not route to an unhealthy container.
+5. **Domain matches the URL you open**: if the domain in Coolify is `https://example.com`, then `https://www.example.com` will 503 (add both, comma-separated), and `http://` vs `https://` and the DNS record must point to the Coolify server.
