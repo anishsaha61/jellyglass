@@ -126,9 +126,25 @@ html:root[data-glass='solid'] {
   padding: var(--jg-space-5);
 }
 
+/* ====================================================================== grouped surfaces
+   Light translucent glass for grouped CONTENT (Settings / Diagnostics groups, Downloads cards, song lists).
+   Fill = --jg-surface (token), ONE backdrop-filter per group container (never per row; cheap on mid-range
+   Android), thin inner rim + soft shadow. Blur only: no SVG displacement on big surfaces.
+   Solid mode keeps the opaque --jg-surface-solid fill with no filter or rim. */
+:root:not([data-glass='solid']) :is(
+  .glass-card:not(.glass-card--glass), .settings__group, .dl-storage, .dl-list, .dl-banner, .music-banner, .song-list
+) {
+  -webkit-backdrop-filter: var(--jg-surface-glass-filter);
+  backdrop-filter: var(--jg-surface-glass-filter);
+  box-shadow: var(--jg-surface-glass-rim), var(--jg-surface-glass-drop);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-glass='solid']) { --jg-surface: var(--jg-surface-glass-fallback); }
+}
+
 /* ====================================================================== card
-   Default: OPAQUE grouped surface (no backdrop-filter, no gradient, no border), like iOS Settings.
-   `glass` prop opts in to the real material. */
+   Default: grouped surface (translucent glass via the token above; opaque in solid mode), no border.
+   `glass` prop opts in to the full floating material. */
 .glass-card {
   border-radius: var(--jg-radius-group);
   overflow: hidden;
@@ -136,9 +152,6 @@ html:root[data-glass='solid'] {
 .glass-card:not(.glass-card--glass) {
   background: var(--jg-surface);
   border: 0;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 .glass-card--glass { --lg-drop: var(--lg-drop-control); }
 .glass-card--interactive {

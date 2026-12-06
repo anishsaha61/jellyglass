@@ -161,8 +161,11 @@
 }
 .music-more { display: grid; place-items: center; padding: var(--jg-space-4); }
 
-.song-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.song { display: flex; align-items: center; border-radius: var(--jg-radius-sm); background: var(--jg-surface); position: relative; }
+/* One glass group (blur lives on .song-list, see glass.css "grouped surfaces"); rows are transparent with inset hairlines.
+   No overflow:hidden here: the row menu pops out of the list. */
+.song-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--jg-surface); border-radius: var(--jg-radius-group); }
+.song { display: flex; align-items: center; position: relative; }
+.song + .song::before { content: ''; position: absolute; top: 0; right: 0; left: 64px; height: 1px; transform: scaleY(0.5); transform-origin: top; background: var(--jg-separator); pointer-events: none; }
 .song.is-current .song__title { color: var(--jg-accent); }
 .song__main { display: flex; align-items: center; gap: var(--jg-space-3); flex: 1; min-width: 0; padding: 8px 0 8px 8px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .song__main .music-art { width: 44px; flex: none; }
