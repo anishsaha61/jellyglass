@@ -4,8 +4,8 @@
 //
 // Design notes
 // - Cache keys are SYNTHETIC same-origin URLs (`/__jellyglass_offline__/media/<id>`), never the Jellyfin stream URL,
-//   so no api_key/token is ever persisted and cache entries survive token changes.
-// - Auth for the download request uses the Authorization header (not api_key in the URL).
+//   so no ApiKey/token is ever persisted and cache entries survive token changes.
+// - Auth for the download request uses the Authorization header (not ApiKey in the URL).
 // - Progress is measured by wrapping the response body in a pass-through ReadableStream that is handed to
 //   `cache.put`, so the file is streamed to disk and never held fully in memory.
 // - Playback: `getDownloadBlobUrl(id)` returns an object URL for an <audio>/<video> src. Browsers back cache-derived

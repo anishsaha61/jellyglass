@@ -163,6 +163,18 @@ function parseVersion(v?: string): number[] {
   return (v ?? '').split('.').map((n) => parseInt(n, 10) || 0);
 }
 
+/**
+ * Name of the query parameter that carries the access token in media URLs (<img>/<video>/<audio>
+ * cannot send headers). Jellyfin 12 disabled legacy authorization by default, so lowercase `api_key`
+ * is rejected there; `ApiKey` is the modern name (accepted by 10.9+ as well). Servers older than 10.9
+ * keep the legacy `api_key`. Unknown version -> `ApiKey`.
+ */
+export function tokenParamName(version?: string | null): 'ApiKey' | 'api_key' {
+  if (!version) return 'ApiKey';
+  const [major = 0, minor = 0] = parseVersion(version);
+  return major > 10 || (major === 10 && minor >= 9) ? 'ApiKey' : 'api_key';
+}
+
 /** Jellyfin >= 10.9 moved many /Users/{id}/... routes to /UserItems, /UserViews, /Items?userId=... */
 export function supportsModernRoutes(version?: string): boolean {
   if (!version) return true;
@@ -322,6 +334,22 @@ export class JellyfinClient {
 
   private get modern(): boolean {
     return supportsModernRoutes(this.cfg.serverVersion ?? undefined);
+  }
+
+  /** Query-param name for the token in media URLs on this server (see tokenParamName). */
+  get tokenParam(): 'ApiKey' | 'api_key' {
+    return tokenParamName(this.cfg.serverVersion);
+  }
+
+  /** `{ ApiKey: token }` (or legacy `{ api_key: token }`) for building media URL queries; empty if signed out. */
+  tokenQuery(): Query {
+    return this.cfg.token ? { [this.tokenParam]: this.cfg.token } : {};
+  }
+
+  /** Append the token to an absolute URL unless it already carries `api_key`/`ApiKey` (case-insensitive). */
+  withToken(url: string): string {
+    if (!this.cfg.token || /[?&](api_key|apikey)=/i.test(url)) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}${this.tokenParam}=${encodeURIComponent(this.cfg.token)}`;
   }
 
   private requireServer(): string {
@@ -652,6 +680,7 @@ export class JellyfinClient {
   /** Raw image URL builder when you already know the item id (and optionally tag). */
   imageUrlById(itemId: string, type: ImageType, opts: ImageOptions = {}, tag?: string): string {
     const idx = type === 'Backdrop' && opts.index ? `/${opts.index}` : '';
+    // <img> cannot send an Authorization header; Jellyfin 12 rejects unauthenticated image requests.
     return this.url(`/Items/${itemId}/Images/${type}${idx}`, {
       tag,
       maxWidth: opts.maxWidth,
@@ -660,6 +689,7 @@ export class JellyfinClient {
       fillHeight: opts.fillHeight,
       quality: opts.quality ?? 90,
       format: opts.format,
+      ...this.tokenQuery(),
     });
   }
 
@@ -672,7 +702,12 @@ export class JellyfinClient {
   /** Avatar for a user. */
   userImageUrl(userId: string, tag?: string, opts: ImageOptions = {}): string | undefined {
     if (!tag || !this.cfg.serverUrl) return undefined;
-    return this.url(`/Users/${userId}/Images/Primary`, { tag, maxWidth: opts.maxWidth, quality: opts.quality ?? 90 });
+    return this.url(`/Users/${userId}/Images/Primary`, {
+      tag,
+      maxWidth: opts.maxWidth,
+      quality: opts.quality ?? 90,
+      ...this.tokenQuery(),
+    });
   }
 
   // ----- playback ----------------------------------------------------------
@@ -707,9 +742,9 @@ export class JellyfinClient {
     });
   }
 
-  /** Common query params every stream URL needs (auth via api_key since <video> can't send headers). */
+  /** Common query params every stream URL needs (auth via ApiKey/api_key since <video> can't send headers). */
   private streamAuth(): Query {
-    return { api_key: this.cfg.token ?? undefined, DeviceId: this.cfg.deviceId };
+    return { ...this.tokenQuery(), DeviceId: this.cfg.deviceId };
   }
 
   /** Direct (static) file stream: /Videos/{id}/stream?static=true */
@@ -746,12 +781,12 @@ export class JellyfinClient {
 
   /**
    * Best URL for a MediaSource returned by getPlaybackInfo:
-   * TranscodingUrl (server-built, already has api_key) if present, else direct static stream.
+   * TranscodingUrl (server-built; token appended if missing) if present, else direct static stream.
    */
   mediaSourceUrl(itemId: string, source: MediaSourceInfo, playSessionId?: string): { url: string; isHls: boolean; method: 'DirectPlay' | 'DirectStream' | 'Transcode' } {
     if (source.TranscodingUrl && !(source.SupportsDirectPlay || source.SupportsDirectStream)) {
       return {
-        url: this.absolutize(source.TranscodingUrl),
+        url: this.withToken(this.absolutize(source.TranscodingUrl)),
         isHls: source.TranscodingSubProtocol === 'hls' || /\.m3u8/i.test(source.TranscodingUrl),
         method: 'Transcode',
       };
@@ -792,19 +827,17 @@ export class JellyfinClient {
   ): string {
     if (typeof stream !== 'number' && stream.DeliveryUrl) {
       const abs = this.absolutize(stream.DeliveryUrl);
-      return abs.includes('api_key=') || !this.cfg.token
-        ? abs
-        : `${abs}${abs.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(this.cfg.token)}`;
+      return this.withToken(abs);
     }
     const index = typeof stream === 'number' ? stream : stream.Index;
     return this.url(`/Videos/${itemId}/${mediaSourceId}/Subtitles/${index}/0/Stream.${format}`, {
-      api_key: this.cfg.token ?? undefined,
+      ...this.tokenQuery(),
     });
   }
 
   /** Trickplay / chapter image URL helper. */
   chapterImageUrl(itemId: string, chapterIndex: number, tag?: string, maxWidth = 400): string {
-    return this.url(`/Items/${itemId}/Images/Chapter/${chapterIndex}`, { tag, maxWidth, quality: 80 });
+    return this.url(`/Items/${itemId}/Images/Chapter/${chapterIndex}`, { tag, maxWidth, quality: 80, ...this.tokenQuery() });
   }
 
   reportPlaybackStart(info: PlaybackProgressInfo): Promise<void> {

@@ -60,7 +60,7 @@ export function trickplayFrame(handle: TrickplayHandle, seconds: number): Trickp
   const row = Math.floor(within / info.TileWidth);
   const url = api.url(`/Videos/${handle.itemId}/Trickplay/${info.Width}/${tile}.jpg`, {
     MediaSourceId: handle.mediaSourceId,
-    api_key: api.token ?? undefined,
+    ...api.tokenQuery(),
   });
   return {
     url,

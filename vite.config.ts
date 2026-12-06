@@ -50,7 +50,7 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/sw\.js$/, /^\/workbox-.*\.js$/, /^\/manifest\.webmanifest$/],
         // Only Jellyfin IMAGE requests are runtime-cached. Everything else (API, /Videos/, /Audio/,
-        // /Sessions/, HLS playlists/segments, api_key URLs, the `jellyglass-media-v1` offline cache)
+        // /Sessions/, HLS playlists/segments, the `jellyglass-media-v1` offline cache)
         // matches no route, so the browser handles it natively (Range requests stay intact).
         runtimeCaching: [
           {
@@ -60,12 +60,24 @@ export default defineConfig({
               const p = url.pathname;
               if (!p.includes('/Items/') || !p.includes('/Images/')) return false;
               if (/\/(Videos|Audio|Sessions)\//i.test(p) || /\.(m3u8|ts|m4s)$/i.test(p)) return false;
-              if (url.searchParams.has('api_key') || url.searchParams.has('ApiKey')) return false;
               return true;
             },
             handler: 'CacheFirst',
             options: {
               cacheName: 'jellyfin-images-v1',
+              // Jellyfin 12 requires auth on image requests, so <img> URLs carry `ApiKey=<token>` (legacy `api_key` on
+              // old servers). Strip it from the cache key: the token is never stored and cached images survive re-login.
+              plugins: [
+                {
+                  cacheKeyWillBeUsed: async ({ request }: { request: Request }) => {
+                    const u = new URL(request.url);
+                    for (const k of [...u.searchParams.keys()]) {
+                      if (k.toLowerCase() === 'apikey' || k.toLowerCase() === 'api_key') u.searchParams.delete(k);
+                    }
+                    return u.href;
+                  },
+                },
+              ],
               expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30, purgeOnQuotaError: true },
               // status 0 = opaque (no-CORS <img>) responses; they are cached too (each counts as ~7 MB toward quota padding).
               cacheableResponse: { statuses: [0, 200] },

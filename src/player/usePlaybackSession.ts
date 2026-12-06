@@ -457,7 +457,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
         const playSessionId = info.PlaySessionId ?? undefined;
 
         let url: string;
-        if (plan.kind === 'transcode' && source.TranscodingUrl) url = api.absolutize(source.TranscodingUrl);
+        if (plan.kind === 'transcode' && source.TranscodingUrl) url = api.withToken(api.absolutize(source.TranscodingUrl));
         else if (plan.method === 'DirectPlay') url = api.mediaSourceUrl(itemId, source, playSessionId).url;
         else url = api.directStreamUrl(itemId, { mediaSourceId: source.Id, playSessionId, container: source.Container });
 

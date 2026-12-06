@@ -32,6 +32,10 @@ If you put a CDN in front, do not override the `no-cache` rules for `sw.js` and 
 
 ## 3. Jellyfin server requirements
 
+**Jellyfin 12 compatible.** Jellyfin 12 disabled legacy authorization by default, so the lowercase `api_key` query
+parameter is rejected and image requests need auth. Jellyglass puts the token in image/stream/audio/subtitle/trickplay
+URLs as `ApiKey` (servers older than 10.9 still get `api_key`); API calls use the Authorization header.
+
 Jellyglass runs on one origin (e.g. `https://jellyglass.example.com`) and calls Jellyfin on another
 (e.g. `https://jellyfin.example.com`). That is a cross-origin request, so:
 
@@ -63,9 +67,9 @@ directives with your exact Jellyfin origin in `nginx.conf`.
 - Precached: the app shell (JS/CSS/HTML/icons).
 - Runtime: Jellyfin **image** requests (path contains `/Items/` and `/Images/`) are cached CacheFirst in
   `jellyfin-images-v1` (max 500 entries, 30 days). Images loaded through `<img>` are cross-origin and therefore stored
-  as opaque responses.
-- Never cached by the SW: API calls, `/Videos/`, `/Audio/`, `/Sessions/`, HLS (`.m3u8`, `.ts`, `.m4s`), any URL with `api_key`,
-  and the offline downloads cache `jellyglass-media-v1` (managed by the app itself).
+  as opaque responses. Image URLs carry `ApiKey=<token>`; the SW strips it from the cache key, so tokens are never
+  stored and cached images survive re-login. The cache is deleted on logout.
+- Never cached by the SW: API calls, `/Videos/`, `/Audio/`, `/Sessions/`, HLS (`.m3u8`, `.ts`, `.m4s`), and the offline downloads cache `jellyglass-media-v1` (managed by the app itself).
 
 ## 4. Installing the app
 

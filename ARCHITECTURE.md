@@ -143,14 +143,16 @@ getEpisodes(seriesId, { seasonId?, season?, startIndex?, limit?, fields? }?, sig
 getSimilar(itemId, limit?, signal?): Promise<QueryResult<BaseItemDto>>
 search(term, { limit?, includeItemTypes?, startIndex? }?, signal?): Promise<QueryResult<BaseItemDto>>
 
-// images (no token in image URLs; `tag` param enables long-term caching)
+// images (URLs carry `ApiKey=<token>` because <img> can't send headers and Jellyfin 12 rejects unauthenticated
+// image requests; `tag` param enables long-term caching; the SW strips the token from its cache key)
 imageUrl(item, 'Primary'|'Backdrop'|'Logo'|'Thumb'|..., { maxWidth?, maxHeight?, fillWidth?, fillHeight?, quality?, index?, format? }): string | undefined
 imageUrlById(itemId, type, opts?, tag?): string
 personImageUrl(personId, tag?, opts?): string | undefined
 userImageUrl(userId, tag?, opts?): string | undefined
 chapterImageUrl(itemId, chapterIndex, tag?, maxWidth?): string
 
-// playback (stream URLs carry api_key + DeviceId because <video>/<audio> can't send headers)
+// playback (stream URLs carry `ApiKey` + DeviceId because <video>/<audio> can't send headers; legacy `api_key` only
+// for servers < 10.9, see tokenParamName(); Jellyfin 12 disabled legacy authorization so `api_key` is rejected)
 getPlaybackInfo(itemId, deviceProfile, PlaybackInfoOptions?, signal?): Promise<PlaybackInfoResponse>
 directStreamUrl(itemId, { mediaSourceId?, playSessionId?, container?, extra? }?): string   // /Videos/{id}/stream?static=true
 hlsUrl(itemId, { mediaSourceId?, playSessionId?, videoCodec?, audioCodec?, audioStreamIndex?, subtitleStreamIndex?, subtitleMethod?, startTimeTicks?, maxStreamingBitrate?, transcodingMaxAudioChannels?, segmentContainer?, extra? }?): string // /Videos/{id}/master.m3u8
