@@ -121,6 +121,7 @@ export interface ChapterInfo {
 export interface BaseItemDto {
   Id: string;
   Name?: string;
+  SortName?: string;
   OriginalTitle?: string;
   ServerId?: string;
   Type: ItemType;

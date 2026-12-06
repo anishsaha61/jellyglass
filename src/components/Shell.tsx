@@ -1,7 +1,7 @@
 // OWNER: foundation (core). App chrome: floating glass tab bar + routed outlet + overlay slot.
 // The glass agent may restyle Shell.css; the music agent renders into the overlay via <MiniPlayer/>.
-import { Suspense } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Suspense, useRef } from 'react';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { GlassTabBar } from '@/components/glass';
 import { HomeIcon, SearchIcon, MusicIcon, DownloadIcon } from '@/components/icons';
 import { MiniPlayer } from '@/music/MiniPlayer';
@@ -15,7 +15,22 @@ export const TABS = [
   { to: '/downloads', label: 'Downloads', Icon: DownloadIcon, end: false },
 ] as const;
 
+/** Which tab owns this path? Null for pages that live under no tab (item, collection, library, settings, ...). */
+export function tabForPath(pathname: string): string | null {
+  for (const t of TABS) {
+    if (t.end ? pathname === t.to : pathname === t.to || pathname.startsWith(`${t.to}/`)) return t.to;
+  }
+  return null;
+}
+
 export function Shell() {
+  const { pathname } = useLocation();
+  // Pages that belong to no tab (movie detail, collection, settings, ...) keep the tab the user came from highlighted,
+  // so the pill never disappears; a cold deep link falls back to Home.
+  const lastTab = useRef('/');
+  const own = tabForPath(pathname);
+  if (own) lastTab.current = own;
+  const active = own ?? lastTab.current;
   return (
     <div className="shell">
       <main className="shell__main">
@@ -27,11 +42,16 @@ export function Shell() {
         <MiniPlayer />
       </div>
       <GlassTabBar className="shell__tabbar">
-        {TABS.map(({ to, label, Icon, end }) => (
-          <NavLink key={to} to={to} end={end} className={({ isActive }) => cx('glass-tab', isActive && 'active')}>
+        {TABS.map(({ to, label, Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            className={cx('glass-tab', active === to && 'active')}
+            aria-current={own === to ? 'page' : active === to ? 'true' : undefined}
+          >
             <Icon className="glass-tab__icon" width={22} height={22} />
             <span className="glass-tab__label">{label}</span>
-          </NavLink>
+          </Link>
         ))}
       </GlassTabBar>
     </div>

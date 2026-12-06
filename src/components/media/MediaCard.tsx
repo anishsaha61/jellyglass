@@ -42,6 +42,7 @@ function MediaCardImpl({ item, shape: shapeProp, showProgress = true, subtitle, 
       to={to ?? itemHref(item)}
       className={cx('media-card', `media-card--${shape}`, className)}
       aria-label={label}
+      aria-current={className?.includes('media-card--current') ? 'true' : undefined}
       onClick={onNavigate ? () => onNavigate(item) : undefined}
     >
       <div className={cx('media-card__frame', loaded && 'is-loaded')}>

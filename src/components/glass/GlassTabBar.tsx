@@ -31,12 +31,20 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
     let last = '';
     let moveTimer = 0;
     let raf = 0;
+    let readyRaf = 0;
+
+    const hide = () => {
+      // Forget the measurement: when the same tab becomes active again the pill MUST be shown again.
+      // (Caching the key across a hide made "Home -> movie -> Home" leave the pill invisible.)
+      last = '';
+      pill.removeAttribute('data-visible');
+    };
 
     const place = () => {
       raf = 0;
       const active = nav.querySelector<HTMLElement>('.glass-tab.active');
-      if (!active || active.offsetParent !== nav) {
-        pill.removeAttribute('data-visible');
+      if (!active || active.offsetParent !== nav || active.offsetWidth === 0) {
+        hide();
         return;
       }
       // Layout reads happen here, after React commit / inside observers - never during render.
@@ -45,8 +53,9 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
       const w = active.offsetWidth;
       const h = active.offsetHeight;
       const key = `${x},${y},${w},${h}`;
-      if (key === last) return;
-      const moved = last !== '' && pill.hasAttribute('data-visible');
+      const shown = pill.hasAttribute('data-visible');
+      if (key === last && shown) return;
+      const moved = last !== '' && shown;
       last = key;
       pill.style.setProperty('--bubble-x', `${x}px`);
       pill.style.setProperty('--bubble-y', `${y}px`);
@@ -61,7 +70,7 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
       }
       if (!pill.hasAttribute('data-ready')) {
         // First placement without animation; enable transitions on the next frame.
-        requestAnimationFrame(() => pill.setAttribute('data-ready', ''));
+        readyRaf = requestAnimationFrame(() => pill.setAttribute('data-ready', ''));
       }
     };
     const schedule = () => {
@@ -69,14 +78,32 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
     };
 
     place();
-    const mo = new MutationObserver(schedule);
+    // Class changes (route -> active tab) are handled synchronously in the observer microtask, i.e. before the next paint,
+    // so the pill starts sliding in the same frame the tab becomes active.
+    const mo = new MutationObserver(place);
     mo.observe(nav, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
     ro?.observe(nav);
+    nav.querySelectorAll('.glass-tab').forEach((t) => ro?.observe(t));
+    // Things that move tabs without resizing the nav: viewport / orientation changes, web fonts arriving late (label widths),
+    // bfcache restore, and the tab bar being re-shown after display:none.
+    window.addEventListener('resize', schedule);
+    window.addEventListener('orientationchange', schedule);
+    window.addEventListener('pageshow', schedule);
+    window.visualViewport?.addEventListener('resize', schedule);
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    void fonts?.ready.then(schedule);
+    fonts?.addEventListener?.('loadingdone', schedule);
     return () => {
       mo.disconnect();
       ro?.disconnect();
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('orientationchange', schedule);
+      window.removeEventListener('pageshow', schedule);
+      window.visualViewport?.removeEventListener('resize', schedule);
+      fonts?.removeEventListener?.('loadingdone', schedule);
       if (raf) cancelAnimationFrame(raf);
+      if (readyRaf) cancelAnimationFrame(readyRaf);
       window.clearTimeout(moveTimer);
     };
   }, [bubble]);

@@ -70,6 +70,16 @@ export function isAppleWebKitTouch(): boolean {
 export function detectRefractionSupport(): boolean {
   if (!isBrowser) return false;
   if (isAppleWebKitTouch()) return false;
+  // Feature check first: an engine that cannot even parse `backdrop-filter: url(#x) blur()` must never get liquid mode
+  // (an invalid declaration would drop the blur entirely). UA sniffing below then excludes parsers that don't render it.
+  try {
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+      const ok = CSS.supports('backdrop-filter', 'url(#x) blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'url(#x) blur(1px)');
+      if (!ok) return false;
+    }
+  } catch {
+    /* fall through to UA detection */
+  }
   const nav = navigator as Navigator & NavigatorExtras;
   const brands = nav.userAgentData?.brands;
   if (brands && brands.some((b) => b.brand === 'Chromium')) return true;

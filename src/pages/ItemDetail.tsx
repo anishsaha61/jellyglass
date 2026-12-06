@@ -1,6 +1,6 @@
 // OWNER: pages agent. Item detail for Movie, Series, Season, Episode, BoxSet, MusicAlbum, MusicArtist, Audio, Playlist.
 import { JellyImg } from '@/components/media/JellyImg';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -12,6 +12,7 @@ import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { useParallax } from '@/hooks/useParallax';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { cx } from '@/lib/cx';
+import { useCollectionItems, useMovieCollections } from '@/hooks/useCollections';
 import {
   CastRow,
   EpisodeList,
@@ -80,6 +81,8 @@ export default function ItemDetail() {
   }
   const t = item.data.Type;
   if (t === 'Folder' || t === 'CollectionFolder' || t === 'UserView') return <Navigate to={`/library/${id}`} replace />;
+  // Collections have their own canonical route (same page component).
+  if (t === 'BoxSet' && !window.location.pathname.startsWith('/collection/')) return <Navigate to={`/collection/${id}`} replace />;
   return <Detail key={item.data.Id} item={item.data} />;
 }
 
@@ -134,14 +137,12 @@ function Detail({ item }: { item: BaseItemDto }) {
 
   const children = useQuery({
     queryKey: qk.items({ detailChildren: id, type }),
-    enabled: isAlbum || isBoxSet || isPlaylist,
+    enabled: isAlbum || isPlaylist,
     queryFn: ({ signal }) =>
       api.getItems(
         isAlbum
           ? { parentId: id, includeItemTypes: ['Audio'], sortBy: ['ParentIndexNumber', 'IndexNumber', 'SortName'], sortOrder: 'Ascending', limit: 500 }
-          : isBoxSet
-            ? { parentId: id, sortBy: ['PremiereDate', 'SortName'], sortOrder: 'Ascending', limit: 500 }
-            : { parentId: id, limit: 1000 },
+          : { parentId: id, limit: 1000 },
         signal,
       ),
   });
@@ -160,7 +161,11 @@ function Detail({ item }: { item: BaseItemDto }) {
     queryFn: ({ signal }) => api.getSimilar(id, 14, signal),
   });
 
-  const childItems = children.data?.Items ?? [];
+  // BoxSet members share the cache with the "More in <collection>" row (see hooks/useCollections.ts).
+  const collection = useCollectionItems(isBoxSet ? id : undefined);
+  const childItems = isBoxSet ? collection.items : (children.data?.Items ?? []);
+  // Movies: which collection(s) is this film in? Lazy + cached; renders nothing when there is none.
+  const movieCollections = useMovieCollections(id, type === 'Movie');
   const tracks = isAlbum || isPlaylist ? childItems.filter((c) => c.Type === 'Audio' || c.MediaType === 'Audio') : [];
   const playlistHasVideo = isPlaylist && childItems.some((c) => c.MediaType === 'Video');
   const currentTrackId = useMusicPlayer((s) => s.current?.Id ?? null);
@@ -170,15 +175,18 @@ function Detail({ item }: { item: BaseItemDto }) {
     ? (nextEp ?? episodeItems[0])
     : isSeason
       ? (episodeItems.find((e) => (e.UserData?.PlaybackPositionTicks ?? 0) > 0) ?? episodeItems.find((e) => !e.UserData?.Played) ?? episodeItems[0])
-      : isVideoPlayable(item)
-        ? item
-        : undefined;
+      : isBoxSet
+        ? collectionPlayTarget(childItems)
+        : isVideoPlayable(item)
+          ? item
+          : undefined;
   const resumeTicks = playTarget?.UserData?.PlaybackPositionTicks ?? 0;
 
   let onPlay: (() => void) | undefined;
   let playLabel = 'Play';
   if (playTarget && (isVideoPlayable(playTarget))) {
     playLabel = resumeTicks > 0 ? 'Resume' : 'Play';
+    if (isBoxSet) playLabel = resumeTicks > 0 ? `Resume ${playTarget.Name ?? ''}`.trim() : childItems.every((c) => !c.UserData?.Played) ? 'Play first' : 'Play first unwatched';
     if ((isSeries || isSeason) && playTarget.Type === 'Episode') {
       const lbl = episodeLabel(playTarget);
       if (lbl) playLabel = `${resumeTicks > 0 ? 'Resume' : 'Play'} ${lbl}`;
@@ -437,15 +445,19 @@ function Detail({ item }: { item: BaseItemDto }) {
       {isBoxSet ? (
         <section className="detail__section">
           <h2 className="detail__h2">In this collection</h2>
-          {children.isLoading ? (
+          {collection.isLoading ? (
             <Skeleton style={{ height: 240 }} />
-          ) : children.isError ? (
-            <StateMessage tone="error" title="Couldn't load collection" onRetry={() => void children.refetch()} />
+          ) : collection.isError ? (
+            <StateMessage tone="error" title="Couldn't load collection" onRetry={() => void collection.refetch()} />
           ) : (
             <PosterGrid items={childItems} />
           )}
         </section>
       ) : null}
+
+      {movieCollections.slice(0, 2).map((c) => (
+        <CollectionRow key={c.Id} boxset={c} currentId={id} />
+      ))}
 
       {people.length ? <CastRow people={people} /> : null}
 
@@ -464,6 +476,47 @@ function Detail({ item }: { item: BaseItemDto }) {
       ) : null}
 
     </article>
+  );
+}
+
+/** Resume the member in progress, else the first unwatched, else the first one. */
+function collectionPlayTarget(items: BaseItemDto[]): BaseItemDto | undefined {
+  const playable = items.filter(isVideoPlayable);
+  return (
+    playable.find((i) => (i.UserData?.PlaybackPositionTicks ?? 0) > 0) ??
+    playable.find((i) => !i.UserData?.Played) ??
+    playable[0]
+  );
+}
+
+/** "More in <Collection>": release-ordered posters, current film marked, header links to the collection page. */
+function CollectionRow({ boxset, currentId }: { boxset: BaseItemDto; currentId: string }) {
+  const { items, isLoading } = useCollectionItems(boxset.Id);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  // Long collections: bring the current film into view (horizontal only, never scrolls the page).
+  useEffect(() => {
+    const track = wrapRef.current?.querySelector<HTMLElement>('.row__track');
+    const cur = track?.querySelector<HTMLElement>('.media-card--current');
+    if (track && cur) track.scrollLeft = Math.max(0, cur.offsetLeft - (track.clientWidth - cur.offsetWidth) / 2);
+  }, [items.length]);
+  if (!isLoading && items.length < 2) return null;
+  return (
+    <div ref={wrapRef} className="detail__collection">
+      <Row title={`More in ${boxset.Name ?? 'this collection'}`} to={`/collection/${boxset.Id}`} loading={isLoading}>
+        {items.map((m) => {
+          const current = m.Id === currentId;
+          return (
+            <MediaCard
+              key={m.Id}
+              item={m}
+              className={current ? 'media-card--current' : undefined}
+              subtitle={current ? ['Current', m.ProductionYear].filter(Boolean).join(' · ') : undefined}
+              showProgress={!current}
+            />
+          );
+        })}
+      </Row>
+    </div>
   );
 }
 

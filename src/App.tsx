@@ -10,6 +10,7 @@ import Home from '@/pages/Home';
 
 const Library = lazy(() => import('@/pages/Library'));
 const ItemDetail = lazy(() => import('@/pages/ItemDetail'));
+const Collections = lazy(() => import('@/pages/Collections'));
 const Search = lazy(() => import('@/pages/Search'));
 const Settings = lazy(() => import('@/pages/Settings'));
 const Diagnostics = lazy(() => import('@/pages/Diagnostics'));
@@ -42,6 +43,8 @@ export default function App() {
               <Route index element={<Home />} />
               <Route path="/library/:id" element={<Library />} />
               <Route path="/item/:id" element={<ItemDetail />} />
+              <Route path="/collection/:id" element={<ItemDetail />} />
+              <Route path="/collections" element={<Collections />} />
               <Route path="/search" element={<Search />} />
               <Route path="/settings" element={<Settings />} />
               <Route

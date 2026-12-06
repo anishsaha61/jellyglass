@@ -25,13 +25,13 @@
   right: 0;
   z-index: 98; /* below overlay (99) and tab bar (100), above content */
   pointer-events: none;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
 .shell::after {
   bottom: 0;
   height: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + 36px + var(--jg-miniplayer-height, 0px));
-  background: linear-gradient(to top, var(--jg-edge) 0%, var(--jg-edge) 22%, transparent 100%);
+  background: linear-gradient(to top, var(--jg-edge) 0%, transparent 100%);
   -webkit-mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%);
   mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%);
 }

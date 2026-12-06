@@ -18,6 +18,7 @@ import {
 import { GearIcon } from '@/components/media/icons';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
+import { useBoxSets } from '@/hooks/useCollections';
 import './Home.css';
 
 const LATEST_TYPES = new Set(['movies', 'tvshows', 'music', 'homevideos', 'musicvideos']);
@@ -37,6 +38,11 @@ export default function Home() {
   const views = useQuery({ queryKey: qk.views(), queryFn: ({ signal }) => api.getViews(signal) });
   const resume = useQuery({ queryKey: qk.resume(), queryFn: ({ signal }) => api.getResumeItems({ limit: 16 }, signal) });
   const nextUp = useQuery({ queryKey: qk.nextUp(), queryFn: ({ signal }) => api.getNextUp({ limit: 16 }, signal) });
+
+  // "Collections" chip: only when the user has BoxSets and no dedicated BoxSets library already shows up as a chip.
+  const boxsets = useBoxSets();
+  const showCollectionsChip =
+    (boxsets.data?.Items.length ?? 0) > 0 && !(views.data?.Items ?? []).some((v) => v.CollectionType === 'boxsets');
 
   const latestViews = useMemo(
     () => (views.data?.Items ?? []).filter((v) => !v.CollectionType || LATEST_TYPES.has(v.CollectionType)),
@@ -145,6 +151,11 @@ export default function Home() {
               {v.Name}
             </Link>
           ))}
+          {showCollectionsChip ? (
+            <Link to="/collections" className="chip glass glass--control">
+              Collections
+            </Link>
+          ) : null}
         </nav>
       ) : null}
 

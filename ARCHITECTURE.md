@@ -74,7 +74,9 @@ strictly additive and note it in your report.
 | `/login` | `pages/Login` | no | redirects to `/` if signed in |
 | `/` | `pages/Home` | yes | required |
 | `/library/:id` | `pages/Library` (lazy) | yes | required |
-| `/item/:id` | `pages/ItemDetail` (lazy) | yes | required |
+| `/item/:id` | `pages/ItemDetail` (lazy; a BoxSet redirects to `/collection/:id`) | yes | required |
+| `/collection/:id` | `pages/ItemDetail` (BoxSet view: release-ordered members, Play first / first unwatched) | yes | required |
+| `/collections` | `pages/Collections` (lazy; all BoxSets, linked from the Home "Collections" chip) | yes | required |
 | `/search` | `pages/Search` (lazy) | yes | required |
 | `/settings` | `pages/Settings` (lazy; linked from the Home header gear, not a tab) | yes | required |
 | `/watch/:id` | `player/VideoPlayer` (lazy) | **no** (full-screen) | required |
@@ -190,6 +192,21 @@ Types live in `src/api/types.ts` (`BaseItemDto`, `UserItemDataDto`, `MediaSource
 - After mutations (played/favorite) or when playback stops, invalidate `qk.item(id)`, `qk.resume()`,
   `qk.nextUp()` (or `['jf']` for broad refresh).
 - The client is cleared on login/logout.
+
+## Collections (BoxSets)
+
+Jellyfin has no "which collections contain this movie" endpoint (jellyfin-web only goes BoxSet -> children with
+`/Items?ParentId=<boxsetId>`; a movie's `ParentId` is its library). `src/hooks/useCollections.ts` therefore resolves membership
+lazily: 1 request for the BoxSet list (`IncludeItemTypes=BoxSet&Recursive=true`, also drives the Home chip) + 1 request per BoxSet
+(`ParentId=<id>`, 4 in flight, max 100 BoxSets), all cached 10 min under `qk.boxsets()` / `qk.collectionItems(id)` and reused by
+the collection page. It only runs on a Movie detail page, online. Movies in no BoxSet render nothing. Sorting: PremiereDate, then
+ProductionYear, then SortName.
+
+## Tab bar active state
+
+`Shell` highlights the tab that owns the path; pages under no tab (item, collection, library, settings) keep the tab the user came
+from highlighted (default Home) so the pill never disappears. `GlassTabBar` re-measures on class change (sync, pre-paint), resize,
+orientation, font load and per-tab resize, and forgets its cached measurement whenever it hides.
 
 ## Stores
 

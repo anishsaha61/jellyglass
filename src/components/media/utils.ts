@@ -10,6 +10,7 @@ const FOLDER_VIEW_TYPES = new Set(['CollectionFolder', 'UserView', 'Folder']);
 /** Route for an item card. Library-like folders open the library grid; everything else the detail page. */
 export function itemHref(item: BaseItemDto): string {
   if (FOLDER_VIEW_TYPES.has(item.Type)) return `/library/${item.Id}`;
+  if (item.Type === 'BoxSet') return `/collection/${item.Id}`;
   return `/item/${item.Id}`;
 }
 

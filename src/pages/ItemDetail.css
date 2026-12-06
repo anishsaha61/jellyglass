@@ -71,3 +71,8 @@
     background: linear-gradient(180deg, rgba(242, 242, 247, 0) 0%, rgba(242, 242, 247, 0.35) 50%, rgba(242, 242, 247, 0.85) 100%);
   }
 }
+
+/* "More in <collection>": the film you are on gets an accent ring and a "Current" subtitle. */
+.media-card--current .media-card__frame { position: relative; }
+.media-card--current .media-card__frame::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 3px rgb(var(--accent-rgb)); }
+.media-card--current .media-card__subtitle { color: rgb(var(--accent-rgb)); font-weight: 600; }

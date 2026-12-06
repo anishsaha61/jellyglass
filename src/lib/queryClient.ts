@@ -32,4 +32,7 @@ export const qk = {
   episodes: (seriesId: string, seasonId?: string) => ['jf', 'episodes', seriesId, seasonId ?? 'all'] as const,
   similar: (id: string) => ['jf', 'similar', id] as const,
   search: (term: string) => ['jf', 'search', term] as const,
+  boxsets: () => ['jf', 'boxsets'] as const,
+  collectionItems: (boxsetId: string) => ['jf', 'collection', boxsetId] as const,
+  collectionMembership: (boxsetIds: string) => ['jf', 'collection-membership', boxsetIds] as const,
 };
