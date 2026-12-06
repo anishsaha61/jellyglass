@@ -2,6 +2,20 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 import { VitePWA } from 'vite-plugin-pwa';
+import { execSync } from 'node:child_process';
+
+// Build identifier shown in Settings > About and Diagnostics. Falls back to the build timestamp when git is
+// unavailable (e.g. inside Docker, where .git is excluded by .dockerignore).
+const BUILD_TIME = new Date().toISOString();
+function buildId(): string {
+  try {
+    const sha = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    if (sha) return sha;
+  } catch {
+    /* no git */
+  }
+  return BUILD_TIME.replace(/[-:T]/g, '').slice(0, 12);
+}
 
 // =============================================================================
 // PWA: OWNER = PWA/deploy agent.
@@ -11,6 +25,10 @@ import { VitePWA } from 'vite-plugin-pwa';
 // =============================================================================
 
 export default defineConfig({
+  define: {
+    __BUILD_ID__: JSON.stringify(buildId()),
+    __BUILD_TIME__: JSON.stringify(BUILD_TIME),
+  },
   plugins: [
     react(),
     VitePWA({

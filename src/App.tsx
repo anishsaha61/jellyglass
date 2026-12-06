@@ -12,6 +12,7 @@ const Library = lazy(() => import('@/pages/Library'));
 const ItemDetail = lazy(() => import('@/pages/ItemDetail'));
 const Search = lazy(() => import('@/pages/Search'));
 const Settings = lazy(() => import('@/pages/Settings'));
+const Diagnostics = lazy(() => import('@/pages/Diagnostics'));
 const VideoPlayer = lazy(() => import('@/player/VideoPlayer'));
 const MusicPage = lazy(() => import('@/music/MusicPage'));
 const DownloadsPage = lazy(() => import('@/offline/DownloadsPage'));
@@ -43,6 +44,14 @@ export default function App() {
               <Route path="/item/:id" element={<ItemDetail />} />
               <Route path="/search" element={<Search />} />
               <Route path="/settings" element={<Settings />} />
+              <Route
+                path="/settings/diagnostics"
+                element={
+                  <Suspense fallback={<PageFallback />}>
+                    <Diagnostics />
+                  </Suspense>
+                }
+              />
               <Route path="/music/*" element={<MusicPage />} />
               <Route path="/downloads" element={<DownloadsPage />} />
             </Route>

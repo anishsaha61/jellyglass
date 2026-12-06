@@ -1,4 +1,5 @@
 // OWNER: pages agent. Opaque content card (no backdrop-filter) for posters / thumbs / album art.
+import { onImgError } from '@/store/imageErrors';
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -57,7 +58,10 @@ function MediaCardImpl({ item, shape: shapeProp, showProgress = true, subtitle, 
             decoding="async"
             draggable={false}
             onLoad={() => setLoaded(true)}
-            onError={() => setFailed(true)}
+            onError={(e) => {
+              onImgError(e);
+              setFailed(true);
+            }}
           />
         ) : null}
         {played ? (

@@ -188,9 +188,20 @@ export default function Settings() {
         <Fact label="App">
           {CLIENT_NAME} {CLIENT_VERSION}
         </Fact>
+        <Fact label="Build">
+          {__BUILD_ID__}
+        </Fact>
+        <Fact label="Built" wrap>
+          {__BUILD_TIME__}
+        </Fact>
         <Fact label="Device ID" wrap>
           {deviceId}
         </Fact>
+        <Link to="/settings/diagnostics" className="settings__row settings__row--button">
+          <span className="settings__label">Diagnostics</span>
+          <span className="settings__value">Troubleshoot images</span>
+          <Chevron />
+        </Link>
       </Section>
 
       <GlassSheet open={confirm} onClose={() => !signingOut && setConfirm(false)} title="Sign out?" aria-label="Confirm sign out">
