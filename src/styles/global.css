@@ -1,0 +1,44 @@
+/* OWNER: foundation (core). Restyled by the glass design system agent.
+   Reset + base element styles. Uses tokens from glass/tokens.css. */
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+html {
+  -webkit-text-size-adjust: 100%;
+  /* The page colour lives on <html>; <body> stays transparent so the fixed wallpaper layer
+     (.orb-layer, z-index -1) shows through. */
+  background: var(--jg-bg);
+}
+body {
+  margin: 0;
+  background: transparent;
+  color: var(--jg-text);
+  font-family: var(--jg-font);
+  font-size: var(--jg-font-size);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+  text-rendering: optimizeLegibility;
+}
+img { display: block; max-width: 100%; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+input, textarea, select { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+:focus-visible { outline: 2px solid var(--jg-accent); outline-offset: 2px; }
+::selection { background: rgb(var(--accent-rgb) / 0.35); }
+
+/* utility */
+.jg-center { display: grid; place-items: center; min-height: 100%; padding: var(--jg-space-5); }
+.jg-muted { color: var(--jg-text-secondary); }
+.jg-error { color: var(--jg-danger); }
+.jg-warning { color: var(--jg-warning); }
+.jg-page { padding: var(--jg-space-4); }
+.jg-visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within { scroll-behavior: auto; }
+}

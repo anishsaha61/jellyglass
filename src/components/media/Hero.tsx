@@ -1,0 +1,136 @@
+// OWNER: pages agent. Hero carousel: backdrop + logo + meta + Play/Resume. Scroll-snap, auto-advance, dots.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import type { BaseItemDto } from '@/api/types';
+import { api } from '@/api/jellyfin';
+import { GlassButton } from '@/components/glass';
+import { PlayIcon } from '@/components/icons';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { cx } from '@/lib/cx';
+import { formatRemaining, formatRuntime } from '@/lib/time';
+import { InfoIcon } from './icons';
+import { ProgressBar } from './ProgressBar';
+import { episodeLabel, isVideoPlayable, resumeFraction, watchHref } from './utils';
+
+const ADVANCE_MS = 8000;
+
+function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
+  const navigate = useNavigate();
+  const backdrop = api.imageUrl(item, 'Backdrop', { maxWidth: 1600 }) ?? api.imageUrl(item, 'Primary', { maxWidth: 1000 });
+  const logo = api.imageUrl(item, 'Logo', { maxWidth: 560 });
+  const isEpisode = item.Type === 'Episode';
+  const title = isEpisode ? (item.SeriesName ?? item.Name ?? '') : (item.Name ?? '');
+  const resumeTicks = item.UserData?.PlaybackPositionTicks ?? 0;
+  const playable = isVideoPlayable(item);
+  const meta = [
+    isEpisode ? [episodeLabel(item), item.Name].filter(Boolean).join(' · ') : item.ProductionYear ? String(item.ProductionYear) : '',
+    item.OfficialRating ?? '',
+    resumeTicks > 0 ? formatRemaining(item.RunTimeTicks, resumeTicks) : playable ? formatRuntime(item.RunTimeTicks) : '',
+  ].filter(Boolean);
+  const progress = resumeFraction(item);
+
+  return (
+    <div className="hero__slide" role="group" aria-roledescription="slide" aria-label={title} aria-hidden={!active}>
+      {backdrop ? <img className="hero__img" src={backdrop} alt="" decoding="async" loading={active ? 'eager' : 'lazy'} draggable={false} /> : null}
+      <div className="hero__scrim" />
+      <div className="hero__content">
+        {logo ? (
+          <img className="hero__logo" src={logo} alt={title} decoding="async" draggable={false} />
+        ) : (
+          <h2 className="hero__title">{title}</h2>
+        )}
+        {meta.length ? <p className="hero__meta">{meta.join(' · ')}</p> : null}
+        {item.Overview ? <p className="hero__overview">{item.Overview}</p> : null}
+        <div className="hero__actions">
+          {playable ? (
+            <GlassButton
+              variant="primary"
+              icon={<PlayIcon width={18} height={18} />}
+              tabIndex={active ? 0 : -1}
+              onClick={() => navigate(watchHref(item))}
+            >
+              {resumeTicks > 0 ? 'Resume' : 'Play'}
+            </GlassButton>
+          ) : null}
+          <Link to={`/item/${item.Id}`} tabIndex={active ? 0 : -1} className="glass glass-button glass-button--md hero__more">
+            <span className="glass-button__icon">
+              <InfoIcon width={18} height={18} />
+            </span>
+            Details
+          </Link>
+        </div>
+      </div>
+      <ProgressBar value={progress} className="hero__progress" />
+    </div>
+  );
+}
+
+export function Hero({ items }: { items: BaseItemDto[] }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const reduced = useReducedMotion();
+  const count = items.length;
+
+  const goTo = useCallback(
+    (i: number) => {
+      const el = trackRef.current;
+      if (!el || !count) return;
+      const next = ((i % count) + count) % count;
+      el.scrollTo({ left: next * el.clientWidth, behavior: reduced ? 'auto' : 'smooth' });
+    },
+    [count, reduced],
+  );
+
+  const onScroll = () => {
+    const el = trackRef.current;
+    if (!el || !el.clientWidth) return;
+    const i = Math.round(el.scrollLeft / el.clientWidth);
+    setIndex((prev) => (prev === i ? prev : i));
+  };
+
+  useEffect(() => {
+    if (reduced || paused || count < 2) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      goTo(index + 1);
+    }, ADVANCE_MS);
+    return () => clearInterval(t);
+  }, [reduced, paused, count, index, goTo]);
+
+  if (!count) return null;
+
+  return (
+    <section
+      className="hero"
+      aria-roledescription="carousel"
+      aria-label="Featured"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      onTouchStart={() => setPaused(true)}
+      onTouchEnd={() => setPaused(false)}
+    >
+      <div className="hero__track" ref={trackRef} onScroll={onScroll}>
+        {items.map((item, i) => (
+          <HeroSlide key={item.Id} item={item} active={i === index} />
+        ))}
+      </div>
+      {count > 1 ? (
+        <div className="hero__dots" role="group" aria-label="Choose slide">
+          {items.map((item, i) => (
+            <button
+              key={item.Id}
+              type="button"
+              className={cx('hero__dot', i === index && 'is-active')}
+              aria-label={`Show slide ${i + 1} of ${count}`}
+              aria-current={i === index}
+              onClick={() => goTo(i)}
+            />
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}

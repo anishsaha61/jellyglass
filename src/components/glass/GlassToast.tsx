@@ -1,0 +1,50 @@
+// OWNER: glass design system agent. Transient glass pill message.
+// Controlled: render <GlassToast open={!!msg} onClose={() => setMsg(null)}>{msg}</GlassToast>.
+// placement 'bottom' (default) floats above the tab bar + mini player; 'top' under the status bar;
+// 'inline' leaves positioning to you.
+import { forwardRef, useEffect, type HTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { cx } from '@/lib/cx';
+import { lensAttr } from './useMergedRef';
+
+export interface GlassToastProps extends HTMLAttributes<HTMLDivElement> {
+  open: boolean;
+  onClose?: () => void;
+  /** Auto-dismiss after this many ms (default 3500). 0 = stay until closed. */
+  duration?: number;
+  icon?: ReactNode;
+  /** Trailing element, e.g. <GlassButton size="sm" variant="ghost">Undo</GlassButton>. */
+  action?: ReactNode;
+  placement?: 'bottom' | 'top' | 'inline';
+  /** 'polite' status (default) or 'assertive' alert. */
+  tone?: 'polite' | 'assertive';
+  lens?: boolean | string;
+}
+
+export const GlassToast = forwardRef<HTMLDivElement, GlassToastProps>(function GlassToast(
+  { className, open, onClose, duration = 3500, icon, action, placement = 'bottom', tone = 'polite', lens, children, ...rest },
+  ref,
+) {
+  useEffect(() => {
+    if (!open || !onClose || duration <= 0) return;
+    const t = window.setTimeout(onClose, duration);
+    return () => window.clearTimeout(t);
+  }, [open, onClose, duration]);
+
+  if (!open) return null;
+  const node = (
+    <div
+      ref={ref}
+      role={tone === 'assertive' ? 'alert' : 'status'}
+      aria-live={tone}
+      data-lens={lensAttr(lens ?? true, 'toast')}
+      className={cx('glass', 'glass--thick', 'glass-toast', `glass-toast--${placement}`, 'lg-pour', className)}
+      {...rest}
+    >
+      {icon ? <span className="glass-toast__icon">{icon}</span> : null}
+      <span className="glass-toast__message">{children}</span>
+      {action ? <span className="glass-toast__action">{action}</span> : null}
+    </div>
+  );
+  return placement !== 'inline' && typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+});

@@ -1,0 +1,16 @@
+# OWNER: PWA/deploy agent. Works for local use (`docker compose up --build`, then http://localhost:8080)
+# and for Coolify (Docker Compose build pack; Coolify's proxy routes the domain to port 80 - no host port needed).
+services:
+  jellyglass:
+    build: .
+    restart: unless-stopped
+    expose:
+      - "80"
+    # Local testing only; remove or comment out on Coolify (its proxy handles ports):
+    # ports:
+    #   - "8080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3

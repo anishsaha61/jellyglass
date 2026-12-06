@@ -1,0 +1,9 @@
+/* OWNER: pages agent. */
+.search { padding-left: 0; padding-right: 0; max-width: 1500px; }
+.search__title, .search__form, .search__recent { padding: 0 var(--jg-space-4); }
+.search__title { font-size: 28px; letter-spacing: -0.02em; margin-bottom: var(--jg-space-3); }
+.search__recent { margin-top: var(--jg-space-5); }
+.search__recent-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--jg-space-2); }
+.search__recent-head h2 { font-size: 16px; }
+.search__recent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--jg-space-2); }
+.search input[type='search']::-webkit-search-cancel-button { filter: invert(1); }

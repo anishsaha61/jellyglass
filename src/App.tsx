@@ -1,0 +1,56 @@
+// OWNER: foundation (core). Route table. Add new routes here only by coordinating via ARCHITECTURE.md.
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '@/lib/queryClient';
+import { Shell, PageFallback } from '@/components/Shell';
+import { RequireAuth, RedirectIfAuthed } from '@/components/RequireAuth';
+import Login from '@/pages/Login';
+import Home from '@/pages/Home';
+
+const Library = lazy(() => import('@/pages/Library'));
+const ItemDetail = lazy(() => import('@/pages/ItemDetail'));
+const Search = lazy(() => import('@/pages/Search'));
+const Settings = lazy(() => import('@/pages/Settings'));
+const VideoPlayer = lazy(() => import('@/player/VideoPlayer'));
+const MusicPage = lazy(() => import('@/music/MusicPage'));
+const DownloadsPage = lazy(() => import('@/offline/DownloadsPage'));
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <Routes>
+          <Route element={<RedirectIfAuthed />}>
+            <Route path="/login" element={<Login />} />
+          </Route>
+
+          <Route element={<RequireAuth />}>
+            {/* Full-screen routes (no tab bar) */}
+            <Route
+              path="/watch/:id"
+              element={
+                <Suspense fallback={<PageFallback />}>
+                  <VideoPlayer />
+                </Suspense>
+              }
+            />
+
+            {/* Routes inside the app shell */}
+            <Route element={<Shell />}>
+              <Route index element={<Home />} />
+              <Route path="/library/:id" element={<Library />} />
+              <Route path="/item/:id" element={<ItemDetail />} />
+              <Route path="/search" element={<Search />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/music/*" element={<MusicPage />} />
+              <Route path="/downloads" element={<DownloadsPage />} />
+            </Route>
+          </Route>
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </QueryClientProvider>
+  );
+}

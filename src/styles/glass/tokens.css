@@ -1,0 +1,178 @@
+/* OWNER: glass design system agent. Design tokens (CSS custom properties).
+   Other agents: USE these variables, do not redefine them.
+   --jg-*  app tokens (colors, spacing, radii, type, motion, layout)
+   --lg-*  liquid glass material tokens (tint, rim, sheen, depth). Dark theme is primary; a light variant
+           follows prefers-color-scheme (put data-theme="dark" on <html> to keep dark regardless). */
+
+/* Rim-light angle: registered and NON-inherited so tilt updates restyle only surfaces that read it. */
+@property --lg-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 135deg;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* ---- color ---- */
+  --jg-bg: #0b0d12;
+  --jg-bg-elevated: #12151c;
+  --jg-bg-plain: #000000;
+  --jg-text: rgba(255, 255, 255, 0.95);
+  --jg-text-secondary: rgba(255, 255, 255, 0.65);
+  --jg-text-tertiary: rgba(255, 255, 255, 0.42);
+  --jg-accent: #8ab4ff;
+  --accent-rgb: 138 180 255; /* space-separated: rgb(var(--accent-rgb) / .5) */
+  --jg-accent-rgb: var(--accent-rgb);
+  --jg-accent-contrast: #0b0d12;
+  --jg-danger: #ff6b6b;
+  --jg-warning: #ffcc66;
+  --jg-success: #6bdc9a;
+
+  /* opaque grouped surfaces (content cards, list groups: iOS Settings style) */
+  --jg-surface: #15181f;
+  --jg-surface-2: #1d2029;
+  --jg-surface-hover: #1b1e27;
+  --jg-separator: rgba(255, 255, 255, 0.08);
+  --jg-field-bg: rgba(0, 0, 0, 0.28);
+  --jg-scrim: rgba(3, 4, 8, 0.42);
+
+  /* ---- legacy glass tokens (kept for compatibility; map onto the liquid material) ---- */
+  --jg-glass-bg: rgba(255, 255, 255, 0.08);
+  --jg-glass-bg-thin: rgba(255, 255, 255, 0.05);
+  --jg-glass-bg-thick: rgba(12, 14, 22, 0.62);
+  --jg-glass-border: rgba(255, 255, 255, 0.14);
+  --jg-glass-blur: 14px;
+  --jg-glass-saturate: 190%;
+  --jg-glass-shadow: 0 2px 8px rgba(0, 0, 0, 0.4), 0 20px 52px rgba(0, 0, 0, 0.55);
+
+  /* ---- liquid glass material ---- */
+  --lg-tint: rgba(12, 14, 22, 0.52);          /* panel fill */
+  --lg-tint-strong: rgba(12, 14, 22, 0.62);   /* menus / sheets with text over busy content */
+  --lg-tint-float: rgba(10, 12, 20, 0.36);    /* floating chrome: clearer */
+  --lg-tint-control: rgba(255, 255, 255, 0.045); /* buttons / chips */
+  --lg-tint-control-hover: rgba(255, 255, 255, 0.08);
+  --lg-tint-button: rgba(26, 30, 42, 0.42);   /* standalone floating buttons / chips */
+  --lg-rim-hi: rgba(255, 255, 255, 0.26);
+  --lg-rim-mid: rgba(255, 255, 255, 0.12);
+  --lg-rim-lo: rgba(255, 255, 255, 0.04);
+  --lg-sheen: rgba(255, 255, 255, 0.035);     /* soft highlight following the pointer */
+  --lg-inner: inset 0 1px 0.5px rgba(255, 255, 255, 0.12), inset 0 -1px 0.5px rgba(255, 255, 255, 0.03),
+    inset 0 0 24px rgba(255, 255, 255, 0.012);
+  --lg-drop-float: 0 2px 8px rgba(0, 0, 0, 0.4), 0 20px 52px rgba(0, 0, 0, 0.55);
+  --lg-drop-control: 0 1px 3px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.26);
+  --lg-blur: 14px;           /* frosted mode */
+  --lg-saturate: 190%;
+  --lg-liquid-blur: 5px;     /* liquid mode: bend first, then only a whisper of frost */
+  --lg-nav-ink: rgba(255, 255, 255, 0.78);
+  --lg-nav-ink-active: #ffffff;
+  --lg-ink-shadow: 0 0 8px rgba(5, 6, 10, 0.55), 0 1px 2px rgba(5, 6, 10, 0.35); /* bar label contrast */
+  --lg-seg-ink: rgba(255, 255, 255, 0.72);
+  --lg-seg-ink-active: #ffffff;
+  --lg-bubble-tint: rgba(255, 255, 255, 0.10);
+  --lg-bubble-rim: rgb(var(--accent-rgb) / 0.55);
+
+  /* wallpaper (aurora) */
+  --lg-wall-base: linear-gradient(160deg, #0b0e18 0%, #0a0c13 45%, #06070b 100%);
+  --lg-orb-1: rgb(var(--accent-rgb) / 0.42);
+  --lg-orb-2: rgb(132 92 255 / 0.36);  /* violet */
+  --lg-orb-3: rgb(38 196 186 / 0.34);  /* teal */
+  --lg-orb-4: rgb(255 92 170 / 0.3);  /* pink */
+  --lg-band: rgb(255 255 255 / 0.035);
+  --lg-grain-opacity: 0.045;
+
+  /* ---- shape & spacing ---- */
+  --jg-radius-sm: 10px;
+  --jg-radius-md: 16px;
+  --jg-radius-lg: 24px;
+  --jg-radius-xl: 32px;
+  --jg-radius-pill: 999px;
+  --jg-space-1: 4px;
+  --jg-space-2: 8px;
+  --jg-space-3: 12px;
+  --jg-space-4: 16px;
+  --jg-space-5: 24px;
+  --jg-space-6: 32px;
+
+  /* ---- type ---- */
+  --jg-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, system-ui, sans-serif;
+  --jg-font-size: 15px;
+
+  /* ---- motion ---- */
+  --jg-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --jg-duration: 220ms;
+  --lg-spring: cubic-bezier(0.34, 1.56, 0.64, 1);      /* gel: springs back past rest */
+  --lg-spring-soft: cubic-bezier(0.34, 1.3, 0.64, 1);  /* sliding bubble */
+  --lg-pour-duration: 340ms;
+
+  /* ---- layout (read by Shell; safe areas for iOS PWA) ---- */
+  --jg-safe-top: env(safe-area-inset-top, 0px);
+  --jg-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --jg-safe-left: env(safe-area-inset-left, 0px);
+  --jg-safe-right: env(safe-area-inset-right, 0px);
+  --jg-tabbar-height: 64px;
+  --jg-rail-width: 88px;
+}
+
+/* ------------------------------------------------------------------ light theme
+   Whiter tints and a stronger rim; dark ink. Applies when the OS prefers light unless
+   <html data-theme="dark">. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    color-scheme: light;
+    --jg-bg: #f2f2f7;
+    --jg-bg-elevated: #ffffff;
+    --jg-bg-plain: #f2f2f7;
+    --jg-text: rgba(0, 0, 0, 0.88);
+    --jg-text-secondary: rgba(0, 0, 0, 0.6);
+    --jg-text-tertiary: rgba(0, 0, 0, 0.4);
+    --jg-accent: #2a6bf2;
+    --accent-rgb: 42 107 242;
+    --jg-accent-contrast: #ffffff;
+    --jg-danger: #d63a3a;
+    --jg-warning: #a86b00;
+    --jg-success: #1f8a4c;
+    --jg-surface: #ffffff;
+    --jg-surface-2: #f7f7fa;
+    --jg-surface-hover: #fafafc;
+    --jg-separator: rgba(0, 0, 0, 0.08);
+    --jg-field-bg: rgba(255, 255, 255, 0.6);
+    --jg-scrim: rgba(20, 22, 30, 0.22);
+    --jg-glass-bg: rgba(255, 255, 255, 0.5);
+    --jg-glass-bg-thin: rgba(255, 255, 255, 0.35);
+    --jg-glass-bg-thick: rgba(255, 255, 255, 0.66);
+    --jg-glass-border: rgba(0, 0, 0, 0.08);
+    --jg-glass-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.14);
+
+    --lg-tint: rgba(255, 255, 255, 0.56);
+    --lg-tint-strong: rgba(255, 255, 255, 0.7);
+    --lg-tint-float: rgba(255, 255, 255, 0.42);
+    --lg-tint-control: rgba(255, 255, 255, 0.4);
+    --lg-tint-control-hover: rgba(255, 255, 255, 0.55);
+    --lg-tint-button: rgba(255, 255, 255, 0.5);
+    --lg-rim-hi: rgba(255, 255, 255, 0.98);
+    --lg-rim-mid: rgba(255, 255, 255, 0.62);
+    --lg-rim-lo: rgba(0, 0, 0, 0.07);   /* dark low segment so the edge reads on white */
+    --lg-sheen: rgba(255, 255, 255, 0.35);
+    --lg-inner: inset 0 1px 0.5px rgba(255, 255, 255, 0.85), inset 0 -1px 0.5px rgba(255, 255, 255, 0.4),
+      inset 0 0 24px rgba(255, 255, 255, 0.18);
+    --lg-drop-float: 0 2px 8px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.14);
+    --lg-drop-control: 0 1px 3px rgba(0, 0, 0, 0.08), 0 6px 16px rgba(0, 0, 0, 0.08);
+    --lg-saturate: 170%;
+    --lg-nav-ink: rgba(0, 0, 0, 0.66);
+    --lg-nav-ink-active: rgba(0, 0, 0, 0.92);
+    --lg-ink-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+    --lg-seg-ink: rgba(0, 0, 0, 0.62);
+    --lg-seg-ink-active: rgba(0, 0, 0, 0.9);
+    --lg-bubble-tint: rgba(255, 255, 255, 0.55);
+    --lg-bubble-rim: rgb(var(--accent-rgb) / 0.45);
+
+    --lg-wall-base: linear-gradient(160deg, #f4f5fb 0%, #eef0f7 50%, #e8eaf3 100%);
+    --lg-orb-1: rgb(var(--accent-rgb) / 0.3);
+    --lg-orb-2: rgb(150 110 255 / 0.24);
+    --lg-orb-3: rgb(40 200 190 / 0.2);
+    --lg-orb-4: rgb(255 120 180 / 0.2);
+    --lg-band: rgb(255 255 255 / 0.4);
+    --lg-grain-opacity: 0.035;
+  }
+}

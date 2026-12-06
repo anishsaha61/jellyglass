@@ -1,0 +1,67 @@
+/* OWNER: pages agent. */
+.detail { --detail-pad: max(var(--jg-space-4), calc((100% - 1100px) / 2)); position: relative; padding: 0 0 var(--jg-space-5); isolation: isolate; }
+.detail--loading { display: flex; flex-direction: column; gap: var(--jg-space-3); }
+.detail__skeleton-hero { aspect-ratio: 16 / 9; width: 100%; border-radius: var(--jg-radius-lg); }
+
+.detail__backdrop {
+  position: absolute; z-index: -1; top: calc(var(--jg-safe-top) * -1); left: 0; right: 0;
+  height: min(70vh, 640px); overflow: hidden; background: var(--jg-bg-elevated);
+}
+.detail__backdrop-img {
+  width: 100%; height: 100%; object-fit: cover;
+  transform: translate3d(0, var(--jg-parallax, 0px), 0) scale(1.08); will-change: transform;
+}
+.detail__backdrop-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(11, 13, 18, 0.25) 0%, rgba(11, 13, 18, 0.7) 55%, var(--jg-bg) 100%); }
+/* Fade into the wallpaper with a mask (the page behind is the glass wallpaper, not --jg-bg, so a colour fade left a seam). */
+.detail__backdrop {
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+}
+@media (min-width: 900px) {
+  .detail__backdrop {
+    -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%), linear-gradient(90deg, transparent, #000 160px);
+    -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(180deg, #000 55%, transparent 100%), linear-gradient(90deg, transparent, #000 160px);
+    mask-composite: intersect;
+  }
+}
+.detail--music .detail__backdrop { height: 420px; background: linear-gradient(180deg, #1b2030, var(--jg-bg)); }
+
+.detail__nav { padding: var(--jg-space-3) var(--detail-pad) 0; }
+.detail__head { display: flex; flex-direction: column; gap: var(--jg-space-4); padding: clamp(80px, 22vh, 200px) var(--detail-pad) 0; }
+.detail__poster { width: 150px; flex: 0 0 auto; aspect-ratio: 2 / 3; border-radius: var(--jg-radius-md); overflow: hidden; background: var(--jg-bg-elevated); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+.detail__poster--square { aspect-ratio: 1 / 1; width: 180px; }
+.detail__poster img { width: 100%; height: 100%; object-fit: cover; }
+.detail__info { display: flex; flex-direction: column; gap: var(--jg-space-3); min-width: 0; }
+.detail__crumb { color: var(--jg-accent); font-size: 14px; text-decoration: none; }
+.detail__crumb:hover { text-decoration: underline; }
+.detail__title { font-size: clamp(26px, 5vw, 42px); letter-spacing: -0.02em; line-height: 1.1; }
+.detail__logo { max-height: 110px; max-width: min(380px, 80%); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.6)); }
+.detail__meta { margin: 0; display: flex; flex-wrap: wrap; gap: var(--jg-space-2); align-items: center; color: var(--jg-text-secondary); font-size: 14px; }
+.detail__badge { border: 1px solid var(--jg-glass-border); border-radius: 6px; padding: 0 6px; font-size: 12px; color: var(--jg-text); }
+.detail__rating { color: var(--jg-warning); }
+.detail__tagline { margin: 0; font-style: italic; color: var(--jg-text-secondary); }
+@media (min-width: 700px) {
+  .detail__head { flex-direction: row; align-items: flex-end; }
+  .detail__poster { width: 220px; }
+  .detail__poster--square { width: 240px; }
+}
+
+.detail__body { padding: var(--jg-space-5) var(--detail-pad) 0; display: flex; flex-direction: column; gap: var(--jg-space-4); }
+.detail__body > * { max-width: 820px; }
+.detail__overview p { margin: 0 0 var(--jg-space-2); line-height: 1.55; color: var(--jg-text); }
+.detail__overview p.is-clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.detail__genres { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--jg-space-2); }
+.detail__genres .chip { cursor: default; }
+.detail__facts { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--jg-space-4); margin: 0; font-size: 14px; }
+.detail__facts:empty { display: none; }
+.detail__facts dt { color: var(--jg-text-secondary); }
+.detail__facts dd { margin: 0; }
+
+.detail__section { padding: var(--jg-space-5) var(--detail-pad) 0; }
+.detail__h2 { font-size: 20px; margin-bottom: var(--jg-space-3); }
+.detail__tabs { display: flex; gap: var(--jg-space-2); overflow-x: auto; scrollbar-width: none; margin-bottom: var(--jg-space-4); padding-bottom: 2px; }
+.detail__tabs::-webkit-scrollbar { display: none; }
+.detail .row__header, .detail .row__track { padding-left: var(--detail-pad); padding-right: var(--detail-pad); scroll-padding: 0 var(--detail-pad); }
+
+@media (prefers-reduced-motion: reduce) { .detail__backdrop-img { transform: scale(1.02); will-change: auto; } }

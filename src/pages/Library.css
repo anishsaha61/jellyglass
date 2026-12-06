@@ -1,0 +1,26 @@
+/* OWNER: pages agent. */
+.library { padding-top: 0; max-width: 1500px; }
+.library__bar {
+  position: sticky; top: var(--jg-safe-top); z-index: 20;
+  margin: 0 calc(var(--jg-space-4) * -1) var(--jg-space-4);
+  padding: var(--jg-space-3) var(--jg-space-4);
+  display: flex; flex-direction: column; gap: var(--jg-space-3);
+  border-radius: 0 0 var(--jg-radius-lg) var(--jg-radius-lg); border-top: 0;
+}
+.library__heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--jg-space-3); }
+.library__title { font-size: 26px; letter-spacing: -0.02em; min-height: 1.2em; }
+.library__count { font-size: 13px; white-space: nowrap; }
+.library__controls { display: flex; gap: var(--jg-space-2); align-items: center; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.library__controls::-webkit-scrollbar { display: none; }
+.library__select { position: relative; flex: none; }
+.library__select select {
+  appearance: none; -webkit-appearance: none; color: var(--jg-text); font: inherit; font-size: 13px;
+  padding: 7px 28px 7px 14px; border-radius: var(--jg-radius-pill); cursor: pointer; max-width: 180px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.library__select select option { color: #000; }
+.library__body { min-height: 40vh; }
+@media (min-width: 900px) {
+  .library__bar { margin: 0 0 var(--jg-space-4); border-radius: 0 0 var(--jg-radius-lg) var(--jg-radius-lg); }
+}

@@ -1,0 +1,60 @@
+/* OWNER: foundation (core). Restyled by the glass design system agent (class names unchanged).
+   Floating liquid-glass tab bar (mobile) / rail (>= 900px), mini-player overlay above it. */
+.shell {
+  --shell-bar-gap: max(var(--jg-space-3), calc(var(--jg-safe-bottom) - 4px));
+  --shell-bar-width: min(calc(100vw - 2 * var(--jg-space-4) - var(--jg-safe-left) - var(--jg-safe-right)), 440px);
+  min-height: 100%;
+}
+.shell__main {
+  min-height: 100%;
+  padding-top: var(--jg-safe-top);
+  padding-left: var(--jg-safe-left);
+  padding-right: var(--jg-safe-right);
+  /* leave room for floating tab bar + optional mini player */
+  padding-bottom: calc(var(--jg-tabbar-height) + var(--jg-space-6) + var(--jg-safe-bottom) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
+}
+
+.shell__tabbar {
+  position: fixed;
+  z-index: 100;
+  left: 50%;
+  bottom: var(--shell-bar-gap);
+  transform: translateX(-50%);
+  width: var(--shell-bar-width);
+  height: var(--jg-tabbar-height);
+}
+
+.shell__overlay {
+  position: fixed;
+  z-index: 99;
+  left: 50%;
+  translate: -50% 0;
+  width: var(--shell-bar-width);
+  bottom: calc(var(--shell-bar-gap) + var(--jg-tabbar-height) + var(--jg-space-2));
+}
+.shell__overlay:empty { display: none; }
+
+@media (min-width: 900px) {
+  .shell__main {
+    padding-left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));
+    padding-bottom: calc(var(--jg-space-5) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
+  }
+  .shell__tabbar {
+    left: calc(var(--jg-space-3) + var(--jg-safe-left));
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    width: calc(var(--jg-rail-width) - var(--jg-space-3));
+    height: auto;
+    flex-direction: column;
+    border-radius: 28px;
+  }
+  .shell__overlay {
+    left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));
+    right: var(--jg-space-4);
+    translate: none;
+    width: auto;
+    max-width: 720px;
+    bottom: var(--jg-space-4);
+  }
+}

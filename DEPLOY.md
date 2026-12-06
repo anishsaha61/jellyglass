@@ -1,0 +1,82 @@
+# Deploying Jellyglass
+
+Jellyglass is a static single-page app (Vite build served by nginx). It talks directly from the
+browser to your own Jellyfin server, so there is no backend to run.
+
+## 1. Deploy on Coolify
+
+1. In Coolify: **New Resource -> Public/Private Repository** (or your Git source) and select this repo.
+2. Build Pack: **Dockerfile** (it uses `./Dockerfile`; base directory `/`).
+   Alternative: Build Pack **Docker Compose** using `docker-compose.yml`.
+3. Ports Exposes: **80**.
+4. Domain: set e.g. `https://jellyglass.example.com`. Coolify issues the Let's Encrypt certificate automatically.
+   HTTPS is required for the service worker, install prompt and offline features.
+5. Deploy. Health check endpoint: `GET /healthz` returns `ok`.
+
+Local test: `docker compose up --build` after uncommenting the `ports` line, then open http://localhost:8080
+(localhost counts as a secure context, so the PWA features work).
+
+No environment variables are needed; the Jellyfin server URL is entered on the login screen.
+
+## 2. Caching behaviour (so updates actually arrive)
+
+| Path | Cache-Control |
+|---|---|
+| `/assets/*` (hashed) | `public, max-age=31536000, immutable` |
+| `/index.html`, SPA fallback routes | `no-cache` |
+| `/sw.js`, `/manifest.webmanifest`, `/workbox-*.js` | `no-cache` |
+| icons | 1 day |
+
+When a new version is deployed, installed clients show an "Update available" toast; tapping **Reload** activates it.
+If you put a CDN in front, do not override the `no-cache` rules for `sw.js` and `index.html`.
+
+## 3. Jellyfin server requirements
+
+Jellyglass runs on one origin (e.g. `https://jellyglass.example.com`) and calls Jellyfin on another
+(e.g. `https://jellyfin.example.com`). That is a cross-origin request, so:
+
+### Mixed content
+A PWA served over HTTPS **cannot** call an `http://` Jellyfin server: browsers block it (mixed content).
+Put Jellyfin behind HTTPS (Coolify/Caddy/Traefik/nginx reverse proxy with a certificate). The only exception is
+`http://localhost` and `http://127.0.0.1`, which browsers treat as secure.
+Conversely, if you open Jellyglass over plain HTTP on a LAN, an HTTP Jellyfin works but service workers and
+installation will not.
+
+### CORS
+Jellyfin sends CORS headers itself. In **Dashboard -> Networking**:
+- **Known proxies**: add your reverse proxy IP if Jellyfin sits behind one, so client IPs and schemes are detected correctly.
+- **Allowed CORS origins** (older versions: "CORS hosts"; Jellyfin 10.9+ default is `*`): leave it as `*`, or add
+  `https://jellyglass.example.com`.
+- If you proxy Jellyfin through nginx/Traefik/Caddy, do not strip or duplicate `Access-Control-Allow-*` headers, and make
+  sure the proxy forwards `OPTIONS` preflight requests (the `Authorization` / `X-Emby-Authorization` headers trigger a preflight).
+  If you must add CORS at the proxy, allow headers `Authorization, X-Emby-Authorization, Content-Type, Range` and expose
+  `Content-Range, Accept-Ranges, Content-Length`.
+- WebSockets are not used by Jellyglass, but Range requests (seeking) must pass through the proxy.
+
+### Content-Security-Policy
+`nginx.conf` ships a CSP that allows `connect-src`, `img-src` and `media-src` to any `http:`/`https:`/`blob:`/`data:`
+origin, because your Jellyfin address is typed by the user at runtime and cannot be known at build time. Scripts are
+restricted to the app's own origin (`script-src 'self'`). If you only use a single server, replace `https: http:` in those three
+directives with your exact Jellyfin origin in `nginx.conf`.
+
+### What the service worker caches
+- Precached: the app shell (JS/CSS/HTML/icons).
+- Runtime: Jellyfin **image** requests (path contains `/Items/` and `/Images/`) are cached CacheFirst in
+  `jellyfin-images-v1` (max 500 entries, 30 days). Images loaded through `<img>` are cross-origin and therefore stored
+  as opaque responses.
+- Never cached by the SW: API calls, `/Videos/`, `/Audio/`, `/Sessions/`, HLS (`.m3u8`, `.ts`, `.m4s`), any URL with `api_key`,
+  and the offline downloads cache `jellyglass-media-v1` (managed by the app itself).
+
+## 4. Installing the app
+
+- **Android (Chrome/Edge/Samsung Internet)**: open the site, tap the in-app **Install** banner, or browser menu -> *Install app*.
+- **Desktop (Chrome/Edge)**: click the install icon in the address bar, or the in-app **Install** banner.
+  Safari 17+ on macOS: *File -> Add to Dock*.
+- **iPhone/iPad (Safari only)**: tap **Share -> Add to Home Screen -> Add**. iOS has no install prompt; Jellyglass shows a hint
+  in Safari. Other iOS browsers cannot install web apps the same way (they can on iOS 16.4+ via their own share menu,
+  but Safari is the reliable path).
+
+## 5. Troubleshooting
+- No install option: check you are on HTTPS and that `/manifest.webmanifest` and `/sw.js` load (DevTools -> Application).
+- Login says network error: usually CORS or mixed content (see section 3). Check the browser console.
+- Old version stuck: DevTools -> Application -> Service Workers -> Unregister, or confirm `sw.js` is served with `no-cache`.
