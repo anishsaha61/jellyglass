@@ -2,6 +2,7 @@
 // Seek bar with buffered ranges, scrubbing (pointer + keyboard) and a time/thumbnail tooltip.
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { formatClock } from '@/lib/time';
+import { useImageSrc } from '@/hooks/useJellyImage';
 import { trickplayFrame, type TrickplayHandle } from './trickplay';
 
 export interface SeekBarProps {
@@ -74,6 +75,7 @@ export function SeekBar({ currentTime, duration, buffered, trickplay, onSeek, on
   const shown = scrubTime ?? currentTime;
   const pct = duration > 0 ? Math.min(100, (shown / duration) * 100) : 0;
   const frame = hover && trickplay ? trickplayFrame(trickplay, hover.time) : null;
+  const frameImg = useImageSrc(frame?.url);
   const scale = frame ? THUMB_DISPLAY_WIDTH / frame.width : 1;
   const trackWidth = trackRef.current?.getBoundingClientRect().width ?? 0;
   const tipHalf = frame ? THUMB_DISPLAY_WIDTH / 2 : 32;
@@ -122,7 +124,7 @@ export function SeekBar({ currentTime, duration, buffered, trickplay, onSeek, on
                 style={{
                   width: frame.width * scale,
                   height: frame.height * scale,
-                  backgroundImage: `url("${frame.url}")`,
+                  backgroundImage: frameImg.src ? `url("${frameImg.src}")` : undefined,
                   backgroundPosition: `-${frame.x * scale}px -${frame.y * scale}px`,
                   backgroundSize: `${frame.sheetWidth * scale}px ${frame.sheetHeight * scale}px`,
                 }}

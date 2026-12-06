@@ -1,6 +1,7 @@
 // OWNER: music/offline agent. Full-screen now-playing sheet (opened from the MiniPlayer).
 // Portalled to <body>: the Shell overlay is a stacking context below the tab bar, so a sheet rendered inside it
 // would sit underneath the tabs.
+import { JellyImg } from '@/components/media/JellyImg';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -77,7 +78,7 @@ export default function NowPlaying({ open, onClose }: NowPlayingProps) {
         </div>
 
         <div className="np__art">
-          {art.src ? <img src={art.src} alt={current.Album ? `Album art for ${current.Album}` : ''} onError={art.onError} draggable={false} /> : <NoteGlyph width={64} height={64} />}
+          {art.src ? <JellyImg src={art.src} alt={current.Album ? `Album art for ${current.Album}` : ''} onFail={art.onError} draggable={false} /> : <NoteGlyph width={64} height={64} />}
         </div>
 
         <div className="np__meta">

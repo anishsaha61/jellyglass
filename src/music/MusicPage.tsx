@@ -1,4 +1,5 @@
 // OWNER: music/offline agent. Route: /music/* (single page; tab + library live in the query string).
+import { JellyImg } from '@/components/media/JellyImg';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -53,7 +54,7 @@ function Art({ item, size, round }: { item: BaseItemDto; size: number; round?: b
   const art = useArtwork(item, size);
   return (
     <span className={cx('music-art', round && 'music-art--round')}>
-      {art.src ? <img src={art.src} alt="" loading="lazy" onError={art.onError} draggable={false} /> : <NoteGlyph width={28} height={28} />}
+      {art.src ? <JellyImg src={art.src} alt="" loading="lazy" onFail={art.onError} draggable={false} /> : <NoteGlyph width={28} height={28} />}
     </span>
   );
 }

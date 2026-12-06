@@ -1,5 +1,6 @@
 // OWNER: video player agent.
 // "Up Next" card shown when an episode ends: 10 s countdown, play now, cancel.
+import { JellyImg } from '@/components/media/JellyImg';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
@@ -34,7 +35,7 @@ export function UpNext({ next, seconds = 10, onPlay, onCancel }: UpNextProps) {
 
   return (
     <GlassPanel variant="thick" className="vp-upnext" role="dialog" aria-label="Up next" aria-live="polite">
-      {img ? <img className="vp-upnext__img" src={img} alt="" /> : null}
+      {img ? <JellyImg className="vp-upnext__img" src={img} alt="" /> : null}
       <div className="vp-upnext__body">
         <div className="vp-upnext__eyebrow">Up next in {left}s</div>
         <div className="vp-upnext__title">{[se, next.Name].filter(Boolean).join(' · ')}</div>

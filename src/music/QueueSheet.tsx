@@ -1,5 +1,6 @@
 // OWNER: music/offline agent. Reorderable / removable play queue. Reordering: drag the grip (pointer events, works
 // with touch) or focus the grip and press ArrowUp / ArrowDown.
+import { JellyImg } from '@/components/media/JellyImg';
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { GlassSheet } from '@/components/glass';
@@ -37,7 +38,7 @@ function QueueArt({ item }: { item: BaseItemDto }) {
   const art = useArtwork(item, 96);
   return (
     <span className="queue__art">
-      {art.src ? <img src={art.src} alt="" loading="lazy" onError={art.onError} draggable={false} /> : <NoteGlyph width={18} height={18} />}
+      {art.src ? <JellyImg src={art.src} alt="" loading="lazy" onFail={art.onError} draggable={false} /> : <NoteGlyph width={18} height={18} />}
     </span>
   );
 }

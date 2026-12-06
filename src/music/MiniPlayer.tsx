@@ -1,6 +1,7 @@
 // OWNER: music/offline agent. Rendered by the Shell in its overlay slot above the tab bar.
 // Returns null when nothing is playing; while visible it publishes --jg-miniplayer-height on <html>
 // (its height plus a small gap) so the Shell pads page content.
+import { JellyImg } from '@/components/media/JellyImg';
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { GlassPanel } from '@/components/glass';
 import { useArtwork } from '@/offline/useArtwork';
@@ -56,7 +57,7 @@ export function MiniPlayer() {
       <GlassPanel ref={ref} variant="thick" lens="bar" className="miniplayer" role="region" aria-label="Mini player">
         <button type="button" className="miniplayer__main" onClick={openSheet} aria-label={`Open now playing: ${current.Name ?? 'track'}`}>
           <span className="miniplayer__art">
-            {art.src ? <img src={art.src} alt="" onError={art.onError} draggable={false} /> : <NoteGlyph width={20} height={20} />}
+            {art.src ? <JellyImg src={art.src} alt="" onFail={art.onError} draggable={false} /> : <NoteGlyph width={20} height={20} />}
           </span>
           <span className="miniplayer__text">
             <span className="miniplayer__title">{current.Name ?? 'Unknown track'}</span>

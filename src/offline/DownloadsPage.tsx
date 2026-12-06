@@ -1,4 +1,5 @@
 // OWNER: music/offline agent. Route: /downloads. Reads only from IndexedDB / in-memory store, so it works with no network.
+import { JellyImg } from '@/components/media/JellyImg';
 import { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -35,7 +36,7 @@ function Poster({ item, kind }: { item: BaseItemDto; kind?: string }) {
   return (
     <span className={cx('dl-poster', kind === 'video' && 'dl-poster--video')}>
       {art.src ? (
-        <img src={art.src} alt="" loading="lazy" onError={art.onError} draggable={false} />
+        <JellyImg src={art.src} alt="" loading="lazy" onFail={art.onError} draggable={false} />
       ) : kind === 'video' ? (
         <FilmGlyph width={26} height={26} />
       ) : (

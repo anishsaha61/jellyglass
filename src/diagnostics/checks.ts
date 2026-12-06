@@ -3,6 +3,7 @@
 import { api, tokenParamName, fetchPublicSystemInfo } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
 import { useImageErrors } from '@/store/imageErrors';
+import { IMAGE_CACHE_NAME, needsBlob, swRouteWouldIntercept } from '@/lib/jellyImage';
 
 export type Status = 'pass' | 'warn' | 'fail';
 export interface CheckResult {
@@ -23,7 +24,7 @@ export interface DiagnosticsReport {
   startedAt: string;
 }
 
-const IMAGE_CACHE = 'jellyfin-images-v2';
+const IMAGE_CACHE = IMAGE_CACHE_NAME;
 const TIMEOUT_MS = 8000;
 
 // ---------------------------------------------------------------------------
@@ -129,6 +130,26 @@ function probeImage(url: string, referrerPolicy?: ReferrerPolicy): Promise<Image
     if (referrerPolicy) img.referrerPolicy = referrerPolicy;
     img.src = url;
   });
+}
+
+/** fetch() the image, show it through a blob: URL in an <img> (what the app does under mixed content). */
+async function probeBlobImage(url: string): Promise<ImageProbe> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  let objectUrl: string | null = null;
+  try {
+    const res = await fetch(url, { credentials: 'omit', signal: ctrl.signal });
+    if (!res.ok) return { ok: false, detail: `fetch returned HTTP ${res.status}` };
+    const blob = await res.blob();
+    objectUrl = URL.createObjectURL(blob);
+    const shown = await probeImage(objectUrl);
+    return { ok: shown.ok, detail: `fetched ${blob.size} bytes (${blob.type || 'no type'}); blob <img>: ${shown.detail}` };
+  } catch (e) {
+    return { ok: false, detail: `fetch threw ${errText(e)}` };
+  } finally {
+    clearTimeout(timer);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function describeProbe(p: FetchProbe): string {
@@ -316,6 +337,8 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
   let headerProbe: FetchProbe | null = null;
   let lowerProbe: FetchProbe | null = null;
   let upgradedOk: boolean | null = null;
+  let blobOk: boolean | null = null; // fetch -> blob: URL -> <img>
+  let blobActive = false; // the app itself uses the blob path for this URL
   let cacheHit: string | null = null;
   let sampleUrl: string | undefined;
 
@@ -385,6 +408,23 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
       const imgNoRef = await probeImage(sampleUrl, 'no-referrer');
       add(G3, 'img-noref', imgNoRef.ok ? 'pass' : 'fail', '<img> load with referrerPolicy no-referrer', imgNoRef.detail);
 
+      const blobProbe = await probeBlobImage(sampleUrl);
+      blobOk = blobProbe.ok;
+      blobActive = needsBlob(sampleUrl);
+      add(G3, 'img-blob', blobProbe.ok ? 'pass' : 'fail', 'Image via fetch->blob', blobProbe.detail);
+      const intercepts = swRouteWouldIntercept(sampleUrl);
+      add(
+        G3,
+        'sw-route',
+        intercepts ? 'warn' : 'pass',
+        'Service worker image route would intercept this image',
+        (intercepts
+          ? 'yes: the image route (CacheFirst, https cross-origin Jellyfin images) handles this URL.'
+          : 'no: this build\'s image route only handles https cross-origin images, so this URL bypasses the worker.') +
+          ` The app loads it ${blobActive ? 'with fetch->blob (mixed-content workaround active)' : 'as a plain <img src>'}.` +
+          (hasController ? ' (A page controlled by an OLDER worker build still routes http images through it until the update is applied.)' : ''),
+      );
+
       if (serverHttp) {
         const up = sampleUrl.replace(/^http:/i, 'https:');
         const upr = await probeImage(up);
@@ -421,7 +461,22 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
       fix: 'Press "Reset app" below (it unregisters the service worker, clears caches and reloads), then run the checks again. Fixes shipped later will not reach the phone until the update is applied.',
     });
   }
-  if (imgFailing) {
+  if (imgFailing && blobOk === true) {
+    // Plain <img> fails but fetch->blob works.
+    causes.push(
+      blobActive || mixed
+        ? {
+            severity: 'likely',
+            title: 'Mixed content handled: the app\'s blob workaround is active, images should be fine',
+            fix: `A plain <img> cannot load http images on this https page, but fetch->blob works, and the app loads artwork that way${ie.count > 0 ? ` (the ${ie.count} failure(s) counted since launch may predate the update: press "Reset app" and reopen Home)` : ''}. If posters are still broken, make sure the newest build is running (see the checks above) and press "Reset app".`,
+          }
+        : {
+            severity: 'likely',
+            title: 'Plain <img> fails but fetch->blob works',
+            fix: 'The browser blocks the <img> request but allows fetch. Force the app\'s blob loader: run localStorage.setItem("jellyglass.forceBlobImages","1") in the console (or Settings > Advanced if available) and reload.',
+          },
+    );
+  } else if (imgFailing) {
     if (corsProbe && noCorsProbe && isAuthFail(corsProbe) && isAuthFail(headerProbe ?? { kind: 'error' })) {
       causes.push({
         severity: 'likely',
@@ -438,6 +493,13 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
       });
     }
     if (mixed) {
+      if (blobOk === false && hasController) {
+        causes.push({
+          severity: 'possible',
+          title: 'An older service worker may be intercepting image fetches',
+          fix: 'fetch->blob fails while the page is controlled by a service worker. Press "Reset app" so the newest worker (which leaves http images alone) takes over.',
+        });
+      }
       if (corsProbe?.kind === 'error' || upgradedOk === false) {
         causes.push({
           severity: 'likely',

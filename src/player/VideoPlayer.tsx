@@ -50,6 +50,7 @@ import {
   subtitleDelivery,
   subtitleStreams,
 } from './streamPlan';
+import { useImageSrc } from '@/hooks/useJellyImage';
 import { displayTitle, pauseMusicPlayer, useMediaSession, useWakeLock } from './useMediaIntegrations';
 import { usePlaybackSession } from './usePlaybackSession';
 import './player.css';
@@ -476,6 +477,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
     (item.ParentBackdropItemId && item.ParentBackdropImageTags?.[0]
       ? api.imageUrlById(item.ParentBackdropItemId, 'Backdrop', { maxWidth: 1920 }, item.ParentBackdropImageTags[0])
       : undefined);
+  const posterImg = useImageSrc(backdrop);
   const finePointer = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches,
     [],
@@ -527,7 +529,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
         crossOrigin="anonymous"
         controls={false}
         controlsList="nodownload"
-        poster={backdrop}
+        poster={posterImg.src}
         x-webkit-airplay="allow"
         aria-label={title}
       >

@@ -22,3 +22,8 @@ export function onImgError(e: SyntheticEvent<HTMLImageElement>): void {
   const img = e.currentTarget;
   useImageErrors.getState().record(img.currentSrc || img.src);
 }
+
+/** Count a failure that did not come from an <img> onError event (blob loader). */
+export function recordImgError(url: string): void {
+  useImageErrors.getState().record(url);
+}

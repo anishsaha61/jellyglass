@@ -1,5 +1,5 @@
 // OWNER: pages agent. Cast & crew row; names link to a search for that person.
-import { onImgError } from '@/store/imageErrors';
+import { JellyImg } from './JellyImg';
 import { Link } from 'react-router-dom';
 import type { BaseItemPerson } from '@/api/types';
 import { api } from '@/api/jellyfin';
@@ -23,7 +23,7 @@ export function CastRow({ people, title = 'Cast & Crew' }: { people: BaseItemPer
               <span className="cast__initial" aria-hidden="true">
                 {p.Name.slice(0, 1)}
               </span>
-              {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={onImgError} /> : null}
+              {src ? <JellyImg src={src} alt="" loading="lazy" decoding="async" draggable={false} /> : null}
             </span>
             <span className="cast__name">{p.Name}</span>
             <span className="cast__role">{p.Role || p.Type || ''}</span>

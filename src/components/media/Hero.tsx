@@ -1,5 +1,5 @@
 // OWNER: pages agent. Hero carousel: backdrop + logo + meta + Play/Resume. Scroll-snap, auto-advance, dots.
-import { onImgError } from '@/store/imageErrors';
+import { JellyImg } from './JellyImg';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -32,11 +32,11 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
 
   return (
     <div className="hero__slide" role="group" aria-roledescription="slide" aria-label={title} aria-hidden={!active}>
-      {backdrop ? <img className="hero__img" src={backdrop} alt="" decoding="async" loading={active ? 'eager' : 'lazy'} draggable={false} onError={onImgError} /> : null}
+      {backdrop ? <JellyImg className="hero__img" src={backdrop} alt="" decoding="async" loading={active ? 'eager' : 'lazy'} draggable={false} /> : null}
       <div className="hero__scrim" />
       <div className="hero__content">
         {logo ? (
-          <img className="hero__logo" src={logo} alt={title} decoding="async" draggable={false} onError={onImgError} />
+          <JellyImg className="hero__logo" src={logo} alt={title} decoding="async" draggable={false} />
         ) : (
           <h2 className="hero__title">{title}</h2>
         )}

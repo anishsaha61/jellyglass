@@ -1,5 +1,5 @@
 // OWNER: pages agent. Episode rows: still + progress, title, runtime, overview, play button.
-import { onImgError } from '@/store/imageErrors';
+import { JellyImg } from './JellyImg';
 import { Link } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
 import { api } from '@/api/jellyfin';
@@ -23,7 +23,7 @@ export function EpisodeList({ episodes, showSeriesName }: { episodes: BaseItemDt
         return (
           <li key={ep.Id} className="episode">
             <Link to={watchHref(ep)} className="episode__thumb" aria-label={label}>
-              {still ? <img src={still} alt="" loading="lazy" decoding="async" draggable={false} onError={onImgError} /> : null}
+              {still ? <JellyImg src={still} alt="" loading="lazy" decoding="async" draggable={false} /> : null}
               <span className="episode__play" aria-hidden="true">
                 <PlayIcon width={22} height={22} />
               </span>

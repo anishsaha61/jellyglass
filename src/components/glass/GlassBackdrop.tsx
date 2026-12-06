@@ -4,10 +4,11 @@
 //   aurora | accent    drifting colour orbs, bands and grain
 //   plain              flat background
 // Ambient crossfades with opacity only; the blur is rasterised once per image, never per frame.
-import { forwardRef, useEffect, useState, type HTMLAttributes } from 'react';
+import { forwardRef, useEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { cx } from '@/lib/cx';
 import { useGlass } from '@/lib/glass';
 import { useAmbient } from '@/lib/glass/ambient';
+import { acquireImage, needsBlob } from '@/lib/jellyImage';
 import '@/styles/glass/wallpaper.css';
 
 export type GlassBackdropProps = HTMLAttributes<HTMLDivElement>;
@@ -30,16 +31,26 @@ function AmbientLayer() {
   const url = useAmbient((s) => s.url);
   const [layers, setLayers] = useState<Layer[]>([]);
   const [lowMem] = useState(isLowMemory);
+  // blob: URL holds (mixed-content path) per layer id, released once the layer is gone.
+  const releases = useRef(new Map<number, () => void>());
 
   // Preload, then add the new layer hidden and reveal it on the next frames (opacity transition).
   useEffect(() => {
     let cancelled = false;
     const id = ++seq;
-    const add = (u: string | null) => {
-      if (cancelled) return;
+    const add = (u: string | null, release?: () => void) => {
+      if (cancelled) {
+        release?.();
+        return;
+      }
+      if (release) releases.current.set(id, release);
       setLayers((prev) => {
         const last = prev[prev.length - 1];
-        if (last && last.url === u) return prev;
+        if (last && last.url === u) {
+          release?.();
+          releases.current.delete(id);
+          return prev;
+        }
         return [...prev.filter((l) => l.shown).slice(-1), { id, url: u, shown: false }];
       });
       requestAnimationFrame(() =>
@@ -48,19 +59,49 @@ function AmbientLayer() {
         }),
       );
     };
+    const ctrl = new AbortController();
     if (!url) {
       add(null);
     } else {
-      const img = new Image();
-      img.decoding = 'async';
-      img.onload = () => add(url);
-      img.onerror = () => add(null);
-      img.src = url;
+      // Mixed content (https page, http Jellyfin): fetch the tiny image and use a blob: URL for the CSS background.
+      const resolved: Promise<{ src: string; release?: () => void }> = needsBlob(url) ? acquireImage(url, ctrl.signal) : Promise.resolve({ src: url });
+      resolved.then(
+        (h) => {
+          const img = new Image();
+          img.decoding = 'async';
+          img.onload = () => add(h.src, h.release);
+          img.onerror = () => {
+            h.release?.();
+            add(null);
+          };
+          img.src = h.src;
+        },
+        () => add(null),
+      );
     }
     return () => {
       cancelled = true;
+      ctrl.abort();
     };
   }, [url]);
+
+  // Release blob holds of layers that were dropped; release everything on unmount.
+  useEffect(() => {
+    const live = new Set(layers.map((l) => l.id));
+    for (const [id, rel] of [...releases.current]) {
+      if (!live.has(id)) {
+        rel();
+        releases.current.delete(id);
+      }
+    }
+  }, [layers]);
+  useEffect(() => {
+    const map = releases.current;
+    return () => {
+      for (const rel of map.values()) rel();
+      map.clear();
+    };
+  }, []);
 
   // Drop layers that are fully covered once the newest one has faded in.
   useEffect(() => {

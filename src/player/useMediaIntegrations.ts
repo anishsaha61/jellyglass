@@ -3,6 +3,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
+import { immediateArtwork, resolveArtwork, type ArtworkSpec } from '@/lib/mediaArtwork';
+import { needsBlob } from '@/lib/jellyImage';
 import { useMusicPlayer, type MusicPlayerState } from '@/music/useMusicPlayer';
 
 export function displayTitle(item: BaseItemDto | undefined): { title: string; subtitle: string } {
@@ -33,18 +35,33 @@ export function useMediaSession(videoRef: RefObject<HTMLVideoElement>, item: Bas
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !item) return;
     const ms = navigator.mediaSession;
     const { title, subtitle } = displayTitle(item);
-    const artwork: MediaImage[] = [];
+    const specs: ArtworkSpec[] = [];
     const primary =
       item.Type === 'Episode' && item.SeriesId && item.SeriesPrimaryImageTag
         ? api.imageUrlById(item.SeriesId, 'Primary', { maxWidth: 512 }, item.SeriesPrimaryImageTag)
         : api.imageUrl(item, 'Primary', { maxWidth: 512 });
-    if (primary) artwork.push({ src: primary, sizes: '512x512' });
+    if (primary) specs.push({ src: primary, sizes: '512x512' });
     const backdrop = api.imageUrl(item, 'Backdrop', { maxWidth: 1280 });
-    if (backdrop) artwork.push({ src: backdrop, sizes: '1280x720' });
+    if (backdrop) specs.push({ src: backdrop, sizes: '1280x720' });
+    const metaInfo = { title: item.Type === 'Episode' ? (item.Name ?? title) : title, artist: item.Type === 'Episode' ? title : subtitle, album: item.SeasonName ?? '' };
     try {
-      ms.metadata = new MediaMetadata({ title: item.Type === 'Episode' ? (item.Name ?? title) : title, artist: item.Type === 'Episode' ? title : subtitle, album: item.SeasonName ?? '', artwork });
+      ms.metadata = new MediaMetadata({ ...metaInfo, artwork: immediateArtwork(specs) });
     } catch {
       /* ignore */
+    }
+    // Mixed content (https page, http server): swap in blob: artwork once loaded.
+    const artCtrl = new AbortController();
+    let artRelease: (() => void) | undefined;
+    if (specs.some((s) => needsBlob(s.src))) {
+      void resolveArtwork(specs, artCtrl.signal).then((r) => {
+        if (artCtrl.signal.aborted) return r.release();
+        artRelease = r.release;
+        try {
+          if (r.artwork.length) ms.metadata = new MediaMetadata({ ...metaInfo, artwork: r.artwork });
+        } catch {
+          /* ignore */
+        }
+      });
     }
 
     const v = () => videoRef.current;
@@ -100,6 +117,8 @@ export function useMediaSession(videoRef: RefObject<HTMLVideoElement>, item: Bas
     el?.addEventListener('ratechange', updatePosition);
 
     return () => {
+      artCtrl.abort();
+      artRelease?.();
       el?.removeEventListener('play', onPlay);
       el?.removeEventListener('pause', onPause);
       el?.removeEventListener('seeked', updatePosition);

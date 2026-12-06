@@ -1,5 +1,5 @@
 // OWNER: pages agent. Item detail for Movie, Series, Season, Episode, BoxSet, MusicAlbum, MusicArtist, Audio, Playlist.
-import { onImgError } from '@/store/imageErrors';
+import { JellyImg } from '@/components/media/JellyImg';
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -245,7 +245,7 @@ function Detail({ item }: { item: BaseItemDto }) {
   return (
     <article className={cx('detail', squareArt && 'detail--music')}>
       <div className="detail__backdrop" ref={heroRef} aria-hidden="true">
-        {backdrop && (hasBackdrop || !squareArt) ? <img className="detail__backdrop-img" src={backdrop} alt="" decoding="async" onError={onImgError} /> : null}
+        {backdrop && (hasBackdrop || !squareArt) ? <JellyImg className="detail__backdrop-img" src={backdrop} alt="" decoding="async" /> : null}
         <div className="detail__backdrop-scrim" />
       </div>
 
@@ -258,7 +258,7 @@ function Detail({ item }: { item: BaseItemDto }) {
       <header className="detail__head">
         {poster ? (
           <div className={cx('detail__poster', squareArt && 'detail__poster--square')}>
-            <img src={poster} alt="" decoding="async" onError={onImgError} />
+            <JellyImg src={poster} alt="" decoding="async" />
           </div>
         ) : null}
         <div className="detail__info">
@@ -279,7 +279,7 @@ function Detail({ item }: { item: BaseItemDto }) {
             </Link>
           ) : null}
           {logo && !isEpisode ? (
-            <img className="detail__logo" src={logo} alt={title ?? ''} decoding="async" onError={onImgError} />
+            <JellyImg className="detail__logo" src={logo} alt={title ?? ''} decoding="async" />
           ) : (
             <h1 className="detail__title">{isEpisode ? item.Name : title}</h1>
           )}

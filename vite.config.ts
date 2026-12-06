@@ -67,6 +67,9 @@ export default defineConfig({
         clientsClaim: true, // skipWaiting is NOT set: updates activate when the user accepts the prompt
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/sw\.js$/, /^\/workbox-.*\.js$/, /^\/manifest\.webmanifest$/],
+        // Only Jellyfin IMAGE requests from an https origin are runtime-cached. Plain-http (cross-origin) image
+        // requests bypass the worker entirely: a worker (https context) fetching http:// is mixed content and
+        // fails, so those are loaded and persisted by the page instead (src/lib/jellyImage.ts, same cache name).
         // Only Jellyfin IMAGE requests are runtime-cached. Everything else (API, /Videos/, /Audio/,
         // /Sessions/, HLS playlists/segments, the `jellyglass-media-v1` offline cache)
         // matches no route, so the browser handles it natively (Range requests stay intact).
@@ -74,6 +77,7 @@ export default defineConfig({
           {
             urlPattern: ({ request, url, sameOrigin }) => {
               if (sameOrigin) return false;
+              if (url.protocol !== 'https:') return false; // http cross-origin: let the page handle it (mixed content)
               if (request.method !== 'GET' || request.headers.has('range')) return false;
               const p = url.pathname;
               if (!p.includes('/Items/') || !p.includes('/Images/')) return false;

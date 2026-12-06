@@ -1,5 +1,5 @@
 // OWNER: pages agent. Opaque content card (no backdrop-filter) for posters / thumbs / album art.
-import { onImgError } from '@/store/imageErrors';
+import { JellyImg } from './JellyImg';
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -49,7 +49,7 @@ function MediaCardImpl({ item, shape: shapeProp, showProgress = true, subtitle, 
           {title.slice(0, 1).toUpperCase()}
         </span>
         {image.src && !failed ? (
-          <img
+          <JellyImg
             className="media-card__img"
             src={image.src}
             srcSet={image.srcSet}
@@ -58,10 +58,7 @@ function MediaCardImpl({ item, shape: shapeProp, showProgress = true, subtitle, 
             decoding="async"
             draggable={false}
             onLoad={() => setLoaded(true)}
-            onError={(e) => {
-              onImgError(e);
-              setFailed(true);
-            }}
+            onFail={() => setFailed(true)}
           />
         ) : null}
         {played ? (

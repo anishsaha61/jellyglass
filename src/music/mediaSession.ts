@@ -2,6 +2,8 @@
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
 import { getOfflineImageUrl } from '@/offline/downloads';
+import { immediateArtwork, resolveArtwork, type ArtworkSpec } from '@/lib/mediaArtwork';
+import { needsBlob } from '@/lib/jellyImage';
 
 export interface MediaSessionActions {
   play: () => void;
@@ -37,28 +39,44 @@ export function bindMediaSession(actions: MediaSessionActions): void {
   set('seekforward', (d) => actions.seekBy(d.seekOffset ?? 10));
 }
 
+let artworkRelease: (() => void) | null = null;
+let metadataToken = 0;
+
 export async function setMediaMetadata(item: BaseItemDto | null): Promise<void> {
   if (!supported) return;
+  const token = ++metadataToken;
+  artworkRelease?.();
+  artworkRelease = null;
   if (!item) {
     navigator.mediaSession.metadata = null;
     return;
   }
-  const artwork: MediaImage[] = [];
+  const specs: ArtworkSpec[] = [];
   for (const size of [96, 256, 512]) {
     const url = api.imageUrl(item, 'Primary', { maxWidth: size, maxHeight: size });
-    if (url) artwork.push({ src: url, sizes: `${size}x${size}` });
+    if (url) specs.push({ src: url, sizes: `${size}x${size}` });
   }
-  const meta = new MediaMetadata({
+  const info = {
     title: item.Name ?? '',
     artist: item.Artists?.join(', ') || item.AlbumArtist || '',
     album: item.Album ?? '',
-    artwork,
-  });
+  };
+  const meta = new MediaMetadata({ ...info, artwork: immediateArtwork(specs) });
   navigator.mediaSession.metadata = meta;
+  // Mixed content (https page, http server): the plain artwork URLs are blocked, so use blob: URLs from the image loader.
+  if (specs.some((s) => needsBlob(s.src))) {
+    const resolved = await resolveArtwork(specs);
+    if (token !== metadataToken) {
+      resolved.release();
+      return;
+    }
+    artworkRelease = resolved.release;
+    if (resolved.artwork.length) navigator.mediaSession.metadata = new MediaMetadata({ ...info, artwork: resolved.artwork });
+  }
   // Offline: server artwork is unreachable, swap in the stored copy if we have one.
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     const local = await getOfflineImageUrl(item.Id);
-    if (local && navigator.mediaSession.metadata === meta) {
+    if (local && token === metadataToken) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: meta.title,
         artist: meta.artist,

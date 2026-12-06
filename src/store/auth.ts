@@ -1,4 +1,5 @@
 // OWNER: foundation (core). Auth/session store (zustand, persisted to localStorage).
+import { clearImageCaches } from '@/lib/jellyImage';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { api, resolveServer, type JellyfinClient } from '@/api/jellyfin';
@@ -81,10 +82,8 @@ export const useAuth = create<AuthState>()(
         if (opts?.remote !== false && get().token) await api.logout();
         set({ ...signedOut });
         queryClient.clear();
-        // Runtime-cached poster/backdrop images (service worker) belong to the signed-out user.
-        if (typeof caches !== 'undefined') {
-          for (const name of ['jellyfin-images-v1', 'jellyfin-images-v2']) void caches.delete(name).catch(() => undefined);
-        }
+        // Cached poster/backdrop images (service worker + in-page blob loader) belong to the signed-out user.
+        clearImageCaches();
       },
     }),
     {

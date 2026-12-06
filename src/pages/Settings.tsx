@@ -1,5 +1,6 @@
 // OWNER: pages agent. Settings: account, sign out, appearance (glass system prefs), playback prefs (localStorage `jellyglass.playbackPrefs`).
 // Layout: iOS inset grouped list (flat opaque groups, hairline separators, no glass on content).
+import { JellyImg } from '@/components/media/JellyImg';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CLIENT_NAME, CLIENT_VERSION } from '@/api/jellyfin';
@@ -130,7 +131,7 @@ export default function Settings() {
       <Section title="Account">
         <div className="settings__row settings__account">
           <span className="settings__avatar" aria-hidden="true">
-            {avatar ? <img src={avatar} alt="" /> : <span>{(userName ?? '?').slice(0, 1).toUpperCase()}</span>}
+            {avatar ? <JellyImg src={avatar} alt="" /> : <span>{(userName ?? '?').slice(0, 1).toUpperCase()}</span>}
           </span>
           <div className="settings__account-text">
             <strong>{userName ?? 'Unknown user'}</strong>
