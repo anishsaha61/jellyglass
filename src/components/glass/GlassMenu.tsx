@@ -28,6 +28,7 @@ import {
 import { createPortal } from 'react-dom';
 import { cx } from '@/lib/cx';
 import { lensAttr, useMergedRef } from './useMergedRef';
+import { usePortalContainer } from './usePortalContainer';
 
 export interface GlassMenuProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean;
@@ -51,6 +52,7 @@ export const GlassMenu = forwardRef<HTMLDivElement, GlassMenuProps>(function Gla
   const setRef = useMergedRef(ref, localRef);
   const [pos, setPos] = useState<{ left: number; top: number; side: 'bottom' | 'top' } | null>(null);
   const portaled = Boolean(anchorRef);
+  const container = usePortalContainer();
 
   // Position next to the anchor (portal mode). Flip to the other side if it doesn't fit.
   useLayoutEffect(() => {
@@ -156,7 +158,7 @@ export const GlassMenu = forwardRef<HTMLDivElement, GlassMenuProps>(function Gla
       {children}
     </div>
   );
-  return portaled && typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+  return portaled && typeof document !== 'undefined' ? createPortal(node, container ?? document.body) : node;
 });
 
 export interface GlassMenuItemProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onSelect'> {

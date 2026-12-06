@@ -6,6 +6,7 @@ import { forwardRef, useEffect, type HTMLAttributes, type ReactNode } from 'reac
 import { createPortal } from 'react-dom';
 import { cx } from '@/lib/cx';
 import { lensAttr } from './useMergedRef';
+import { usePortalContainer } from './usePortalContainer';
 
 export interface GlassToastProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean;
@@ -25,6 +26,7 @@ export const GlassToast = forwardRef<HTMLDivElement, GlassToastProps>(function G
   { className, open, onClose, duration = 3500, icon, action, placement = 'bottom', tone = 'polite', lens, children, ...rest },
   ref,
 ) {
+  const container = usePortalContainer();
   useEffect(() => {
     if (!open || !onClose || duration <= 0) return;
     const t = window.setTimeout(onClose, duration);
@@ -46,5 +48,5 @@ export const GlassToast = forwardRef<HTMLDivElement, GlassToastProps>(function G
       {action ? <span className="glass-toast__action">{action}</span> : null}
     </div>
   );
-  return placement !== 'inline' && typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+  return placement !== 'inline' && typeof document !== 'undefined' ? createPortal(node, container ?? document.body) : node;
 });

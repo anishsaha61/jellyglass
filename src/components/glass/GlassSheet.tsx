@@ -4,6 +4,7 @@ import { forwardRef, useEffect, useId, useRef, type HTMLAttributes, type ReactNo
 import { createPortal } from 'react-dom';
 import { cx } from '@/lib/cx';
 import { lensAttr, useMergedRef } from './useMergedRef';
+import { usePortalContainer } from './usePortalContainer';
 
 export interface GlassSheetProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
   open: boolean;
@@ -11,7 +12,8 @@ export interface GlassSheetProps extends Omit<HTMLAttributes<HTMLDivElement>, 't
   title?: ReactNode;
   /** Element rendered at the right of the title row (e.g. a close / done button). */
   headerAction?: ReactNode;
-  /** Render into document.body (default true) so the sheet escapes transformed / glass ancestors. */
+  /** Render into document.body (default true) so the sheet escapes transformed / glass ancestors. While an
+   *  element is fullscreen the sheet portals into that element instead (it would be invisible otherwise). */
   portal?: boolean;
   /** Refraction in liquid mode (default 'sheet'; big desktop sheets fall back to frosted automatically). */
   lens?: boolean | string;
@@ -24,6 +26,7 @@ export const GlassSheet = forwardRef<HTMLDivElement, GlassSheetProps>(function G
   const localRef = useRef<HTMLDivElement | null>(null);
   const setRef = useMergedRef(ref, localRef);
   const titleId = useId();
+  const container = usePortalContainer();
 
   useEffect(() => {
     if (!open || !onClose) return;
@@ -73,5 +76,5 @@ export const GlassSheet = forwardRef<HTMLDivElement, GlassSheetProps>(function G
       </div>
     </div>
   );
-  return portal && typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+  return portal && typeof document !== 'undefined' ? createPortal(node, container ?? document.body) : node;
 });

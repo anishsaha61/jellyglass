@@ -579,9 +579,16 @@
 }
 
 /* ---------- option sheets ---------- */
+/* The sheet never exceeds the visual viewport (dvh follows the mobile URL bar / fullscreen), and its LIST
+   scrolls inside it, so the header stays put and every option stays reachable on a 390px-tall phone. */
 .vp-sheet {
-  max-height: min(70vh, 560px);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(70dvh, 560px, calc(100dvh - var(--jg-safe-top) - 16px));
+}
+.vp-sheet .glass-sheet__header {
+  flex: none;
 }
 .vp-sheet__list {
   list-style: none;
@@ -590,6 +597,41 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.vp-sheet__empty {
+  flex: none;
+}
+
+/* Short landscape viewports (phones on their side, incl. fullscreen): a right-hand side panel, full height,
+   instead of a bottom sheet that would eat the whole picture. Same glass material as the portrait sheet. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .glass-sheet__backdrop:has(> .vp-sheet) {
+    align-items: stretch;
+    justify-content: flex-end;
+    padding: max(8px, var(--jg-safe-top)) max(8px, var(--jg-safe-right)) max(8px, var(--jg-safe-bottom)) 8px;
+  }
+  .glass-sheet__backdrop:has(> .vp-sheet) > .vp-sheet {
+    --lg-pour-origin: right center;
+    width: min(380px, 52vw);
+    height: 100%;
+    max-height: none;
+    padding: var(--jg-space-3) var(--jg-space-4) var(--jg-space-3);
+    border-radius: var(--jg-radius-xl);
+  }
+  .vp-sheet .glass-sheet__grabber {
+    display: none;
+  }
+  .vp-sheet .glass-sheet__header {
+    margin-bottom: var(--jg-space-2);
+  }
+  .vp-sheet .vp-sheet__option {
+    min-height: 40px;
+  }
 }
 .vp-sheet__option {
   display: flex;
