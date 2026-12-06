@@ -6,7 +6,6 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import type { BaseItemDto } from '@/api/types';
 import { useApi } from '@/store/auth';
 import { qk } from '@/lib/queryClient';
-import { GlassButton } from '@/components/glass';
 import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { useParallax } from '@/hooks/useParallax';
@@ -27,7 +26,6 @@ import {
   isVideoPlayable,
   watchHref,
 } from '@/components/media';
-import { BackIcon } from '@/components/media/icons';
 import './ItemDetail.css';
 
 const SIMILAR_TYPES = new Set(['Movie', 'Series', 'MusicAlbum', 'MusicArtist', 'BoxSet']);
@@ -242,12 +240,6 @@ function Detail({ item }: { item: BaseItemDto }) {
       ? [item]
       : [];
 
-  const goBack = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate('/');
-  };
-
   const title = isSeason ? (item.SeriesName ?? item.Name) : item.Name;
 
   return (
@@ -255,12 +247,6 @@ function Detail({ item }: { item: BaseItemDto }) {
       <div className="detail__backdrop" ref={heroRef} aria-hidden="true">
         {backdrop && (hasBackdrop || !squareArt) ? <JellyImg className="detail__backdrop-img" src={backdrop} alt="" decoding="async" /> : null}
         <div className="detail__backdrop-scrim" />
-      </div>
-
-      <div className="detail__nav">
-        <GlassButton size="sm" lens icon={<BackIcon width={18} height={18} />} onClick={goBack} aria-label="Back">
-          Back
-        </GlassButton>
       </div>
 
       <header className="detail__head">

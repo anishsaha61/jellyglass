@@ -1,7 +1,6 @@
 // Diagnostics: probes why artwork fails to load (stale build, mixed content, Local Network Access, token rejected,
 // service worker). Plain flat list in the same grouped style as Settings.
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { runDiagnostics, reportText, resetApp, maskUrl, type DiagnosticsReport, type Status } from '@/diagnostics/checks';
 import { useImageErrors } from '@/store/imageErrors';
 import './Settings.css';
@@ -47,9 +46,6 @@ export default function Diagnostics() {
 
   return (
     <div className="jg-page settings diag">
-      <Link to="/settings" className="diag__back">
-        Settings
-      </Link>
       <h1 className="settings__title">Diagnostics</h1>
       <p className="diag__intro jg-muted">Checks why posters and backdrops may not load on this device. Build {__BUILD_ID__}.</p>
 

@@ -1,5 +1,4 @@
 /* Diagnostics: reuses the Settings grouped list; only the result rows need extra styling. */
-.diag__back { display: inline-block; margin: 0 var(--jg-space-1); color: var(--jg-text-secondary); text-decoration: none; font-size: 15px; }
 .diag__intro { margin: 4px var(--jg-space-1) 0; font-size: 14px; }
 .diag__row { align-items: flex-start; }
 .diag__badge {
