@@ -252,9 +252,16 @@ Pages call `useMusicPlayer.getState().play(tracks, i)` to start audio. Downloade
 Metadata + artwork in IndexedDB (`jellyglass-offline`), media bytes in Cache Storage (`jellyglass-media-v1`) under
 
 **Download engine v2.** Original file bytes (`static=true`, never a transcode) are fetched with N parallel `Range`
-connections (Settings > Downloads, default 4; falls back to 1 stream if the server ignores Range). Segments (1-8 MiB)
-are stored as separate Blobs in the IndexedDB `segments` store and assembled lazily (`new Blob(parts)`) for playback;
-legacy items (record.storage !== 'idb') still read from the Cache API. Pause/resume/kill-and-resume work from the
+connections (Settings > Downloads, default 4; falls back to 1 stream if the server ignores Range). Segments (32 MiB for new jobs, `SEGMENT_SIZE`;
+files under 32 MiB x connections are cut into ~one piece per connection, min 1 MiB) are stored as separate Blobs in the IndexedDB `segments` store and assembled lazily (`new Blob(parts)`) for playback;
+legacy items (record.storage !== 'idb') still read from the Cache API. The segment size is stored
+PER JOB (`DownloadRecord.segSize`, written when the job is created) and a resume always uses the job's own value, never the
+current default: partial jobs started by older builds (8 MiB segments) keep their index math and finish correctly; only
+new jobs get 32 MiB. RAM is bounded by a memory budget (256 MiB; 192 / 128 MiB when `navigator.deviceMemory` is <=4 / <=2 GB;
+shared by all running downloads): connections x segment size + write buffer must fit, otherwise the CONNECTIONS are
+reduced (never the segment size) and the row Details say "limited to N connections by memory budget". Half-received
+segments are saved as partial rows on pause / error / suspension and checkpointed when the page is hidden or frozen
+(`Job.checkpoint`), so interruptions do not lose up to 32 MiB per connection; an unannounced kill still can. Pause/resume/kill-and-resume work from the
 stored segments; a page freeze / screen off / offline pauses a job (reason background/offline) and it auto-resumes on
 return (`visibilitychange`, `pageshow`, `resume`, `online`, `focus`). While downloading: Wake Lock (visible), a silent-audio
 keep-alive + MediaSession (`offline/keepAlive.ts`, yields to music/video), and optionally Background Fetch

@@ -42,11 +42,16 @@ export function statsLines(s: DownloadStats): string[] {
     `Connections: setting ${s.requested}, effective ${s.effective || '-'}, streaming now ${s.active}, waiting for a response ${s.waiting}, most at once ${s.maxActive}`,
   ];
   if (s.clampNote) lines.push(`  limited because ${s.clampNote}`);
+  if (s.memoryNote) lines.push(`  ${s.memoryNote}`);
   if (s.fallback) lines.push(`Fallback: ${s.fallback}`);
   lines.push(`Network: now ${rate(s.netBps)}, average ${rate(s.avgBps)} (${mb(s.netBytes)} received in ${secs(s.runMs)})`);
   lines.push(
     `Storage writes: ${s.idbWrites} segment${s.idbWrites === 1 ? '' : 's'}, ${mb(s.idbBytes)}, IndexedDB busy ${secs(s.idbBusyMs)} (${Math.round(busy * 100)}% of the run), connections waited for storage ${secs(s.idbBlockedMs)} in total (${Math.round(blocked * 100)}% of connection time), buffered ${mb(s.bufferedBytes)}`,
   );
+  if (s.memoryBudget && s.segCount && s.path === 'in-page') {
+    const m = (b: number) => `${(b / 1048576).toFixed(0)} MiB`;
+    lines.push(`Memory: at most ${m(s.effective * s.segSize)} in flight (${s.effective} x ${m(s.segSize)}) + ${m(s.writeBufferLimit ?? 0)} write buffer, budget ${m(s.memoryBudget)}`);
+  }
   if (s.segCount) lines.push(`Segments: ${s.storedSegments}/${s.segCount} stored, ${(s.segSize / 1048576).toFixed(0)} MiB each${s.partialBytesRestored ? `, ${mb(s.partialBytesRestored)} of interrupted segments reused` : ''}`);
   lines.push(`Verdict: ${statsVerdict(s)}`);
   return lines;

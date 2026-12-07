@@ -4,10 +4,20 @@
 
 - Downloads the ORIGINAL file (`/Videos/{id}/stream?static=true`), never a transcode, so the server's CPU and transcoding
   settings do not matter.
-- A `Range: bytes=0-0` probe checks that the server supports Range requests. If it does, the file is split into 1-8 MiB
-  segments that are fetched over several parallel connections (Settings > Downloads > Parallel connections, 1-8).
+- A `Range: bytes=0-0` probe checks that the server supports Range requests. If it does, the file is split into 32 MiB
+  segments (files smaller than 32 MiB x connections are cut into about one piece per connection, at least 1 MiB each, so
+  they still use every connection) that are fetched over several parallel connections (Settings > Downloads > Parallel connections, 1-8).
 - Finished segments go into a small in-memory write buffer and are saved to IndexedDB in the background, so a slow
   phone storage does not hold the network up (unless the buffer is full, which is measured and shown).
+- The segment size is stored with each download. Downloads started by an older build (8 MiB segments) are resumed with
+  8 MiB segments; only new downloads use 32 MiB. Nothing is re-downloaded or converted.
+- Memory: each connection holds up to one segment in RAM while it is received, plus a bounded write buffer. The total is
+  capped by a memory budget (256 MiB; 192 MiB on phones reporting <= 4 GB, 128 MiB on <= 2 GB, shared by downloads running
+  at the same time). If connections x 32 MiB does not fit, the number of connections is reduced (the Details say "limited
+  to N connections by memory budget"). 6 connections need ~192 MiB in flight + 64 MiB buffer. Pause, screen-off and
+  connection errors save the received part of every half-received segment, and so does the moment the page is hidden or
+  frozen (a checkpoint), so a tab killed in the background loses little. Only a kill that gives the page no warning at
+  all (crash, out-of-memory) loses the in-flight data: up to one segment (32 MiB) per connection, up from 8 MiB.
 - Pause, a closed app or screen-off keep everything already received: complete segments, plus the received part of
   segments that were still downloading. Only Cancel (or the file changing on the server) deletes stored data.
 - On a plain-http server (no HTTP/2) the browser opens at most **6 connections to one server**. A setting of 8 runs 6
@@ -16,7 +26,7 @@
   the browser itself. Chrome runs at most 2 of its requests at a time, whatever the connections setting.
 
 Open **Downloads > (row) > Details** to see what a running download is really doing: the path in use, the Range probe
-result, the connection counts (setting, effective, actually streaming, waiting), the network rate, how much of the time
+result, the connection counts (setting, effective, actually streaming, waiting), the memory budget and segment size, the network rate, how much of the time
 IndexedDB was busy, and how long the connections waited for storage. **Diagnostics > Copy report** includes the same data.
 
 ## Troubleshooting speed

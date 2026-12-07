@@ -11,7 +11,10 @@
 //   segments. A server that ignores Range falls back to one streaming connection (cut into segments as it arrives,
 //   not resumable).
 // - Memory: at most one segment per connection is held in JS memory (a list of chunks, turned into a Blob and handed to
-//   IndexedDB); the file is never assembled in memory. Playback assembles `new Blob(segmentBlobs)` lazily (disk-backed).
+//   IndexedDB), plus a bounded write buffer; connections x segment + buffer is kept within memoryBudget() (connections
+//   are reduced, never the segment size). The file is never assembled in memory.
+// - Segment size: SEGMENT_SIZE (32 MiB) for NEW jobs; each job stores its own `segSize` in its record and a resume
+//   always uses that (jobs of older builds have 8 MiB segments). Playback assembles `new Blob(segmentBlobs)` lazily (disk-backed).
 // - Failures: a segment gets retries with backoff; repeated failures drop concurrency to 1. A killed in-flight request
 //   because the page was frozen / backgrounded / offline is NOT an error: the job becomes `paused` (reason
 //   background/offline) and resumes automatically when the page returns. Jobs interrupted by a page kill resume on next
@@ -47,6 +50,14 @@ const MAX_CONCURRENT = 2;
 const MiB = 1024 * 1024;
 /** Below this size (or without Range support) a single streaming connection is used. */
 const RANGED_MIN_TOTAL = 2 * MiB;
+/**
+ * Default segment size for NEW jobs (the single place this number lives). Every job stores its own `segSize` in its
+ * record when it is created and resumes with THAT value, so jobs started by older builds (8 MiB segments) keep working.
+ */
+export const SEGMENT_SIZE = 32 * MiB;
+/** Smallest segment (piece) a small file is cut into so it still spreads over all connections. */
+const MIN_SEGMENT = 1 * MiB;
+/** Segment size of the single-connection streaming fallback (not resumable; unrelated to the ranged segment size). */
 const SEQ_SEGMENT = 8 * MiB;
 const MAX_TRIES = 4;
 const STALL_MS = 20_000;
@@ -55,8 +66,10 @@ const UI_INTERVAL_MS = 250; // ~4 UI updates per second
 export const HTTP1_PER_HOST = 6;
 /** Interrupted segments keep their bytes (partial segment) when at least this much arrived. */
 const MIN_PARTIAL = 256 * 1024;
-/** Received-but-not-yet-written bytes the write buffer may hold before network readers wait (at least 2 segments). */
+/** Received-but-not-yet-written bytes the write buffer may hold before network readers wait (see `writeBufferLimit`). */
 const WRITE_BUFFER_MIN = 16 * MiB;
+/** Upper bound for the RAM the downloader may hold per job: connections x segment (being received) + write buffer. */
+const MEMORY_BUDGET_MAX = 256 * MiB;
 /** Segments committed per IndexedDB transaction when several are waiting. */
 const WRITE_BATCH = 1;
 /** IndexedDB transactions the writer keeps queued at once. */
@@ -117,6 +130,11 @@ export interface DownloadStats {
   /** Connections the pool runs with after clamps (segments left, browser per-host limit, shared with another job). */
   effective: number;
   clampNote?: string;
+  /** Set when the memory budget (not the setting or the server) reduced the connections: "limited to N connections by memory budget (...)". */
+  memoryNote?: string;
+  /** RAM budget (bytes) for this run's connection buffers + write buffer, and the write buffer's share of it. */
+  memoryBudget?: number;
+  writeBufferLimit?: number;
   /** Requests currently streaming a body (response headers received, body being read). */
   active: number;
   /** fetch() calls issued but without response headers yet (queued by the browser, or the server is slow to answer). */
@@ -282,9 +300,43 @@ function guessMime(kind: DownloadKind, container: string | undefined, header: st
   return kind === 'audio' ? 'audio/mpeg' : 'video/mp4';
 }
 
-/** Segment size: ~total/16, between 1 and 8 MiB (small files still get several segments to parallelise). */
-export function pickSegmentSize(total: number): number {
-  return Math.max(1 * MiB, Math.min(8 * MiB, Math.ceil(total / 16 / MiB) * MiB));
+/**
+ * Segment size for a NEW job: `SEGMENT_SIZE` (32 MiB), except for files too small to give every connection a full
+ * segment: those are cut into about `connections` equal pieces (never below 1 MiB), so a 100 MB file still uses all
+ * connections instead of 3. Whole MiB, and at least `connections` pieces whenever the file allows it.
+ */
+export function pickSegmentSize(total: number, connections = 4): number {
+  const conns = Math.max(1, Math.floor(connections));
+  if (total >= SEGMENT_SIZE * conns) return SEGMENT_SIZE;
+  let seg = Math.max(MIN_SEGMENT, Math.ceil(total / conns / MiB) * MiB);
+  while (seg > MIN_SEGMENT && Math.ceil(total / seg) < conns) seg -= MiB; // rounding up must not lose a piece
+  return Math.min(SEGMENT_SIZE, seg);
+}
+
+/** RAM budget for one download's buffers: 256 MiB, less on phones that report little memory (navigator.deviceMemory, GB). */
+export function memoryBudget(deviceMemoryGb: number | undefined = (navigator as { deviceMemory?: number }).deviceMemory): number {
+  if (!deviceMemoryGb || deviceMemoryGb <= 0) return MEMORY_BUDGET_MAX;
+  if (deviceMemoryGb <= 2) return 128 * MiB;
+  if (deviceMemoryGb <= 4) return 192 * MiB;
+  return MEMORY_BUDGET_MAX;
+}
+
+/**
+ * Connections the memory budget allows for `segSize`-byte segments: every connection may hold one whole segment while
+ * it is being received, and the write buffer needs room for at least one more finished segment. Never below 1.
+ */
+export function connectionsForBudget(segSize: number, budget: number): number {
+  return Math.max(1, Math.floor(budget / Math.max(1, segSize)) - 1);
+}
+
+/**
+ * Bytes of FINISHED segments the write buffer may hold while connections are receiving the next ones. Scales with the
+ * segment size and is derived from the budget, so connections x segSize + this stays within the budget (a reader that
+ * finds the buffer full waits). One segment minimum: a single segment must always be acceptable.
+ */
+export function writeBufferLimit(segSize: number, connections: number, budget: number): number {
+  const inFlight = connections * segSize;
+  return Math.max(segSize, Math.min(Math.max(WRITE_BUFFER_MIN, inFlight), budget - inFlight));
 }
 
 /** Bytes covered by a set of segment indices of a file of `total` bytes. */
@@ -472,6 +524,8 @@ interface Job {
   pauseReason: PauseReason;
   /** Restart the connection pool (drops in-flight requests, keeps stored segments). Set while a pool runs. */
   interrupt: (() => void) | null;
+  /** Save the bytes of every half-received segment now (page hidden / frozen: the tab may be killed without a chance to). Set while a pool runs. */
+  checkpoint: (() => void) | null;
   restartRequested: boolean;
   /** Epoch ms when the page was hidden/frozen while this job ran (0 = not). */
   backgroundedAt: number;
@@ -553,6 +607,7 @@ export async function downloadItem(item: BaseItemDto, opts: DownloadOptions = {}
     interrupt: null,
     restartRequested: false,
     backgroundedAt: 0,
+    checkpoint: null,
     lastProgressAt: Date.now(),
   };
   jobs.set(item.Id, job);
@@ -676,6 +731,14 @@ async function autoResume(why: string): Promise<void> {
   }
 }
 
+/** RAM each running pool has reserved (connections x segment + write buffer), so concurrent downloads share one budget. */
+const memoryReserved = new Map<string, number>();
+function reservedMemoryExcept(id: string): number {
+  let n = 0;
+  for (const [k, v] of memoryReserved) if (k !== id) n += v;
+  return n;
+}
+
 /** Segments lost to a suspension, per item (survives the job ending so the resume can count them). */
 const requeuedByItem = new Map<string, Set<number>>();
 
@@ -717,7 +780,14 @@ function newStats(): DownloadStats {
 }
 
 /** Effective parallel connections and why they differ from the setting. Exported for tests / Diagnostics. */
-export function effectiveConnections(requested: number, segmentsLeft: number, url: string, jobsRunning: number): { n: number; note?: string } {
+export function effectiveConnections(
+  requested: number,
+  segmentsLeft: number,
+  url: string,
+  jobsRunning: number,
+  segSize: number = SEGMENT_SIZE,
+  budget: number = memoryBudget(),
+): { n: number; note?: string; memoryNote?: string } {
   let n = Math.max(1, Math.min(requested, Math.max(1, segmentsLeft)));
   const notes: string[] = [];
   if (n < requested) notes.push(`only ${segmentsLeft} segment${segmentsLeft === 1 ? '' : 's'} left`);
@@ -740,7 +810,14 @@ export function effectiveConnections(requested: number, segmentsLeft: number, ur
       );
     }
   }
-  return { n, note: notes.length ? notes.join('; ') : undefined };
+  // Memory budget last: it is a hard cap that applies on top of everything above (reduces connections, never the segment size).
+  let memoryNote: string | undefined;
+  const memMax = connectionsForBudget(segSize, budget);
+  if (n > memMax) {
+    n = memMax;
+    memoryNote = `limited to ${n} connection${n === 1 ? '' : 's'} by memory budget (${(budget / MiB).toFixed(0)} MiB for ${(segSize / MiB).toFixed(0)} MiB segments)`;
+  }
+  return { n, note: notes.length ? notes.join('; ') : undefined, memoryNote };
 }
 
 async function runJob(job: Job): Promise<DownloadRecord> {
@@ -867,7 +944,9 @@ async function runJob(job: Job): Promise<DownloadRecord> {
       await dbDeleteSegments(id).catch(() => undefined);
     }
 
-    const segSize = resumeFrom?.segSize ?? (ranged ? pickSegmentSize(total) : SEQ_SEGMENT);
+    // A resumed job keeps the segment size it was CREATED with (stored in its record: 8 MiB for jobs from older builds);
+    // only a new job gets the current default. Index math, partial segments and Background Fetch ids all follow it.
+    const segSize = resumeFrom?.segSize ?? (ranged ? pickSegmentSize(total, stats.requested) : SEQ_SEGMENT);
     const segCount = ranged ? Math.ceil(total / segSize) : 0;
     const found = resumeFrom ? await storedBytes(id, total, segSize) : { bytes: 0, indices: [] as number[], partials: new Map<number, Blob>() };
     const stored = new Set(found.indices.filter((i) => i < segCount));
@@ -894,10 +973,16 @@ async function runJob(job: Job): Promise<DownloadRecord> {
 
     let finalSegCount: number;
     if (ranged) {
-      const eff = effectiveConnections(stats.requested, segCount - stored.size, url, running);
+      // Memory budget shared by every running download: what the other jobs already reserved is not available here.
+      const budget = memoryBudget();
+      const available = Math.max(0, budget - reservedMemoryExcept(id));
+      const eff = effectiveConnections(stats.requested, segCount - stored.size, url, running, segSize, available);
       connections = eff.n;
       stats.effective = eff.n;
       stats.clampNote = eff.note;
+      stats.memoryNote = eff.memoryNote;
+      stats.memoryBudget = budget;
+      stats.writeBufferLimit = writeBufferLimit(segSize, eff.n, available);
       patchRecord(id, { storage: 'idb', segSize, segCount, connections });
       await persistRecord(id, {
         status: job.mode ? 'paused' : 'downloading',
@@ -934,6 +1019,7 @@ async function runJob(job: Job): Promise<DownloadRecord> {
             stats.effective = eff.n;
             stats.clampNote = eff.note;
             connections = eff.n;
+            stats.memoryNote = eff.memoryNote;
           }
         }
       }
@@ -941,6 +1027,7 @@ async function runJob(job: Job): Promise<DownloadRecord> {
         stats.path = 'in-page';
         stats.pathNote = `${segCount} segments of ${(segSize / MiB).toFixed(0)} MiB`;
         inPool = true;
+        memoryReserved.set(id, connections * segSize + (stats.writeBufferLimit ?? segSize));
         try {
           await runPool(
             job,
@@ -964,6 +1051,7 @@ async function runJob(job: Job): Promise<DownloadRecord> {
           );
         } finally {
           inPool = false;
+          memoryReserved.delete(id);
         }
       }
       finalSegCount = segCount;
@@ -1293,15 +1381,17 @@ async function runPool(
   const requeued = requeuedByItem.get(id) ?? new Set<number>();
   requeuedByItem.set(id, requeued);
   let limit = connections;
-  // Room for one finished segment per connection (the old engine held as much while each worker awaited its own
-  // write), so simultaneous finishes never stall the readers; beyond that the readers wait for storage.
-  const writer = new SegmentWriter(id, Math.max(WRITE_BUFFER_MIN, connections * segSize), stats, (index) => {
+  // Write buffer: room for finished segments (about one per connection, as the old engine held), but bounded by the
+  // memory budget minus what the connections themselves hold (see writeBufferLimit); beyond that readers wait for storage.
+  const writer = new SegmentWriter(id, stats.writeBufferLimit ?? Math.max(WRITE_BUFFER_MIN, connections * segSize), stats, (index) => {
     done.add(index);
     partials.delete(index);
     stats.storedSegments = done.size;
     if (requeued.delete(index)) lifecycleCounters.resumedSegments++;
   });
   const segLen = (i: number) => Math.min(total, (i + 1) * segSize) - i * segSize;
+  /** Checkpoint functions of the segments being received right now (see Job.checkpoint). */
+  const liveSegments = new Set<() => void>();
 
   for (;;) {
     // Segments already handed to the writer count as taken (they are committed before the pool returns).
@@ -1321,6 +1411,9 @@ async function runPool(
       job.restartRequested = true;
       attempt.abort();
     };
+    job.checkpoint = () => {
+      for (const save of [...liveSegments]) save();
+    };
 
     const worker = async (wid: number): Promise<void> => {
       while (queue.length) {
@@ -1333,9 +1426,22 @@ async function runPool(
         for (let tryNo = 0; ; tryNo++) {
           const prefix = partials.get(index);
           const have = prefix && prefix.size < segLen(index) ? prefix.size : 0;
-          const chunks: Uint8Array[] = [];
+          // Bytes of this segment before `chunks`: the saved prefix, or (after a checkpoint) everything received so far
+          // as one disk-backed Blob, so the chunk list can be dropped and the checkpoint does not double the RAM.
+          let carried: Blob | null = have && prefix ? prefix : null;
+          const chunks: BlobPart[] = [];
           let got = 0;
+          let checkpointedGot = 0;
           let streaming = false;
+          const bytesSoFar = (): Blob => new Blob(carried ? [carried, ...chunks] : chunks);
+          const checkpoint = (): void => {
+            if (!streaming || got - checkpointedGot < MIN_PARTIAL || inBuffer.has(index)) return;
+            const blob = bytesSoFar();
+            carried = blob;
+            chunks.length = 0;
+            checkpointedGot = got;
+            void dbPutPartial(id, index, blob).catch(() => undefined);
+          };
           try {
             if (writer.error) throw writer.error;
             stats.waiting++;
@@ -1353,6 +1459,7 @@ async function runPool(
             if (m && Number(m[1]) !== start + have) throw new Error('Server returned the wrong byte range');
             const reader = res.body!.getReader();
             streaming = true;
+            liveSegments.add(checkpoint);
             stats.active++;
             stats.maxActive = Math.max(stats.maxActive, stats.active);
             for (;;) {
@@ -1364,18 +1471,19 @@ async function runPool(
             }
             stats.active--;
             streaming = false;
+            liveSegments.delete(checkpoint);
             if (have + got !== segLen(index)) throw new Error(`Short segment (${have + got} of ${segLen(index)} bytes)`);
-            const parts: BlobPart[] = have && prefix ? [prefix, ...(chunks as BlobPart[])] : (chunks as BlobPart[]);
             inBuffer.add(index);
             // Hand over and go straight to the next request: the network does not wait for IndexedDB.
-            await writer.push(index, new Blob(parts));
+            await writer.push(index, bytesSoFar());
             break;
           } catch (err) {
+            liveSegments.delete(checkpoint);
             if (streaming) stats.active--;
             // Keep what arrived (a valid prefix of the segment) unless the download is being cancelled.
             let kept = false;
             if (got >= MIN_PARTIAL && job.mode !== 'cancel' && !writer.error && !inBuffer.has(index)) {
-              const blob = new Blob(have && prefix ? [prefix, ...(chunks as BlobPart[])] : (chunks as BlobPart[]));
+              const blob = bytesSoFar();
               try {
                 await dbPutPartial(id, index, blob);
                 partials.set(index, blob);
@@ -1430,6 +1538,7 @@ async function runPool(
     );
     outer.removeEventListener('abort', onOuter);
     job.interrupt = null;
+    job.checkpoint = null;
     // Commit what is already buffered, also on pause / suspension: finished segments are never thrown away.
     await writer.flush();
     if (!results.some((r) => r.status === 'rejected')) {
@@ -1451,7 +1560,7 @@ async function runPool(
   }
 }
 
-/** Single-connection fallback: stream the body into ~8 MiB segments. */
+/** Single-connection fallback: stream the body into SEQ_SEGMENT (8 MiB) segments. */
 async function streamToSegments(id: string, res: Response, signal: AbortSignal, stats: DownloadStats, addBytes: (n: number) => void): Promise<number> {
   await dbDeleteSegments(id);
   const put = async (index: number, blob: Blob) => {
@@ -1579,7 +1688,11 @@ async function updateWakeLock(): Promise<void> {
 
 function onHidden(why: string): void {
   lifecycleLog(`page ${why} (running jobs: ${running})`);
-  for (const j of jobs.values()) if (j.started && !j.backgroundedAt) j.backgroundedAt = Date.now();
+  for (const j of jobs.values()) {
+    if (j.started && !j.backgroundedAt) j.backgroundedAt = Date.now();
+    // 32 MiB segments take minutes on a slow link: if the tab is killed while hidden, the half-received ones must not be lost.
+    if (j.started && !j.mode) j.checkpoint?.();
+  }
   void updateWakeLock();
 }
 
