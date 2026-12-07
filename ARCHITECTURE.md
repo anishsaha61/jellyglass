@@ -293,6 +293,12 @@ Direct browser calls to `/api/v3` with the `X-Api-Key` header (see INTEGRATIONS.
 - UI: `RequestSection` (Search), `RequestSheet`, `RequestsPage` (`/requests`), `ManageGroup` (ItemDetail), `IntegrationsSection`
   + `CorsHelpSheet` (Settings), `RequestsChip` (Home), `ArrPoster` (CDN https -> `<img>`; server artwork -> fetch with header -> blob).
   All reuse the Settings grouped-list classes (`settings__group`, `settings__row`, `settings__switch`) plus `arr.css`.
+- Interactive search: `InteractiveSearchSheet` (one sheet, two views: series season/episode picker, then results; filters,
+  sort, rejected handling, per-release grab), `releases.ts` (pure format / filter / sort helpers), `useCloseOnHistoryBack`
+  (Back closes the sheet; stackable), client `getReleases` (90 s timeout) / `grabRelease` (POST `{guid, indexerId}`) /
+  `getEpisodes` / `parseRelease` / `explainSearchError` / `explainGrabError`, hooks `useReleases` (2 min cache, no retry,
+  aborts when the sheet unmounts), `useEpisodes`, `useGrabRelease` (per-release lock, invalidates the queue). Entry points:
+  `ManageGroup`, `RequestsPage` Missing tab.
 - `DEFAULT_DETAIL_FIELDS` includes `ProviderIds` (used for matching).
 
 ## Shell and integration slots

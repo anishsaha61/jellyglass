@@ -14,7 +14,30 @@ Jellyglass can talk to **Radarr** (movies) and **Sonarr** (shows) directly from 
   fallback). Monitored toggle, per-season monitoring, missing episode count, file quality and size, "Search", and
   "Delete from Radarr/Sonarr" (optionally with files, typed confirmation). Nothing is shown when there is no match.
 
+- **Interactive search**: the manual counterpart of "Search". It lists the releases your indexers actually return for a
+  movie, an episode or a whole season (`GET /api/v3/release?movieId=` / `?episodeId=` / `?seriesId=&seasonNumber=`) and
+  lets you pick one. Open it from the **Manage** group (movie: "Interactive search"; series: the button or the magnifier on
+  a season row, then choose *Season pack* or an episode) or from the magnifier button on a row in **Requests > Missing**.
+
 Everything is hidden while the device is offline.
+
+## Interactive search
+
+- **You always pick.** Jellyglass never grabs a release by itself: a release is only sent to your download client
+  (`POST /api/v3/release` with exactly `{guid, indexerId}`) when you tap its **Download** button. Releases Radarr/Sonarr
+  *rejected* (quality profile, size, existing file, blocklist, ...) are hidden by default ("Hide rejected", with the count),
+  show their reasons when tapped, and ask "This release was rejected: ... Grab anyway?" before sending. A release the
+  server could not match to the movie/episode (`downloadAllowed: false`) is treated the same way.
+- **List tools**: sort (best match as returned, seeders, size, newest, quality), filter chips (torrent / usenet, resolutions
+  found in the results), title filter, tap a card to see the full name, all custom formats and the rejection reasons.
+- **Timeouts**: the server asks every indexer live, which can take up to a minute. The search waits up to **90 s**
+  (then explains that an indexer is probably slow) and shows a progress state with **Cancel search**. Cancelling, closing
+  the sheet or leaving the page aborts the HTTP request. A grab waits up to 30 s.
+- **Cache**: results are kept per movie / episode / season for 2 minutes (and in memory for 10), so reopening is instant;
+  **Refresh** asks the indexers again.
+- **After a grab** the card shows *Sent*, a toast confirms, and the queue refreshes. Failures show the server's own message
+  (Radarr/Sonarr answer `[{errorMessage}]`), e.g. "Download client qBittorrent is not available".
+- Back / Escape closes the sheet (Back is handled with one history entry, like the player's option sheets).
 
 ## Setup
 
@@ -241,6 +264,7 @@ authentication of its own.
 ## Compatibility
 
 Written against the Radarr / Sonarr **v3 API** (`/api/v3`), which Radarr v3-v5 and Sonarr v3-v4 serve. Parsing is
-defensive (paged or bare-array queue, nested quality names, optional statistics). It was tested against a mock server
-(`mock-arr/server.mjs` in the development sandbox) that imitates Radarr 4.7 and Sonarr 4.0 responses, **not** against a
+defensive (paged or bare-array queue, nested quality names, optional statistics, releases without seeders / languages /
+custom formats). It was tested against a mock server (`mock-arr/server.mjs` and, for interactive search,
+`server-isearch.mjs` in the development sandbox) that imitates Radarr 4.7 and Sonarr 4.0 responses, **not** against a
 real Radarr/Sonarr instance yet.

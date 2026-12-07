@@ -167,3 +167,49 @@ export interface CommandResult {
 }
 
 export type SonarrMonitor = 'all' | 'future' | 'missing' | 'existing' | 'firstSeason' | 'latestSeason' | 'pilot' | 'none';
+
+// ---- Interactive search (manual release picking) ----
+
+export type ReleaseProtocol = 'torrent' | 'usenet' | 'unknown';
+
+/** One release an indexer returned for a search (GET /api/v3/release). Everything but guid/title is optional on the wire. */
+export interface ArrRelease {
+  guid: string;
+  indexerId: number;
+  title: string;
+  indexer?: string;
+  protocol: ReleaseProtocol;
+  size?: number;
+  ageMinutes?: number;
+  seeders?: number;
+  leechers?: number;
+  /** "Bluray-1080p" */
+  quality?: string;
+  /** Normalised vertical resolution bucket: 2160 | 1080 | 720 | 480 (undefined when unknown). */
+  resolution?: number;
+  qualityWeight?: number;
+  releaseWeight?: number;
+  languages: string[];
+  customFormats: string[];
+  customFormatScore?: number;
+  rejected: boolean;
+  rejections: string[];
+  approved?: boolean;
+  /** False when the server could not map the release to the movie / episode (a grab may then fail). */
+  downloadAllowed?: boolean;
+  fullSeason?: boolean;
+  seasonNumber?: number;
+  /** Position in the reply (the server's own "best first" order). */
+  index: number;
+}
+
+/** What an interactive search is for. `label` is the secondary line ("S02E03 · Undertow", "2018"). */
+export type ReleaseTarget =
+  | { kind: 'movie'; service: 'radarr'; movieId: number; title: string; label?: string }
+  | { kind: 'episode'; service: 'sonarr'; episodeId: number; title: string; label?: string }
+  | { kind: 'season'; service: 'sonarr'; seriesId: number; seasonNumber: number; title: string; label?: string };
+
+/** What opens the interactive search sheet: a concrete target, or a series (pick a season / episode first). */
+export type SearchSubject =
+  | { kind: 'target'; target: ReleaseTarget }
+  | { kind: 'series'; service: 'sonarr'; seriesId: number; title: string; seasons: ArrSeason[]; initialSeason?: number };

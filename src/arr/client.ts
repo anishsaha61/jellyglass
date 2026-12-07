@@ -16,6 +16,7 @@ import type {
   ArrImage,
   ArrMovie,
   ArrSeason,
+  ArrRelease,
   ArrSeries,
   ArrService,
   CalendarEntry,
@@ -26,6 +27,8 @@ import type {
   QueueItem,
   QueueState,
   RawJson,
+  ReleaseProtocol,
+  ReleaseTarget,
   RootFolder,
   SonarrMonitor,
   SystemStatus,
@@ -34,6 +37,10 @@ import { SERVICE_DEFAULT_PORT, SERVICE_LABEL } from './types';
 import type { ArrServiceConfig } from './store';
 
 export const ARR_TIMEOUT_MS = 10_000;
+/** An interactive search asks every indexer live; Sonarr/Radarr can take a minute. */
+export const RELEASE_SEARCH_TIMEOUT_MS = 90_000;
+/** Handing a release to the download client is one quick call, but the client may be slow to answer. */
+export const RELEASE_GRAB_TIMEOUT_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // URL helpers
@@ -409,7 +416,7 @@ export function parseSeries(v: unknown): ArrSeries | null {
   };
 }
 
-function parseEpisode(v: unknown): ArrEpisode | null {
+export function parseEpisode(v: unknown): ArrEpisode | null {
   if (!isObj(v)) return null;
   const id = num(v.id);
   if (!id) return null;
@@ -882,4 +889,153 @@ export function formatTimeLeft(s?: string): string {
   if (h) return `${h}h ${min}m`;
   if (min) return `${min}m`;
   return `${sec}s`;
+}
+
+// ---------------------------------------------------------------------------
+// Interactive search: list releases from the indexers, grab the one the user picks
+// ---------------------------------------------------------------------------
+
+/** 2160 / 1080 / 720 / 480 bucket from the server's resolution number or, failing that, the release title. */
+export function resolutionBucket(resolution: number | undefined, title: string): number | undefined {
+  let r = resolution && resolution > 0 ? resolution : undefined;
+  if (!r) {
+    const m = /(?:^|[^0-9])(2160|1440|1080|720|576|540|480|360)[pi]\b/i.exec(title);
+    if (m) r = Number(m[1]);
+    else if (/\b(4k|uhd)\b/i.test(title)) r = 2160;
+  }
+  if (!r) return undefined;
+  if (r >= 2000) return 2160;
+  if (r >= 1000) return 1080;
+  if (r >= 700) return 720;
+  return 480;
+}
+
+function ageMinutesOf(v: RawJson): number | undefined {
+  const m = num(v.ageMinutes);
+  if (m !== undefined && m > 0) return m;
+  const h = num(v.ageHours);
+  if (h !== undefined && h > 0) return h * 60;
+  const d = num(v.age);
+  if (d !== undefined && d > 0) return d * 1440;
+  return m ?? h ?? d;
+}
+
+export function parseRelease(v: unknown, index = 0): ArrRelease | null {
+  if (!isObj(v)) return null;
+  const guid = str(v.guid);
+  if (!guid) return null;
+  const title = str(v.title) ?? str(v.releaseTitle) ?? 'Unknown release';
+  const q = isObj(v.quality) && isObj(v.quality.quality) ? v.quality.quality : undefined;
+  const rejections = arr(v.rejections)
+    .map((r) => (isObj(r) ? str(r.reason) ?? str(r.message) : str(r)))
+    .filter((r): r is string => !!r);
+  const proto = (str(v.protocol) ?? '').toLowerCase();
+  const protocol: ReleaseProtocol = proto === 'torrent' || proto === 'usenet' ? proto : 'unknown';
+  const name = (x: unknown): string | undefined => (isObj(x) ? str(x.name) : str(x));
+  return {
+    guid,
+    indexerId: num(v.indexerId) ?? 0,
+    title,
+    indexer: str(v.indexer),
+    protocol,
+    size: num(v.size),
+    ageMinutes: ageMinutesOf(v),
+    seeders: num(v.seeders),
+    leechers: num(v.leechers),
+    quality: qualityName(v.quality),
+    resolution: resolutionBucket(q ? num(q.resolution) : undefined, title),
+    qualityWeight: num(v.qualityWeight),
+    releaseWeight: num(v.releaseWeight),
+    languages: arr(v.languages).map(name).filter((n): n is string => !!n),
+    customFormats: arr(v.customFormats).map(name).filter((n): n is string => !!n),
+    customFormatScore: num(v.customFormatScore),
+    rejected: v.rejected === true || rejections.length > 0,
+    rejections,
+    approved: bool(v.approved),
+    downloadAllowed: bool(v.downloadAllowed),
+    fullSeason: bool(v.fullSeason),
+    seasonNumber: num(v.seasonNumber),
+    index,
+  };
+}
+
+export function releaseTargetKey(t: ReleaseTarget): string {
+  return t.kind === 'movie' ? `movie:${t.movieId}` : t.kind === 'episode' ? `episode:${t.episodeId}` : `season:${t.seriesId}:${t.seasonNumber}`;
+}
+
+/** Human name of what is being searched, for headers and toasts. */
+export function releaseTargetName(t: ReleaseTarget): string {
+  if (t.kind === 'movie') return t.title;
+  if (t.kind === 'episode') return [t.title, t.label].filter(Boolean).join(' ');
+  return `${t.title} · ${t.seasonNumber === 0 ? 'Specials' : `Season ${t.seasonNumber}`}`;
+}
+
+/** GET /release: asks every enabled indexer, so it can take a long time (RELEASE_SEARCH_TIMEOUT_MS). */
+export async function getReleases(cfg: Cfg, target: ReleaseTarget, signal?: AbortSignal): Promise<ArrRelease[]> {
+  const query: Query =
+    target.kind === 'movie' ? { movieId: target.movieId } : target.kind === 'episode' ? { episodeId: target.episodeId } : { seriesId: target.seriesId, seasonNumber: target.seasonNumber };
+  const v = await arrRequest<unknown>(target.service, cfg, '/release', { query, signal, timeoutMs: RELEASE_SEARCH_TIMEOUT_MS });
+  return records(v)
+    .map((r, i) => parseRelease(r, i))
+    .filter((r): r is ArrRelease => !!r);
+}
+
+/** POST /release {guid, indexerId}: the server looks the release up in its cache and sends it to the download client. */
+export async function grabRelease(service: ArrService, cfg: Cfg, release: Pick<ArrRelease, 'guid' | 'indexerId'>): Promise<void> {
+  await arrRequest<unknown>(service, cfg, '/release', {
+    method: 'POST',
+    body: { guid: release.guid, indexerId: release.indexerId },
+    timeoutMs: RELEASE_GRAB_TIMEOUT_MS,
+  });
+}
+
+export async function getEpisodes(cfg: Cfg, seriesId: number, signal?: AbortSignal): Promise<ArrEpisode[]> {
+  const v = await arrRequest<unknown>('sonarr', cfg, '/episode', { query: { seriesId }, signal });
+  return arr(v)
+    .map(parseEpisode)
+    .filter((e): e is ArrEpisode => !!e)
+    .sort((a, b) => (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0) || (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0));
+}
+
+/** Plain-words explanation of a failed interactive search (timeouts here are 90 s, not the usual 10 s). */
+export function explainSearchError(err: unknown, service: ArrService): ArrExplanation {
+  const name = SERVICE_LABEL[service];
+  if (err instanceof ArrError) {
+    if (err.kind === 'timeout') {
+      return {
+        title: 'The search took too long',
+        detail: `${name} did not finish asking your indexers within ${RELEASE_SEARCH_TIMEOUT_MS / 1000} s.`,
+        fixes: [`One of ${name}'s indexers is probably slow or down. Try again, or check Settings > Indexers in ${name}.`],
+      };
+    }
+    if (err.kind === 'http' || err.kind === 'notfound') {
+      const msg = [err.message, ...err.details].filter((m) => m && !/^HTTP \d+$/.test(m)).join(' ');
+      return {
+        title: `${name} couldn't search`,
+        detail: msg || `${name} answered with an error${err.status ? ` (HTTP ${err.status})` : ''}.`,
+        fixes: [msg ? `${name} said: ${msg}` : `Check the logs in ${name} (System > Logs) and your indexers.`],
+      };
+    }
+  }
+  return explainArrError(err, service);
+}
+
+/** One plain sentence for a failed grab. */
+export function explainGrabError(err: unknown, service: ArrService): string {
+  const name = SERVICE_LABEL[service];
+  if (err instanceof ArrError) {
+    switch (err.kind) {
+      case 'notfound':
+        return `${name} no longer has this release cached. Refresh the list and try again.`;
+      case 'timeout':
+        return `${name} did not answer in time. Check the queue before trying again, it may have gone through.`;
+      case 'http': {
+        const msg = [err.message, ...err.details].filter((m) => m && !/^HTTP \d+$/.test(m)).join(' ');
+        return msg ? `${name} refused it: ${msg}` : `${name} could not send it to the download client${err.status ? ` (HTTP ${err.status})` : ''}.`;
+      }
+      default:
+        return explainArrError(err, service).title;
+    }
+  }
+  return err instanceof Error ? err.message : 'Something went wrong.';
 }

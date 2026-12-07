@@ -7,9 +7,11 @@ import type { BaseItemDto } from '@/api/types';
 import { GlassButton, GlassInput, GlassSheet, GlassToast } from '@/components/glass';
 import { cx } from '@/lib/cx';
 import { deleteMedia, explainArrError, formatBytes, isArrError, seasonPatch, updateMovie, updateSeries } from './client';
+import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { invalidateArr, useArrMatch, useSearchCommand } from './hooks';
+import { InteractiveSearchSheet, ListSearchIcon } from './InteractiveSearchSheet';
 import { getArrConfig } from './store';
-import { SERVICE_LABEL, type ArrMedia, type ArrMovie, type ArrSeries, type ArrService } from './types';
+import { SERVICE_LABEL, type ArrMedia, type ArrMovie, type ArrSeries, type ArrService, type SearchSubject } from './types';
 import '@/pages/Settings.css';
 import './arr.css';
 
@@ -64,6 +66,8 @@ function ManageBody({
   const name = SERVICE_LABEL[service];
   const [confirmDelete, setConfirmDelete] = useState(false);
   const cmd = useSearchCommand((m) => onMessage(m));
+  const online = useOnlineStatus();
+  const [isearch, setIsearch] = useState<SearchSubject | null>(null);
 
   const update = useMutation({
     mutationFn: async (patch: Record<string, unknown>) => {
@@ -82,6 +86,15 @@ function ManageBody({
   const startSearch = () =>
     media.id &&
     cmd.run(searchKey, service, media.kind === 'movie' ? { name: 'MoviesSearch', movieIds: [media.id] } : { name: 'SeriesSearch', seriesId: media.id }, media.title);
+
+  const openInteractive = (initialSeason?: number) => {
+    if (!media.id) return;
+    setIsearch(
+      media.kind === 'movie'
+        ? { kind: 'target', target: { kind: 'movie', service: 'radarr', movieId: media.id, title: media.title, label: media.year ? String(media.year) : undefined } }
+        : { kind: 'series', service: 'sonarr', seriesId: media.id, title: media.title, seasons: media.seasons, initialSeason },
+    );
+  };
 
   const monitored = media.monitored === true;
   return (
@@ -104,9 +117,18 @@ function ManageBody({
             onChange={(e) => update.mutate({ monitored: e.target.checked })}
           />
         </label>
-        {media.kind === 'movie' ? <MovieFacts movie={media} /> : <SeriesFacts series={media} disabled={update.isPending} onSeason={(n, m) => update.mutate(seasonPatch(media, n, m))} />}
-        <button type="button" className="settings__row settings__row--button" disabled={!!searchState || !media.id} onClick={startSearch}>
-          <span className="settings__label arr-accent">
+        {media.kind === 'movie' ? (
+          <MovieFacts movie={media} />
+        ) : (
+          <SeriesFacts
+            series={media}
+            disabled={update.isPending}
+            onSeason={(n, m) => update.mutate(seasonPatch(media, n, m))}
+            onInteractive={online ? (n) => openInteractive(n) : undefined}
+          />
+        )}
+        <div className="settings__row arr-actions">
+          <button type="button" className="arr-action" disabled={!!searchState || !media.id} onClick={startSearch}>
             {searchState === 'pending'
               ? 'Starting search…'
               : searchState
@@ -116,12 +138,19 @@ function ManageBody({
                     ? 'Search for a better release'
                     : 'Search for movie'
                   : 'Search for missing episodes'}
-          </span>
-        </button>
+          </button>
+          {online ? (
+            <button type="button" className="arr-action" disabled={!media.id} onClick={() => openInteractive()} aria-label={`Interactive search in ${name}`}>
+              <ListSearchIcon />
+              Interactive search
+            </button>
+          ) : null}
+        </div>
         <button type="button" className="settings__row settings__row--button settings__row--danger" onClick={() => setConfirmDelete(true)}>
           Delete from {name}
         </button>
       </div>
+      {isearch && online ? <InteractiveSearchSheet subject={isearch} onClose={() => setIsearch(null)} onMessage={onMessage} /> : null}
       <DeleteSheet open={confirmDelete} service={service} media={media} matchKey={matchKey} onClose={() => setConfirmDelete(false)} onMessage={onMessage} />
     </section>
   );
@@ -139,7 +168,7 @@ function MovieFacts({ movie }: { movie: ArrMovie }) {
   );
 }
 
-function SeriesFacts({ series, disabled, onSeason }: { series: ArrSeries; disabled: boolean; onSeason: (n: number, monitored: boolean) => void }) {
+function SeriesFacts({ series, disabled, onSeason, onInteractive }: { series: ArrSeries; disabled: boolean; onSeason: (n: number, monitored: boolean) => void; onInteractive?: (season: number) => void }) {
   const st = series.statistics;
   const missing = Math.max(0, (st?.episodeCount ?? 0) - (st?.episodeFileCount ?? 0));
   return (
@@ -163,6 +192,19 @@ function SeriesFacts({ series, disabled, onSeason }: { series: ArrSeries; disabl
               {s.seasonNumber === 0 ? 'Specials' : `Season ${s.seasonNumber}`}
               {have !== undefined && total !== undefined ? <small className="jg-muted settings__hint">{`${have}/${total} episodes`}</small> : null}
             </span>
+            {onInteractive ? (
+              <button
+                type="button"
+                className="arr-season-search"
+                aria-label={`Interactive search for ${s.seasonNumber === 0 ? 'specials' : `season ${s.seasonNumber}`}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onInteractive(s.seasonNumber);
+                }}
+              >
+                <ListSearchIcon />
+              </button>
+            ) : null}
             <input
               type="checkbox"
               role="switch"

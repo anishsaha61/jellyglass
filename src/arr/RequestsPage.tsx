@@ -10,8 +10,9 @@ import { explainArrError, formatBytes, formatTimeLeft, removeFromQueue } from '.
 import { invalidateArr, useArrAvailable, useCalendar, useMissing, useQueues, useSearchCommand } from './hooks';
 import { getArrConfig } from './store';
 import { ArrPoster } from './ArrPoster';
+import { InteractiveSearchSheet, ListSearchIcon } from './InteractiveSearchSheet';
 import { ErrorRow } from './RequestSection';
-import { SERVICE_LABEL, type CalendarEntry, type QueueItem } from './types';
+import { SERVICE_LABEL, type CalendarEntry, type MissingEntry, type QueueItem, type ReleaseTarget } from './types';
 import '@/pages/Settings.css';
 import './arr.css';
 
@@ -251,8 +252,16 @@ function QueueRow({ item, onRemove }: { item: QueueItem; onRemove: () => void })
 function MissingTab({ onMessage }: { onMessage: (m: string) => void }) {
   const missing = useMissing();
   const cmd = useSearchCommand((m) => onMessage(m));
+  const [isearch, setIsearch] = useState<ReleaseTarget | null>(null);
+  const openInteractive = (service: 'radarr' | 'sonarr', it: MissingEntry) =>
+    setIsearch(
+      service === 'radarr'
+        ? { kind: 'movie', service, movieId: it.id, title: it.title, label: it.subtitle.split(' · ')[0] }
+        : { kind: 'episode', service, episodeId: it.id, title: it.title, label: it.subtitle },
+    );
   return (
     <>
+      {isearch ? <InteractiveSearchSheet subject={{ kind: 'target', target: isearch }} onClose={() => setIsearch(null)} onMessage={onMessage} /> : null}
       {missing
         .filter((m) => m.cfg)
         .map(({ service, query }) => {
@@ -307,6 +316,15 @@ function MissingTab({ onMessage }: { onMessage: (m: string) => void }) {
                         >
                           {st === 'pending' ? 'Starting…' : st ? 'Searching' : 'Search'}
                         </GlassButton>
+                        <button
+                          type="button"
+                          className="arr-icon-button arr-icon-button--44"
+                          aria-label={`Interactive search for ${it.title} ${it.subtitle}`}
+                          title="Interactive search"
+                          onClick={() => openInteractive(service, it)}
+                        >
+                          <ListSearchIcon />
+                        </button>
                       </div>
                     );
                   })

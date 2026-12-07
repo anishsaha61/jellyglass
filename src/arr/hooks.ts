@@ -1,25 +1,30 @@
 // OWNER: arr integration. react-query hooks over src/arr/client.ts. Keys all start with 'arr' and include the service
 // URL, so changing the connection refetches and `invalidateArr()` refreshes everything.
 import { useMemo, useRef, useState } from 'react';
-import { useMutation, useQueries, useQuery, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { BaseItemDto } from '@/api/types';
 import { useApi } from '@/store/auth';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import {
   ArrError,
+  explainGrabError,
   findMovie,
   findSeries,
   getCalendar,
+  getEpisodes,
   getMissing,
   getQualityProfiles,
   getQueue,
+  getReleases,
   getRootFolders,
+  grabRelease,
   lookupMovies,
   lookupSeries,
+  releaseTargetKey,
   sendCommand,
 } from './client';
 import { useArrConfig, useArrStore, isUsable, type ArrServiceConfig } from './store';
-import type { ArrMedia, ArrService, CalendarEntry, MissingEntry, QueueItem } from './types';
+import type { ArrMedia, ArrRelease, ArrService, CalendarEntry, MissingEntry, QueueItem, ReleaseTarget } from './types';
 
 export const SERVICES: ArrService[] = ['radarr', 'sonarr'];
 
@@ -33,6 +38,8 @@ export const arrKeys = {
   missing: (s: ArrService, url: string) => ['arr', s, url, 'missing'] as const,
   calendar: (s: ArrService, url: string, day: string) => ['arr', s, url, 'calendar', day] as const,
   match: (s: ArrService, url: string, ids: string) => ['arr', s, url, 'match', ids] as const,
+  releases: (s: ArrService, url: string, target: string) => ['arr', s, url, 'releases', target] as const,
+  episodes: (s: ArrService, url: string, seriesId: number) => ['arr', s, url, 'episodes', seriesId] as const,
 };
 
 /** Arr errors other than network blips are not worth retrying (CORS, 401, 404, validation). */
@@ -41,7 +48,7 @@ export function arrRetry(failureCount: number, error: unknown): boolean {
   return failureCount < 1;
 }
 
-export function invalidateArr(qc: QueryClient, service?: ArrService, what?: 'queue' | 'lookup' | 'missing' | 'match' | 'calendar'): void {
+export function invalidateArr(qc: QueryClient, service?: ArrService, what?: 'queue' | 'lookup' | 'missing' | 'match' | 'calendar' | 'releases' | 'episodes'): void {
   void qc.invalidateQueries({
     predicate: (q) => {
       const k = q.queryKey;
@@ -249,6 +256,82 @@ export function useSearchCommand(onDone: (msg: string, ok: boolean) => void) {
     m.mutate({ key, service, body, label });
   };
   return { run, state: (key: string) => busy[key] };
+}
+
+/**
+ * Interactive search results for one movie / episode / season. Cached for 2 minutes per target so reopening is
+ * instant; `refetch()` re-asks the indexers. The queryFn consumes react-query's signal, so closing the sheet (the
+ * observer unmounting) or `cancelQueries` aborts the HTTP request. No automatic retries: a search can take a minute.
+ */
+export function useReleases(target: ReleaseTarget) {
+  const cfg = useArrConfig(target.service);
+  const online = useOnlineStatus();
+  return useQuery({
+    queryKey: arrKeys.releases(target.service, cfg?.url ?? '', releaseTargetKey(target)),
+    enabled: !!cfg && online,
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) => getReleases(cfg, target, signal),
+  });
+}
+
+export function releasesQueryKey(target: ReleaseTarget) {
+  const cfg = useArrStore.getState()[target.service];
+  return arrKeys.releases(target.service, cfg?.url ?? '', releaseTargetKey(target));
+}
+
+/** Episodes of a series (for the interactive-search episode picker). */
+export function useEpisodes(seriesId: number, enabled = true) {
+  const cfg = useArrConfig('sonarr');
+  const online = useOnlineStatus();
+  return useQuery({
+    queryKey: arrKeys.episodes('sonarr', cfg?.url ?? '', seriesId),
+    enabled: !!cfg && online && enabled,
+    staleTime: 60_000,
+    retry: arrRetry,
+    queryFn: ({ signal }) => getEpisodes(cfg, seriesId, signal),
+  });
+}
+
+export type GrabState = { status: 'pending' | 'sent' } | { status: 'error'; message: string };
+
+export const grabKey = (r: Pick<ArrRelease, 'guid' | 'indexerId'>) => `${r.indexerId}:${r.guid}`;
+
+/**
+ * Sends one release to the download client. Only ever called from a deliberate tap on a release's Download button.
+ * Locked per release (synchronously, so a double tap sends one request); a failed grab can be tried again.
+ */
+export function useGrabRelease(service: ArrService, onDone: (msg: string, ok: boolean) => void) {
+  const qc = useQueryClient();
+  const [states, setStates] = useState<Record<string, GrabState>>({});
+  const locked = useRef(new Set<string>());
+  const m = useMutation({
+    mutationFn: (r: ArrRelease) => {
+      const cfg = useArrStore.getState()[service];
+      return grabRelease(service, isUsable(cfg) ? cfg : null, r);
+    },
+    onMutate: (r) => setStates((s) => ({ ...s, [grabKey(r)]: { status: 'pending' } })),
+    onSuccess: (_x, r) => {
+      setStates((s) => ({ ...s, [grabKey(r)]: { status: 'sent' } }));
+      invalidateArr(qc, service, 'queue');
+      onDone('Sent to download client', true);
+    },
+    onError: (e, r) => {
+      locked.current.delete(grabKey(r));
+      const message = explainGrabError(e, service);
+      setStates((s) => ({ ...s, [grabKey(r)]: { status: 'error', message } }));
+      onDone(message, false);
+    },
+  });
+  const grab = (r: ArrRelease) => {
+    const k = grabKey(r);
+    if (locked.current.has(k)) return;
+    locked.current.add(k);
+    m.mutate(r);
+  };
+  return { grab, state: (r: ArrRelease): GrabState | undefined => states[grabKey(r)] };
 }
 
 export type { QueueItem, MissingEntry, CalendarEntry };
