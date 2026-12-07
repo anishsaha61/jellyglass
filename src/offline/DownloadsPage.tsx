@@ -7,8 +7,8 @@ import { GlassButton } from '@/components/glass';
 import { cx } from '@/lib/cx';
 import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
-import { CloseGlyph, FilmGlyph, NoteGlyph, PlayGlyph, TrashGlyph, WifiOffGlyph } from '@/music/icons';
-import { downloadItem, removeDownload, useDownloadStore, cancelDownload, type DownloadRecord } from './downloads';
+import { CloseGlyph, FilmGlyph, NoteGlyph, PauseGlyph, PlayGlyph, TrashGlyph, WifiOffGlyph } from '@/music/icons';
+import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, type DownloadRecord } from './downloads';
 import { useArtwork } from './useArtwork';
 import { useOnlineStatus } from './useOnlineStatus';
 import '@/music/music.css';
@@ -55,28 +55,66 @@ function ProgressBar({ fraction }: { fraction: number }) {
   );
 }
 
+export function formatSpeed(bytesPerSecond: number): string {
+  return `${(bytesPerSecond / 1e6).toFixed(bytesPerSecond >= 10e6 ? 0 : 1)} MB/s`;
+}
+
+export function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return `${Math.ceil(seconds)}s left`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s left`;
+  return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m left`;
+}
+
+function pausedText(rec: DownloadRecord): string {
+  switch (rec.pauseReason) {
+    case 'background':
+      return 'Paused: screen off / app in background. Resumes when you return.';
+    case 'offline':
+      return 'Paused: no network. Resumes when you are back online.';
+    case 'interrupted':
+      return 'Interrupted: the app was closed. Resuming...';
+    default:
+      return 'Paused';
+  }
+}
+
 function ActiveRow({ rec }: { rec: DownloadRecord }) {
   const failed = rec.status === 'error';
   const queued = rec.status === 'queued';
+  const paused = rec.status === 'paused';
+  const pct = Math.round((rec.progress ?? 0) * 100);
+  const sizes = `${formatBytes(rec.size)}${rec.totalBytes ? ` of ${formatBytes(rec.totalBytes)}` : ''} · ${pct}%`;
+  const live = rec.status === 'downloading' && rec.speed && rec.speed > 0 ? rec.speed : 0;
+  const eta = live && rec.totalBytes ? formatEta((rec.totalBytes - rec.size) / live) : '';
   return (
     <li className="dl-row">
       <Poster item={rec.item} kind={rec.kind} />
       <div className="dl-row__body">
         <span className="dl-row__title">{rec.item.Name ?? 'Untitled'}</span>
         {failed ? (
-          <span className="dl-row__sub jg-error">{rec.error ?? 'Download failed'}</span>
+          <span className="dl-row__sub jg-error">
+            {rec.error ?? 'Download failed'}
+            {rec.size > 0 ? ' Retry continues where it stopped.' : ''}
+          </span>
         ) : (
           <>
             <ProgressBar fraction={rec.progress ?? 0} />
-            <span className="dl-row__sub">
-              {queued ? 'Waiting...' : `${formatBytes(rec.size)}${rec.totalBytes ? ` of ${formatBytes(rec.totalBytes)}` : ''} · ${Math.round((rec.progress ?? 0) * 100)}%`}
-            </span>
+            <span className="dl-row__sub">{queued ? 'Waiting...' : sizes}</span>
+            {paused ? <span className="dl-row__sub jg-muted">{pausedText(rec)}</span> : null}
+            {live ? (
+              <span className="dl-row__sub">
+                {formatSpeed(live)}
+                {eta ? ` · ${eta}` : ''}
+                {rec.connections && rec.connections > 1 ? ` · ${rec.connections} connections` : ''}
+              </span>
+            ) : null}
           </>
         )}
       </div>
       {failed ? (
         <>
-          <GlassButton size="sm" onClick={() => void downloadItem(rec.item).catch(() => undefined)}>
+          <GlassButton size="sm" onClick={() => resumeDownload(rec.itemId)}>
             Retry
           </GlassButton>
           <button type="button" className="music-iconbtn" aria-label={`Dismiss ${rec.item.Name ?? 'download'}`} onClick={() => void removeDownload(rec.itemId)}>
@@ -84,9 +122,20 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
           </button>
         </>
       ) : (
-        <button type="button" className="music-iconbtn" aria-label={`Cancel download of ${rec.item.Name ?? 'item'}`} onClick={() => cancelDownload(rec.itemId)}>
-          <CloseGlyph width={18} height={18} />
-        </button>
+        <>
+          {paused ? (
+            <button type="button" className="music-iconbtn" aria-label={`Resume download of ${rec.item.Name ?? 'item'}`} onClick={() => resumeDownload(rec.itemId)}>
+              <PlayGlyph width={18} height={18} />
+            </button>
+          ) : (
+            <button type="button" className="music-iconbtn" aria-label={`Pause download of ${rec.item.Name ?? 'item'}`} onClick={() => pauseDownload(rec.itemId)}>
+              <PauseGlyph width={18} height={18} />
+            </button>
+          )}
+          <button type="button" className="music-iconbtn" aria-label={`Cancel download of ${rec.item.Name ?? 'item'}`} onClick={() => cancelDownload(rec.itemId)}>
+            <CloseGlyph width={18} height={18} />
+          </button>
+        </>
       )}
     </li>
   );
@@ -179,6 +228,7 @@ export default function DownloadsPage() {
       {active.length ? (
         <section aria-label="In progress">
           <h2 className="dl-h2">In progress</h2>
+          <p className="dl-hint jg-muted">Keeping the screen on while downloading is the fastest and most reliable way to finish. If the screen turns off, downloads pause and continue when you come back.</p>
           <ul className="dl-list">
             {active.map((r) => (
               <ActiveRow key={r.itemId} rec={r} />

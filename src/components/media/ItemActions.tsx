@@ -70,7 +70,9 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
       ? `Cancel (${pct}%)`
       : doneCount > 0
         ? `Download ${items.length - doneCount} more`
-        : error
+        : recs.some((r) => r?.status === 'paused')
+          ? 'Resume download'
+          : error
           ? 'Retry download'
           : 'Download';
   const shownError = message ?? (!active && !allDone ? error : undefined);

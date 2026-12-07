@@ -43,3 +43,5 @@
 .dl-bar { display: block; height: 6px; border-radius: 6px; background: var(--jg-fill); overflow: hidden; }
 .dl-bar > span { display: block; height: 100%; background: var(--jg-accent); transition: width 200ms linear; }
 @media (prefers-reduced-motion: reduce) { .dl-bar > span { transition: none; } }
+
+.dl-hint { font-size: 12px; margin: 0 0 var(--jg-space-2); }

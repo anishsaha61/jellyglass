@@ -248,6 +248,16 @@ Pages call `useMusicPlayer.getState().play(tracks, i)` to start audio. Downloade
 
 ### Offline (`src/offline/downloads.ts`, owner: music/offline agent)
 Metadata + artwork in IndexedDB (`jellyglass-offline`), media bytes in Cache Storage (`jellyglass-media-v1`) under
+
+**Download engine v2.** Original file bytes (`static=true`, never a transcode) are fetched with N parallel `Range`
+connections (Settings > Downloads, default 4; falls back to 1 stream if the server ignores Range). Segments (1-8 MiB)
+are stored as separate Blobs in the IndexedDB `segments` store and assembled lazily (`new Blob(parts)`) for playback;
+legacy items (record.storage !== 'idb') still read from the Cache API. Pause/resume/kill-and-resume work from the
+stored segments; a page freeze / screen off / offline pauses a job (reason background/offline) and it auto-resumes on
+return (`visibilitychange`, `pageshow`, `resume`, `online`, `focus`). While downloading: Wake Lock (visible), a silent-audio
+keep-alive + MediaSession (`offline/keepAlive.ts`, yields to music/video), and optionally Background Fetch
+(`public/bgfetch-sw.js`, enabled only after Diagnostics > Background fetch test passes). Diagnostics has a download speed
+test (1/4/8 streams) and a keep-alive/lifecycle log (`offline/lifecycleLog.ts`).
 synthetic same-origin keys (never the tokenized stream URL). The module hydrates itself on import.
 ```ts
 // imperative

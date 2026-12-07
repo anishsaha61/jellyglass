@@ -7,6 +7,7 @@ import { CLIENT_NAME, CLIENT_VERSION } from '@/api/jellyfin';
 import { useApi, useAuth } from '@/store/auth';
 import { GlassButton, GlassSettingsPicker, GlassSheet } from '@/components/glass';
 import { usePlaybackPrefs } from '@/hooks/usePlaybackPrefs';
+import { MAX_CONNECTIONS, MIN_CONNECTIONS, useDownloadPrefs } from '@/hooks/useDownloadPrefs';
 import { cx } from '@/lib/cx';
 import './Settings.css';
 
@@ -90,6 +91,11 @@ function Fact({ label, children, wrap = false }: { label: string; children: Reac
   );
 }
 
+const CONNECTIONS: PickerOption<number>[] = Array.from({ length: MAX_CONNECTIONS - MIN_CONNECTIONS + 1 }, (_, i) => {
+  const n = MIN_CONNECTIONS + i;
+  return { value: n, label: n === 1 ? '1 (single connection)' : n === 4 ? '4 (default)' : String(n) };
+});
+
 const BITRATES: PickerOption<number | null>[] = [
   { value: null, label: 'Auto' },
   ...[120, 80, 60, 40, 20, 10, 8, 4, 2, 1].map((m) => ({ value: m, label: `${m} Mbps` })),
@@ -108,6 +114,7 @@ export default function Settings() {
   const deviceId = useAuth((s) => s.deviceId);
   const logout = useAuth((s) => s.logout);
   const [prefs, setPrefs] = usePlaybackPrefs();
+  const [dlPrefs, setDlPrefs] = useDownloadPrefs();
   const [confirm, setConfirm] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -173,6 +180,32 @@ export default function Settings() {
             className="settings__switch"
             checked={prefs.preferDirectPlay}
             onChange={(e) => setPrefs((p) => ({ ...p, preferDirectPlay: e.target.checked }))}
+          />
+        </label>
+      </Section>
+
+      <Section
+        title="Downloads"
+        footer="Parallel connections download several parts of a file at once, which is much faster when a single connection is slow. If a server does not support it, the app falls back to one connection automatically."
+      >
+        <ListPicker<number>
+          label="Parallel connections"
+          title="Parallel connections per download"
+          value={Math.max(MIN_CONNECTIONS, Math.min(MAX_CONNECTIONS, dlPrefs.connections))}
+          options={CONNECTIONS}
+          onChange={(v) => setDlPrefs((p) => ({ ...p, connections: v }))}
+        />
+        <label className="settings__row settings__row--toggle">
+          <span className="settings__label">
+            Keep downloading when screen is off
+            <small className="jg-muted settings__hint">Plays a silent sound and shows a media notification while downloading so the browser does not freeze the app. Uses some battery.</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="settings__switch"
+            checked={dlPrefs.keepAlive !== false}
+            onChange={(e) => setDlPrefs((p) => ({ ...p, keepAlive: e.target.checked }))}
           />
         </label>
       </Section>

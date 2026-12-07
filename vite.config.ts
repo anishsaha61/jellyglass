@@ -64,6 +64,8 @@ export default defineConfig({
         // Precache the app shell (hashed JS/CSS chunks, html, icons).
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
         cleanupOutdatedCaches: true,
+        // Background Fetch handlers (optional feature, feature-detected in the page): public/bgfetch-sw.js
+        importScripts: ['bgfetch-sw.js'],
         clientsClaim: true, // skipWaiting is NOT set: updates activate when the user accepts the prompt
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/sw\.js$/, /^\/workbox-.*\.js$/, /^\/manifest\.webmanifest$/],

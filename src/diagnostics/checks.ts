@@ -654,7 +654,7 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
 // Report text + reset
 // ---------------------------------------------------------------------------
 
-export function reportText(report: DiagnosticsReport, extra: { imageErrors: number; firstFailingUrl: string | null }): string {
+export function reportText(report: DiagnosticsReport, extra: { imageErrors: number; firstFailingUrl: string | null; extraSections?: string[][] }): string {
   const lines: string[] = [];
   lines.push(`Jellyglass diagnostics ${report.startedAt}`);
   lines.push(`Build: ${__BUILD_ID__} (${__BUILD_TIME__})`);
@@ -674,6 +674,10 @@ export function reportText(report: DiagnosticsReport, extra: { imageErrors: numb
   lines.push('');
   lines.push('== Likely cause ==');
   for (const c of report.causes) lines.push(`(${c.severity}) ${c.title}\n  Fix: ${c.fix}`);
+  for (const sec of extra.extraSections ?? []) {
+    lines.push('');
+    lines.push(...sec);
+  }
   return redact(lines.join('\n'), api.token);
 }
 

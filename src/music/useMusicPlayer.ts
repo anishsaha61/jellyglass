@@ -605,6 +605,18 @@ if (typeof window !== 'undefined') {
     },
   });
 
+  bindMusicSession();
+
+  // Report the stop if the tab/PWA is closed mid-track (reportPlaybackStopped uses keepalive).
+  window.addEventListener('pagehide', () => reportStop());
+
+  // Logging out must silence the player.
+  useAuth.subscribe((s, prev) => {
+    if (prev.token && !s.token) useMusicPlayer.getState().stop();
+  });
+}
+
+function bindMusicSession(): void {
   bindMediaSession({
     play: () => useMusicPlayer.getState().resume(),
     pause: () => useMusicPlayer.getState().pause(),
@@ -614,12 +626,15 @@ if (typeof window !== 'undefined') {
     seekTo: (t) => useMusicPlayer.getState().seek(t),
     seekBy: (d) => useMusicPlayer.getState().seek(useMusicPlayer.getState().position + d),
   });
+}
 
-  // Report the stop if the tab/PWA is closed mid-track (reportPlaybackStopped uses keepalive).
-  window.addEventListener('pagehide', () => reportStop());
-
-  // Logging out must silence the player.
-  useAuth.subscribe((s, prev) => {
-    if (prev.token && !s.token) useMusicPlayer.getState().stop();
-  });
+/**
+ * Give the MediaSession back to the music engine (the downloads keep-alive borrows it while nothing is playing).
+ * Re-installs the action handlers, the current track's metadata and the playback state.
+ */
+export function rebindMusicMediaSession(): void {
+  bindMusicSession();
+  const s = useMusicPlayer.getState();
+  void setMediaMetadata(s.current ?? null);
+  setPlaybackState(s.current ? (s.playing ? 'playing' : 'paused') : 'none');
 }

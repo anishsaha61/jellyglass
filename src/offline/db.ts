@@ -2,9 +2,16 @@
 // Stores: `downloads` (DownloadRecord metadata, keyPath itemId) and `images` (artwork blobs, keyPath itemId).
 
 const DB_NAME = 'jellyglass-offline';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
-export type StoreName = 'downloads' | 'images';
+export type StoreName = 'downloads' | 'images' | 'segments';
+
+/** One stored byte range of a downloaded file (v2 format). Key: [itemId, index]. */
+export interface SegmentRow {
+  itemId: string;
+  index: number;
+  blob: Blob;
+}
 
 export interface ImageRow {
   itemId: string;
@@ -25,6 +32,7 @@ export function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains('downloads')) db.createObjectStore('downloads', { keyPath: 'itemId' });
       if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'itemId' });
+      if (!db.objectStoreNames.contains('segments')) db.createObjectStore('segments', { keyPath: ['itemId', 'index'] });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -86,4 +94,34 @@ export async function dbDelete(store: StoreName, key: string): Promise<void> {
 
 export async function dbClear(store: StoreName): Promise<void> {
   await run(store, 'readwrite', (s) => s.clear());
+}
+
+/* ------------------------------------------------------------------ segments (downloaded file parts) */
+
+const segRange = (itemId: string) => IDBKeyRange.bound([itemId, 0], [itemId, Number.MAX_SAFE_INTEGER]);
+
+export async function dbPutSegment(itemId: string, index: number, blob: Blob): Promise<void> {
+  await run('segments', 'readwrite', (s) => s.put({ itemId, index, blob } satisfies SegmentRow));
+}
+
+/** Indices of the segments stored for an item (keys only: no blob data is read). */
+export async function dbSegmentIndices(itemId: string): Promise<number[]> {
+  const keys = await run<IDBValidKey[]>('segments', 'readonly', (s) => s.getAllKeys(segRange(itemId)));
+  return keys.map((k) => (k as [string, number])[1]);
+}
+
+/** All distinct item ids that have stored segments. */
+export async function dbSegmentItemIds(): Promise<string[]> {
+  const keys = await run<IDBValidKey[]>('segments', 'readonly', (s) => s.getAllKeys());
+  return [...new Set(keys.map((k) => (k as [string, number])[0]))];
+}
+
+/** Segment blobs in index order (IndexedDB hands back disk-backed Blob handles; nothing is copied into JS memory). */
+export async function dbGetSegmentBlobs(itemId: string): Promise<Blob[]> {
+  const rows = await run<SegmentRow[]>('segments', 'readonly', (s) => s.getAll(segRange(itemId)) as IDBRequest<SegmentRow[]>);
+  return rows.sort((a, b) => a.index - b.index).map((r) => r.blob);
+}
+
+export async function dbDeleteSegments(itemId: string): Promise<void> {
+  await run('segments', 'readwrite', (s) => s.delete(segRange(itemId)));
 }
