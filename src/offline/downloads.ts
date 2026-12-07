@@ -24,12 +24,16 @@ import type { BaseItemDto, MediaSourceInfo } from '@/api/types';
 import { getDownloadConnections } from '@/hooks/useDownloadPrefs';
 import {
   dbDelete,
+  dbDeletePartials,
   dbDeleteSegments,
   dbGet,
   dbGetAll,
+  dbGetPartials,
   dbGetSegmentBlobs,
   dbPut,
+  dbPutPartial,
   dbPutSegment,
+  dbPutSegments,
   dbSegmentIndices,
   dbSegmentItemIds,
   type ImageRow,
@@ -47,6 +51,16 @@ const SEQ_SEGMENT = 8 * MiB;
 const MAX_TRIES = 4;
 const STALL_MS = 20_000;
 const UI_INTERVAL_MS = 250; // ~4 UI updates per second
+/** Chrome (and other browsers) open at most 6 HTTP/1.1 connections per host; a plain-http Jellyfin has no HTTP/2. */
+export const HTTP1_PER_HOST = 6;
+/** Interrupted segments keep their bytes (partial segment) when at least this much arrived. */
+const MIN_PARTIAL = 256 * 1024;
+/** Received-but-not-yet-written bytes the write buffer may hold before network readers wait (at least 2 segments). */
+const WRITE_BUFFER_MIN = 16 * MiB;
+/** Segments committed per IndexedDB transaction when several are waiting. */
+const WRITE_BATCH = 1;
+/** IndexedDB transactions the writer keeps queued at once. */
+const WRITE_PIPELINE = 2;
 
 export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'done' | 'error';
 export type DownloadKind = 'audio' | 'video';
@@ -79,6 +93,56 @@ export interface DownloadRecord {
   speed?: number;
   /** Live (memory only): connections currently used. */
   connections?: number;
+  /** Live (memory only): truthful engine instrumentation for the current / last run (Downloads > details, Diagnostics). */
+  stats?: DownloadStats;
+}
+
+/** Which code path moves the bytes. */
+export type DownloadPath = 'in-page' | 'background-fetch' | 'single-stream';
+
+/**
+ * Measured, not configured: what the engine is actually doing. Everything here is observed in the page (chunk lengths
+ * from the response body readers, wall-clock time spent in IndexedDB transactions, fetch() calls waiting for headers).
+ */
+export interface DownloadStats {
+  path: DownloadPath;
+  /** Why this path (e.g. "Range probe 206 -> parallel ranged", "Background Fetch enabled by Diagnostics test"). */
+  pathNote: string;
+  /** Result of the `Range: bytes=0-0` probe, e.g. "206 bytes 0-0/1834012345" or "200 (Range ignored)". */
+  probe: string;
+  /** Set when the engine fell back from what was requested (no Range support, repeated failures, ...). */
+  fallback?: string;
+  /** Settings > Downloads > Parallel connections. */
+  requested: number;
+  /** Connections the pool runs with after clamps (segments left, browser per-host limit, shared with another job). */
+  effective: number;
+  clampNote?: string;
+  /** Requests currently streaming a body (response headers received, body being read). */
+  active: number;
+  /** fetch() calls issued but without response headers yet (queued by the browser, or the server is slow to answer). */
+  waiting: number;
+  /** Highest `active` seen during this run: the parallelism the browser + server really delivered. */
+  maxActive: number;
+  /** Bytes received from the network in this run (sum of body chunk lengths). */
+  netBytes: number;
+  /** Network rate over the last ~4 s (bytes/s, chunk lengths). */
+  netBps: number;
+  /** Network rate averaged over the whole run. */
+  avgBps: number;
+  runMs: number;
+  /** Segment writes committed to IndexedDB in this run, bytes, and wall time the writer spent in transactions. */
+  idbWrites: number;
+  idbBytes: number;
+  idbBusyMs: number;
+  /** Time network readers were blocked because the write buffer was full (storage could not keep up). */
+  idbBlockedMs: number;
+  /** Bytes received but not yet committed (bounded in-memory write buffer). */
+  bufferedBytes: number;
+  segSize: number;
+  segCount: number;
+  storedSegments: number;
+  /** Bytes kept from interrupted segments (partial segments restored on resume). */
+  partialBytesRestored: number;
 }
 
 export interface DownloadOptions {
@@ -300,7 +364,31 @@ async function persistRecord(id: string, patch: Partial<DownloadRecord> = {}): P
   const row: DownloadRecord = { ...rec, ...patch };
   delete row.speed;
   delete row.connections;
+  delete row.stats;
   await dbPut('downloads', row);
+}
+
+/** Bytes really stored for an item: complete segments plus partial segments (of segments not complete). */
+async function storedBytes(id: string, total: number, segSize: number): Promise<{ bytes: number; indices: number[]; partials: Map<number, Blob> }> {
+  const indices = await dbSegmentIndices(id).catch(() => [] as number[]);
+  const partials = await dbGetPartials(id).catch(() => new Map<number, Blob>());
+  const have = new Set(indices);
+  let bytes = bytesOfSegments(indices, total, segSize);
+  for (const [i, b] of partials) if (!have.has(i)) bytes += b.size;
+  return { bytes, indices, partials };
+}
+
+/** Last measured engine stats per item (memory only), kept after a run ends so Diagnostics can report them. */
+const lastStats = new Map<string, DownloadStats>();
+
+export function getDownloadStatsSnapshot(): Array<{ itemId: string; name: string; status: DownloadStatus; stats: DownloadStats }> {
+  const recs = useDownloadStore.getState().records;
+  return [...lastStats.entries()].map(([itemId, stats]) => ({
+    itemId,
+    name: recs[itemId]?.item.Name ?? itemId,
+    status: recs[itemId]?.status ?? 'done',
+    stats: recs[itemId]?.stats ?? stats,
+  }));
 }
 
 /* ------------------------------------------------------------------ hydrate */
@@ -321,8 +409,7 @@ function hydrate(): Promise<void> {
         let kept = false;
         if (r.storage === 'idb' && r.segSize && r.totalBytes) {
           // Keep the row even with zero stored segments: a Background Fetch may still be filling them in.
-          const idx = await dbSegmentIndices(r.itemId).catch(() => [] as number[]);
-          const size = bytesOfSegments(idx, r.totalBytes, r.segSize);
+          const { bytes: size } = await storedBytes(r.itemId, r.totalBytes, r.segSize);
           records[r.itemId] = {
             ...r,
             status: 'paused',
@@ -381,6 +468,8 @@ interface Job {
   started: boolean;
   /** Why ctrl was aborted. */
   mode: 'pause' | 'cancel' | null;
+  /** Reason given to pauseDownload (the job unwinds asynchronously; the UI already shows it paused). */
+  pauseReason: PauseReason;
   /** Restart the connection pool (drops in-flight requests, keeps stored segments). Set while a pool runs. */
   interrupt: (() => void) | null;
   restartRequested: boolean;
@@ -403,7 +492,7 @@ function pump(): void {
       .then(job.resolve, job.reject)
       .finally(() => {
         running--;
-        jobs.delete(job.item.Id);
+        if (jobs.get(job.item.Id) === job) jobs.delete(job.item.Id);
         refreshKeepAlive();
         void updateWakeLock();
         pump();
@@ -420,15 +509,21 @@ function pump(): void {
  */
 export async function downloadItem(item: BaseItemDto, opts: DownloadOptions = {}): Promise<DownloadRecord> {
   await hydrate();
+  for (;;) {
+    const live = jobs.get(item.Id);
+    if (!live) break;
+    if (live.mode === null) {
+      if (opts.onProgress) live.listeners.push(opts.onProgress);
+      opts.signal?.addEventListener('abort', () => live.ctrl.abort(), { once: true });
+      return live.promise;
+    }
+    // A paused / cancelled job is still unwinding (flushing its write buffer, saving partial segments): let it finish,
+    // then start a fresh job that resumes from what it stored. Without this a quick Pause -> Resume did nothing.
+    await live.promise.catch(() => undefined);
+    if (jobs.get(item.Id) === live) jobs.delete(item.Id);
+  }
   const existing = useDownloadStore.getState().records[item.Id];
   if (existing?.status === 'done') return existing;
-
-  const live = jobs.get(item.Id);
-  if (live) {
-    if (opts.onProgress) live.listeners.push(opts.onProgress);
-    opts.signal?.addEventListener('abort', () => live.ctrl.abort(), { once: true });
-    return live.promise;
-  }
 
   const kind = downloadKindOf(item);
   if (!kind) throw new Error('This item type cannot be downloaded');
@@ -454,12 +549,14 @@ export async function downloadItem(item: BaseItemDto, opts: DownloadOptions = {}
     reject,
     started: false,
     mode: null,
+    pauseReason: 'user',
     interrupt: null,
     restartRequested: false,
     backgroundedAt: 0,
     lastProgressAt: Date.now(),
   };
   jobs.set(item.Id, job);
+  pausedByMediaSession.delete(item.Id);
   const resumable = existing && existing.storage === 'idb' && (existing.status === 'paused' || existing.status === 'error');
   patchRecord(item.Id, {
     item,
@@ -484,11 +581,13 @@ export async function downloadMany(items: BaseItemDto[]): Promise<void> {
 /** Abort a queued, running or paused download and discard partial data. */
 export function cancelDownload(itemId: string): void {
   const job = jobs.get(itemId);
+  pausedByMediaSession.delete(itemId);
   if (!job) {
     const rec = useDownloadStore.getState().records[itemId];
     if (rec && rec.status !== 'done') void removeDownload(itemId);
     return;
   }
+  const wasPausing = job.mode === 'pause';
   job.mode = 'cancel';
   job.ctrl.abort();
   if (!job.started) {
@@ -498,24 +597,35 @@ export function cancelDownload(itemId: string): void {
     dropRecord(itemId);
     job.reject(abortError());
     void removeDownload(itemId);
+    return;
   }
+  // The job may already have taken the "paused" exit; make sure the data really goes once it has unwound.
+  if (wasPausing) void job.promise.catch(() => undefined).then(() => removeDownload(itemId));
 }
 
-/** Pause a queued or running download; stored segments are kept and `resumeDownload` continues from them. */
+/**
+ * Pause a queued or running download; stored segments (and the bytes of interrupted segments) are kept and
+ * `resumeDownload` continues from them. The UI flips to "paused" immediately; in-flight requests are aborted at once.
+ */
 export function pauseDownload(itemId: string, reason: PauseReason = 'user'): void {
   const job = jobs.get(itemId);
-  if (!job) return;
+  if (!job || job.mode) return;
   job.mode = 'pause';
+  job.pauseReason = reason;
   if (!job.started) {
     const i = waiting.indexOf(job);
     if (i >= 0) waiting.splice(i, 1);
     jobs.delete(itemId);
     patchRecord(itemId, { status: 'paused', pauseReason: reason, speed: undefined, connections: undefined });
+    void persistRecord(itemId, { status: 'paused', pauseReason: reason }).catch(() => undefined);
     job.reject(abortError());
     refreshKeepAlive();
     return;
   }
+  lifecycleLog(`pause ${itemId.slice(0, 8)} (${reason})`);
+  patchRecord(itemId, { status: 'paused', pauseReason: reason, speed: undefined });
   job.ctrl.abort();
+  refreshKeepAlive();
 }
 
 export function resumeDownload(itemId: string): void {
@@ -523,6 +633,9 @@ export function resumeDownload(itemId: string): void {
   if (!rec || (rec.status !== 'paused' && rec.status !== 'error')) return;
   downloadItem(rec.item).catch(() => undefined);
 }
+
+/** Downloads paused from the media notification: its Play button resumes exactly these, never ones the user paused in the app. */
+const pausedByMediaSession = new Set<string>();
 
 export function pauseAllDownloads(): void {
   for (const id of [...jobs.keys()]) pauseDownload(id, 'user');
@@ -532,7 +645,22 @@ export function resumeAllDownloads(): void {
   for (const r of Object.values(useDownloadStore.getState().records)) if (r.status === 'paused') resumeDownload(r.itemId);
 }
 
-configureKeepAlive({ pauseAll: pauseAllDownloads, resumeAll: resumeAllDownloads });
+configureKeepAlive({
+  pauseAll: () => {
+    for (const [id, j] of jobs) {
+      if (j.mode) continue;
+      pausedByMediaSession.add(id);
+      pauseDownload(id, 'user');
+    }
+    lifecycleLog(`media notification: pause (${pausedByMediaSession.size})`);
+  },
+  resumeAll: () => {
+    const ids = [...pausedByMediaSession];
+    pausedByMediaSession.clear();
+    lifecycleLog(`media notification: play (${ids.length})`);
+    for (const id of ids) resumeDownload(id);
+  },
+});
 
 /** Resume downloads that were paused by the system (background / offline / page kill) but not by the user. */
 async function autoResume(why: string): Promise<void> {
@@ -557,14 +685,75 @@ interface RunCtx {
   segSize: number;
   segCount: number;
   done: Set<number>;
-  received: number;
+  /** Interrupted segments: index -> bytes already received (prefix of the segment). */
+  partials: Map<number, Blob>;
+  stats: DownloadStats;
+}
+
+function newStats(): DownloadStats {
+  return {
+    path: 'in-page',
+    pathNote: '',
+    probe: 'not yet',
+    requested: getDownloadConnections(),
+    effective: 0,
+    active: 0,
+    waiting: 0,
+    maxActive: 0,
+    netBytes: 0,
+    netBps: 0,
+    avgBps: 0,
+    runMs: 0,
+    idbWrites: 0,
+    idbBytes: 0,
+    idbBusyMs: 0,
+    idbBlockedMs: 0,
+    bufferedBytes: 0,
+    segSize: 0,
+    segCount: 0,
+    storedSegments: 0,
+    partialBytesRestored: 0,
+  };
+}
+
+/** Effective parallel connections and why they differ from the setting. Exported for tests / Diagnostics. */
+export function effectiveConnections(requested: number, segmentsLeft: number, url: string, jobsRunning: number): { n: number; note?: string } {
+  let n = Math.max(1, Math.min(requested, Math.max(1, segmentsLeft)));
+  const notes: string[] = [];
+  if (n < requested) notes.push(`only ${segmentsLeft} segment${segmentsLeft === 1 ? '' : 's'} left`);
+  let plainHttp = false;
+  try {
+    plainHttp = new URL(url).protocol === 'http:';
+  } catch {
+    /* ignore */
+  }
+  if (plainHttp) {
+    // Without HTTP/2 the browser opens at most 6 connections to one host; more requests just wait for a free one
+    // (and block the app's own API / artwork requests to the same server). Share them between running downloads.
+    const budget = Math.max(1, Math.floor(HTTP1_PER_HOST / Math.max(1, jobsRunning)));
+    if (n > budget) {
+      n = budget;
+      notes.push(
+        jobsRunning > 1
+          ? `the browser allows ${HTTP1_PER_HOST} connections per server over plain http, shared by ${jobsRunning} downloads`
+          : `the browser allows at most ${HTTP1_PER_HOST} connections per server over plain http (no HTTP/2)`,
+      );
+    }
+  }
+  return { n, note: notes.length ? notes.join('; ') : undefined };
 }
 
 async function runJob(job: Job): Promise<DownloadRecord> {
   const { ctrl } = job;
   const id = job.item.Id;
   const key = mediaKey(id);
-  let resumablePersisted = false;
+  // Was there resumable data BEFORE this run? Then nothing in this run may delete it except a cancel or a changed file:
+  // a pause, failure or suspension during setup (getItem / probe / artwork) used to wipe every stored segment.
+  const before = useDownloadStore.getState().records[id];
+  let hadResumable = !!(before && before.storage === 'idb' && before.segSize && before.totalBytes);
+  let resumablePersisted = hadResumable;
+  /** False until this run knows the file size and what is stored: before that the UI keeps the previous numbers. */
+  let measured = false;
   let received = 0;
   let total = 0;
   let connections = 1;
@@ -572,22 +761,31 @@ async function runJob(job: Job): Promise<DownloadRecord> {
   let stallRestarts = 0;
   const samples: Array<[number, number]> = [];
   let speed = 0;
+  const stats = newStats();
+  const runStart = performance.now();
+  lastStats.set(id, stats);
 
   const emit = () => {
     const now = performance.now();
-    samples.push([now, received]);
+    samples.push([now, stats.netBytes]);
     while (samples.length > 2 && now - samples[0]![0] > 4000) samples.shift();
     const first = samples[0]!;
-    speed = now - first[0] > 0 ? ((received - first[1]) / (now - first[0])) * 1000 : 0;
+    speed = now - first[0] > 0 ? ((stats.netBytes - first[1]) / (now - first[0])) * 1000 : 0;
+    stats.netBps = speed;
+    stats.runMs = now - runStart;
+    stats.avgBps = stats.runMs > 0 ? (stats.netBytes / stats.runMs) * 1000 : 0;
     const fraction = total > 0 ? Math.min(1, received / total) : 0;
-    patchRecord(id, { size: received, totalBytes: total || undefined, progress: fraction, speed, connections });
+    const rec = useDownloadStore.getState().records[id];
+    // After a pause the record already says "paused": keep the bar, drop the live numbers.
+    if (!measured || (rec && rec.status === 'paused' && job.mode)) patchRecord(id, { stats: { ...stats } });
+    else patchRecord(id, { size: received, totalBytes: total || undefined, progress: fraction, speed, connections, stats: { ...stats } });
     for (const l of job.listeners) l(fraction);
     refreshKeepAlive();
   };
   const timer = setInterval(() => {
     emit();
-    // Stall watchdog: visible, online, pool running, no byte for STALL_MS => drop the connections and re-queue.
-    if (inPool && !suspendReason() && Date.now() - job.lastProgressAt > STALL_MS) {
+    // Stall watchdog: visible, online, pool running, not paused, no byte for STALL_MS => drop the connections and re-queue.
+    if (inPool && !job.mode && !suspendReason() && Date.now() - job.lastProgressAt > STALL_MS) {
       lifecycleCounters.stallRestarts++;
       lifecycleLog(`stall watchdog: no data for ${STALL_MS / 1000}s, restarting connections`);
       job.lastProgressAt = Date.now();
@@ -603,7 +801,13 @@ async function runJob(job: Job): Promise<DownloadRecord> {
   });
 
   try {
+    if (job.mode) throw abortError();
     patchRecord(id, { status: 'downloading', pauseReason: undefined });
+    if (!hadResumable) {
+      // Segments in IndexedDB without a usable in-memory record (e.g. a row restored by an older build): protect them too.
+      hadResumable = (await dbSegmentIndices(id).catch(() => [] as number[])).length > 0 && before?.storage === 'idb';
+      resumablePersisted = hadResumable;
+    }
     refreshKeepAlive();
     await requestPersistence();
 
@@ -635,89 +839,147 @@ async function runJob(job: Job): Promise<DownloadRecord> {
     const mime = guessMime(kind, container, ct);
     let ranged = false;
     let seqResponse: Response | null = null;
+    const contentRange = probe.headers.get('content-range');
     if (probe.status === 206) {
-      const m = /\/(\d+)\s*$/.exec(probe.headers.get('content-range') ?? '');
+      const m = /\/(\d+)\s*$/.exec(contentRange ?? '');
       total = m ? Number(m[1]) : expected;
       ranged = total >= RANGED_MIN_TOTAL;
       void probe.body?.cancel().catch(() => undefined);
       if (!total) total = Number(probe.headers.get('content-length')) || 0;
+      stats.probe = `206 ${contentRange ?? '(no Content-Range header exposed)'}${m ? '' : `, size from metadata ${expected}`}`;
+      if (!ranged) stats.fallback = `file is small (${total} bytes): one connection`;
     } else {
       total = Number(probe.headers.get('content-length')) || expected || 0;
       seqResponse = probe; // server ignored Range: this response is the whole file, stream it
+      stats.probe = `${probe.status} (Range ignored by the server)`;
+      stats.fallback = 'server does not honour Range requests: one streaming connection, not resumable';
     }
 
     const prev = useDownloadStore.getState().records[id];
-    let resumeFrom = ranged && prev?.storage === 'idb' && prev.segSize && prev.totalBytes === total ? prev : undefined;
-    if (!resumeFrom) await dbDeleteSegments(id).catch(() => undefined);
+    const sameFile = !!(prev?.storage === 'idb' && prev.segSize && prev.totalBytes === total);
+    if (hadResumable && !ranged && sameFile && total >= RANGED_MIN_TOTAL) {
+      // Range worked before for this file: a one-off 200 must not throw away what is stored. Keep it, report, retry later.
+      throw new Error('The server ignored a Range request this time. Stored data was kept; tap Retry.');
+    }
+    let resumeFrom = ranged && sameFile ? prev : undefined;
+    if (!resumeFrom) {
+      if (hadResumable) lifecycleLog(`${id.slice(0, 8)}: file size changed or no Range: discarding stored segments`);
+      await dbDeleteSegments(id).catch(() => undefined);
+    }
 
     const segSize = resumeFrom?.segSize ?? (ranged ? pickSegmentSize(total) : SEQ_SEGMENT);
-    const stored = resumeFrom ? new Set(await dbSegmentIndices(id)) : new Set<number>();
     const segCount = ranged ? Math.ceil(total / segSize) : 0;
-    for (const i of [...stored]) if (i >= segCount) stored.delete(i);
-    if (resumeFrom) lifecycleLog(`resume ${id.slice(0, 8)}: ${stored.size}/${segCount} segments already stored`);
+    const found = resumeFrom ? await storedBytes(id, total, segSize) : { bytes: 0, indices: [] as number[], partials: new Map<number, Blob>() };
+    const stored = new Set(found.indices.filter((i) => i < segCount));
+    const partials = new Map([...found.partials].filter(([i, b]) => i < segCount && !stored.has(i) && b.size > 0));
     received = bytesOfSegments(stored, total, segSize);
+    for (const b of partials.values()) received += b.size;
+    stats.partialBytesRestored = [...partials.values()].reduce((n, b) => n + b.size, 0);
+    if (resumeFrom) {
+      lifecycleLog(
+        `resume ${id.slice(0, 8)}: ${stored.size}/${segCount} segments already stored` +
+          (partials.size ? `, ${partials.size} partial (${(stats.partialBytesRestored / MiB).toFixed(1)} MiB)` : ''),
+      );
+    }
     resumeFrom = undefined;
+    stats.segSize = segSize;
+    stats.segCount = segCount;
+    stats.storedSegments = stored.size;
+    measured = true;
 
     await assertSpace(total ? total - received : 0);
 
     const hasImage = await storeArtwork(item, ctrl.signal);
-    patchRecord(id, { item, hasImage, container, kind, mimeType: mime, totalBytes: total || undefined, size: received });
+    patchRecord(id, { item, hasImage, container, kind, mimeType: mime, totalBytes: total || undefined, ...(job.mode ? {} : { size: received }) });
 
     let finalSegCount: number;
     if (ranged) {
-      connections = Math.min(getDownloadConnections(), Math.max(1, segCount));
+      const eff = effectiveConnections(stats.requested, segCount - stored.size, url, running);
+      connections = eff.n;
+      stats.effective = eff.n;
+      stats.clampNote = eff.note;
       patchRecord(id, { storage: 'idb', segSize, segCount, connections });
-      await persistRecord(id, { status: 'downloading', pauseReason: undefined, storage: 'idb', segSize, segCount, totalBytes: total, mimeType: mime });
+      await persistRecord(id, {
+        status: job.mode ? 'paused' : 'downloading',
+        pauseReason: job.mode ? job.pauseReason : undefined,
+        storage: 'idb',
+        segSize,
+        segCount,
+        totalBytes: total,
+        mimeType: mime,
+      });
       resumablePersisted = true;
-      const ctx: RunCtx = { id, total, segSize, segCount, done: stored, received };
+      if (job.mode) throw abortError();
+      const ctx: RunCtx = { id, total, segSize, segCount, done: stored, partials, stats };
       let viaBg = false;
       if (total >= BG_MIN_TOTAL && stored.size < segCount) {
         const bgm = await backgroundFetchManager();
         if (bgm) {
+          stats.path = 'background-fetch';
+          stats.pathNote = 'Background Fetch (enabled by a passed Diagnostics test). The browser schedules the requests; Chrome runs at most 2 at a time, whatever the connections setting.';
+          stats.effective = Math.min(2, segCount - stored.size);
+          stats.clampNote = 'Chrome Background Fetch runs at most 2 requests at once';
+          connections = stats.effective;
           try {
             viaBg = await runViaBackgroundFetch(job, ctx, bgm, url, item.Name ?? 'media', (abs) => {
+              stats.netBytes += Math.max(0, abs - received);
               received = abs;
             });
           } catch (e) {
             if (isAbort(e) || ctrl.signal.aborted) throw e;
             lifecycleLog(`background fetch unusable: ${describeError(e)}`);
           }
+          if (!viaBg) {
+            stats.fallback = 'Background Fetch failed: switched to the in-page downloader';
+            stats.effective = eff.n;
+            stats.clampNote = eff.note;
+            connections = eff.n;
+          }
         }
       }
       if (!viaBg) {
-      inPool = true;
-      try {
-        await runPool(
-          job,
-          ctx,
-          url,
-          fetchOpts,
-          connections,
-          (n) => {
-            received += n;
-            job.lastProgressAt = Date.now();
-          },
-          (n) => {
-            received -= n; // bytes of a failed attempt are taken back
-          },
-          (n) => {
-            connections = n;
-          },
-        );
-      } finally {
-        inPool = false;
-      }
+        stats.path = 'in-page';
+        stats.pathNote = `${segCount} segments of ${(segSize / MiB).toFixed(0)} MiB`;
+        inPool = true;
+        try {
+          await runPool(
+            job,
+            ctx,
+            url,
+            fetchOpts,
+            connections,
+            (n) => {
+              received += n;
+              stats.netBytes += n;
+              job.lastProgressAt = Date.now();
+            },
+            (n) => {
+              received -= n; // bytes of a failed attempt that could not be kept are taken back
+            },
+            (n, why) => {
+              connections = n;
+              stats.effective = n;
+              stats.fallback = why;
+            },
+          );
+        } finally {
+          inPool = false;
+        }
       }
       finalSegCount = segCount;
     } else {
       // No Range support (or tiny file): one streaming connection, cut into segments as it arrives. Not resumable.
+      stats.path = 'single-stream';
+      stats.pathNote = 'One streaming connection (no Range support or small file)';
+      stats.effective = 1;
       connections = 1;
       const res = seqResponse ?? (await fetch(url, fetchOpts(null, ctrl.signal)));
       if (!res.ok) throw new Error(`Server returned ${res.status}`);
       inPool = true;
       try {
-        finalSegCount = await streamToSegments(id, res, ctrl.signal, (n) => {
+        finalSegCount = await streamToSegments(id, res, ctrl.signal, stats, (n) => {
           received += n;
+          stats.netBytes += n;
           job.lastProgressAt = Date.now();
         });
       } finally {
@@ -727,9 +989,11 @@ async function runJob(job: Job): Promise<DownloadRecord> {
     }
     if (ctrl.signal.aborted) throw abortError();
     clearInterval(timer);
-    patchRecord(id, { speed: undefined, connections: undefined });
     received = total || received;
+    stats.storedSegments = finalSegCount;
     emit();
+    patchRecord(id, { speed: undefined, connections: undefined });
+    void dbDeletePartials(id).catch(() => undefined);
 
     const record: DownloadRecord = {
       itemId: id,
@@ -748,27 +1012,36 @@ async function runJob(job: Job): Promise<DownloadRecord> {
       segCount: finalSegCount,
     };
     await dbPut('downloads', record);
-    patchRecord(id, { ...record, speed: undefined, connections: undefined });
+    patchRecord(id, { ...record, speed: undefined, connections: undefined, stats: { ...stats } });
     for (const l of job.listeners) l(1);
     void useDownloadStore.getState().refreshStorage();
     return record;
   } catch (err) {
     clearInterval(timer);
+    stats.active = 0;
+    stats.waiting = 0;
+    stats.runMs = performance.now() - runStart;
     const aborted = isAbort(err) || ctrl.signal.aborted;
-    const suspend = err instanceof SuspendError ? err : null;
-    const live = { speed: undefined, connections: undefined };
+    // A failure while the page is hidden / offline (e.g. the probe died when the screen turned off) is a suspension.
+    const suspend = err instanceof SuspendError ? err : !aborted && suspendReason() ? new SuspendError(suspendReason()!) : null;
+    const live = { speed: undefined, connections: undefined, stats: { ...stats } };
 
     if ((job.mode === 'pause' && aborted) || suspend) {
-      const reason: PauseReason = suspend ? suspend.reason : 'user';
+      const reason: PauseReason = suspend ? suspend.reason : job.pauseReason;
       if (suspend) {
         lifecycleCounters.autoPauses++;
         lifecycleLog(`auto-pause ${id.slice(0, 8)}: ${suspend.reason}`);
       }
       if (resumablePersisted) {
-        patchRecord(id, { status: 'paused', pauseReason: reason, error: undefined, ...live });
+        // Truthful size: what is really stored (complete + partial segments), not what was in flight.
+        const rec = useDownloadStore.getState().records[id];
+        const t = rec?.totalBytes ?? total;
+        const seg = rec?.segSize;
+        const sb = t && seg ? (await storedBytes(id, t, seg)).bytes : rec?.size ?? 0;
+        patchRecord(id, { status: 'paused', pauseReason: reason, error: undefined, size: sb, progress: t ? Math.min(1, sb / t) : 0, ...live });
         await persistRecord(id, { status: 'paused', pauseReason: reason }).catch(() => undefined);
       } else {
-        // Nothing resumable yet (probe / no Range support): keep the entry as paused, restart on resume.
+        // Nothing was stored before and nothing resumable yet (probe / no Range support): restart on resume.
         await Promise.allSettled([dbDeleteSegments(id), dbDelete('downloads', id)]);
         patchRecord(id, { status: 'paused', pauseReason: reason, size: 0, progress: 0, ...live });
       }
@@ -778,17 +1051,21 @@ async function runJob(job: Job): Promise<DownloadRecord> {
     if (aborted && !(err instanceof Error && err.message === 'Download stalled')) {
       await rollback(id, key);
       dropRecord(id);
+      lastStats.delete(id);
       throw abortError();
     }
 
     const message = describeError(err);
     if (resumablePersisted) {
-      // Keep the finished segments: "Retry" resumes instead of starting over.
-      patchRecord(id, { status: 'error', error: message, progress: undefined, ...live });
+      // Keep the stored segments: "Retry" resumes instead of starting over.
+      const rec = useDownloadStore.getState().records[id];
+      const t = rec?.totalBytes ?? total;
+      const sb = t && rec?.segSize ? (await storedBytes(id, t, rec.segSize)).bytes : rec?.size ?? 0;
+      patchRecord(id, { status: 'error', error: message, size: sb, progress: undefined, ...live });
       await persistRecord(id, { status: 'error', error: message }).catch(() => undefined);
     } else {
       await rollback(id, key);
-      patchRecord(id, { status: 'error', error: message, progress: undefined, ...live });
+      patchRecord(id, { status: 'error', error: message, size: 0, progress: undefined, ...live });
     }
     throw new Error(message);
   }
@@ -910,6 +1187,96 @@ async function runViaBackgroundFetch(
   }
 }
 
+/* ------------------------------------------------------------------ write buffer (network reading decoupled from IndexedDB) */
+
+/**
+ * Bounded, single-writer buffer between the network readers and IndexedDB. A reader hands over a finished segment and
+ * immediately starts its next request; the writer commits everything queued in ONE transaction (IndexedDB serialises
+ * readwrite transactions on a store anyway). Readers only wait when more than `limit` bytes are pending, i.e. when
+ * storage really cannot keep up; that waiting time is measured (stats.idbBlockedMs).
+ */
+class SegmentWriter {
+  private queue: Array<{ index: number; blob: Blob }> = [];
+  private pending = 0;
+  private inflight = 0;
+  private waiters: Array<() => void> = [];
+  error: unknown = null;
+
+  constructor(
+    private readonly id: string,
+    private readonly limit: number,
+    private readonly stats: DownloadStats,
+    private readonly onCommitted: (index: number) => void,
+  ) {}
+
+  /** Resolves once the segment is accepted into the buffer (not yet on disk). */
+  async push(index: number, blob: Blob): Promise<void> {
+    if (this.error) throw this.error;
+    if (this.pending > 0 && this.pending + blob.size > this.limit) {
+      const t0 = performance.now();
+      while (this.pending > 0 && this.pending + blob.size > this.limit && !this.error) {
+        await new Promise<void>((r) => this.waiters.push(r));
+      }
+      this.stats.idbBlockedMs += performance.now() - t0;
+      if (this.error) throw this.error;
+    }
+    this.queue.push({ index, blob });
+    this.pending += blob.size;
+    this.stats.bufferedBytes = this.pending;
+    this.pump();
+  }
+
+  /**
+   * Keep up to WRITE_PIPELINE transactions queued in IndexedDB: it runs them one after another anyway, but the next one
+   * is already waiting when the previous commits, so storage never idles on a JS round trip.
+   */
+  private pump(): void {
+    while (!this.error && this.inflight < WRITE_PIPELINE && this.queue.length) {
+      const batch = this.queue.splice(0, WRITE_BATCH);
+      const bytes = batch.reduce((n, r) => n + r.blob.size, 0);
+      this.inflight++;
+      const t0 = performance.now();
+      void dbPutSegments(this.id, batch)
+        .then(
+          () => {
+            // Busy time = wall time with at least one write outstanding (overlapping writes are not double counted).
+            const now = performance.now();
+            this.stats.idbBusyMs += now - Math.max(t0, this.lastDone);
+            this.lastDone = now;
+            this.stats.idbWrites += batch.length;
+            this.stats.idbBytes += bytes;
+            for (const r of batch) this.onCommitted(r.index);
+          },
+          (e: unknown) => {
+            this.error ??= e;
+          },
+        )
+        .finally(() => {
+          this.inflight--;
+          this.pending -= bytes;
+          this.stats.bufferedBytes = this.pending;
+          this.wake();
+          this.pump();
+        });
+    }
+  }
+
+  private lastDone = 0;
+
+  private wake(): void {
+    const w = this.waiters.splice(0, this.waiters.length);
+    for (const f of w) f();
+  }
+
+  /** Wait until everything accepted so far is committed (or the writer failed). */
+  async flush(): Promise<void> {
+    while (this.inflight > 0 || (this.queue.length && !this.error)) {
+      if (!this.inflight) this.pump();
+      await new Promise<void>((r) => this.waiters.push(r));
+    }
+  }
+}
+
 /** Pull the missing segments through N parallel connections. Restarts itself after an interrupt (stall / return from background). */
 async function runPool(
   job: Job,
@@ -919,21 +1286,37 @@ async function runPool(
   connections: number,
   addBytes: (n: number) => void,
   subBytes: (n: number) => void,
-  setConnections: (n: number) => void,
+  setConnections: (n: number, why: string) => void,
 ): Promise<void> {
-  const { id, total, segSize, segCount, done } = ctx;
+  const { id, total, segSize, segCount, done, partials, stats } = ctx;
   const outer = job.ctrl.signal;
   const requeued = requeuedByItem.get(id) ?? new Set<number>();
   requeuedByItem.set(id, requeued);
   let limit = connections;
+  // Room for one finished segment per connection (the old engine held as much while each worker awaited its own
+  // write), so simultaneous finishes never stall the readers; beyond that the readers wait for storage.
+  const writer = new SegmentWriter(id, Math.max(WRITE_BUFFER_MIN, connections * segSize), stats, (index) => {
+    done.add(index);
+    partials.delete(index);
+    stats.storedSegments = done.size;
+    if (requeued.delete(index)) lifecycleCounters.resumedSegments++;
+  });
+  const segLen = (i: number) => Math.min(total, (i + 1) * segSize) - i * segSize;
 
   for (;;) {
+    // Segments already handed to the writer count as taken (they are committed before the pool returns).
+    const inBuffer = new Set<number>();
     const queue: number[] = [];
     for (let i = 0; i < segCount; i++) if (!done.has(i)) queue.push(i);
-    if (!queue.length) return;
+    if (!queue.length) {
+      await writer.flush();
+      if (writer.error) throw writer.error;
+      return;
+    }
     const attempt = new AbortController();
     const onOuter = () => attempt.abort();
-    outer.addEventListener('abort', onOuter, { once: true });
+    if (outer.aborted) attempt.abort();
+    else outer.addEventListener('abort', onOuter, { once: true });
     job.interrupt = () => {
       job.restartRequested = true;
       attempt.abort();
@@ -942,21 +1325,36 @@ async function runPool(
     const worker = async (wid: number): Promise<void> => {
       while (queue.length) {
         if (wid >= limit) return; // concurrency was reduced: this worker retires
+        if (attempt.signal.aborted) throw abortError();
         const index = queue.shift()!;
+        if (done.has(index) || inBuffer.has(index)) continue;
+        const start = index * segSize;
+        const end = start + segLen(index) - 1;
         for (let tryNo = 0; ; tryNo++) {
+          const prefix = partials.get(index);
+          const have = prefix && prefix.size < segLen(index) ? prefix.size : 0;
+          const chunks: Uint8Array[] = [];
           let got = 0;
+          let streaming = false;
           try {
-            const start = index * segSize;
-            const end = Math.min(total - 1, start + segSize - 1);
-            const res = await fetch(url, fetchOpts(`bytes=${start}-${end}`, attempt.signal));
+            if (writer.error) throw writer.error;
+            stats.waiting++;
+            let res: Response;
+            try {
+              res = await fetch(url, fetchOpts(`bytes=${start + have}-${end}`, attempt.signal));
+            } finally {
+              stats.waiting--;
+            }
             if (res.status !== 206) {
               void res.body?.cancel().catch(() => undefined);
               throw new Error(res.status === 200 ? 'Server stopped honouring Range requests' : `Server returned ${res.status}`);
             }
             const m = /bytes (\d+)-/.exec(res.headers.get('content-range') ?? '');
-            if (m && Number(m[1]) !== start) throw new Error('Server returned the wrong byte range');
+            if (m && Number(m[1]) !== start + have) throw new Error('Server returned the wrong byte range');
             const reader = res.body!.getReader();
-            const chunks: Uint8Array[] = [];
+            streaming = true;
+            stats.active++;
+            stats.maxActive = Math.max(stats.maxActive, stats.active);
             for (;;) {
               const { done: d, value } = await reader.read();
               if (d) break;
@@ -964,20 +1362,39 @@ async function runPool(
               got += value.byteLength;
               addBytes(value.byteLength);
             }
-            if (got !== end - start + 1) throw new Error(`Short segment (${got} of ${end - start + 1} bytes)`);
-            await dbPutSegment(id, index, new Blob(chunks as BlobPart[]));
-            done.add(index);
-            if (requeued.delete(index)) lifecycleCounters.resumedSegments++;
+            stats.active--;
+            streaming = false;
+            if (have + got !== segLen(index)) throw new Error(`Short segment (${have + got} of ${segLen(index)} bytes)`);
+            const parts: BlobPart[] = have && prefix ? [prefix, ...(chunks as BlobPart[])] : (chunks as BlobPart[]);
+            inBuffer.add(index);
+            // Hand over and go straight to the next request: the network does not wait for IndexedDB.
+            await writer.push(index, new Blob(parts));
             break;
           } catch (err) {
-            subBytes(got);
-            if (attempt.signal.aborted) throw err;
-            if (isQuotaError(err)) throw err;
+            if (streaming) stats.active--;
+            // Keep what arrived (a valid prefix of the segment) unless the download is being cancelled.
+            let kept = false;
+            if (got >= MIN_PARTIAL && job.mode !== 'cancel' && !writer.error && !inBuffer.has(index)) {
+              const blob = new Blob(have && prefix ? [prefix, ...(chunks as BlobPart[])] : (chunks as BlobPart[]));
+              try {
+                await dbPutPartial(id, index, blob);
+                partials.set(index, blob);
+                kept = true;
+              } catch {
+                /* storage full / closed: the bytes are simply fetched again */
+              }
+            }
+            if (!kept) subBytes(got);
+            if (attempt.signal.aborted || outer.aborted) {
+              queue.unshift(index);
+              throw err;
+            }
+            if (isQuotaError(err) || err === writer.error) throw err;
             const why = suspendReason();
             if (why) {
               lifecycleCounters.abortedWhileHidden++;
               requeued.add(index);
-              lifecycleLog(`segment ${index} lost while ${why}`);
+              lifecycleLog(`segment ${index} interrupted while ${why}${kept ? ' (received bytes kept)' : ''}`);
               throw new SuspendError(why);
             }
             if (job.backgroundedAt) {
@@ -990,7 +1407,7 @@ async function runPool(
             if (tryNo >= MAX_TRIES - 1) throw err;
             if (tryNo >= 1 && limit > 1) {
               limit = 1; // repeated failures: fall back to a single connection
-              setConnections(1);
+              setConnections(1, `repeated segment failures (${describeError(err)}): fell back to 1 connection`);
               lifecycleLog('repeated segment failures: falling back to 1 connection');
             }
             await sleep(400 * 3 ** tryNo + Math.random() * 200, attempt.signal);
@@ -999,46 +1416,63 @@ async function runPool(
       }
     };
 
-    try {
-      await Promise.all(
-        Array.from({ length: connections }, (_, w) =>
-          worker(w).catch((e) => {
-            attempt.abort();
-            throw e;
-          }),
-        ),
-      );
-      return;
-    } catch (err) {
-      if (outer.aborted) throw err;
-      if (err instanceof SuspendError) throw err;
-      if (job.restartRequested || err instanceof RestartSignal) {
-        job.restartRequested = false;
-        job.backgroundedAt = 0;
-        continue;
-      }
-      // Promise.all rejects with the first error; an AbortError caused by a sibling is not the real cause.
-      throw err;
-    } finally {
-      outer.removeEventListener('abort', onOuter);
-      job.interrupt = null;
+    // Run every worker to the end (allSettled): on an abort each one saves its partial segment before we report back,
+    // so a pause is complete (and a cancel's cleanup cannot race a late write) when this function returns.
+    let firstErr: unknown = null;
+    const results = await Promise.allSettled(
+      Array.from({ length: connections }, (_, w) =>
+        worker(w).catch((e) => {
+          if (!firstErr || (isAbort(firstErr) && !isAbort(e))) firstErr = e;
+          attempt.abort();
+          throw e;
+        }),
+      ),
+    );
+    outer.removeEventListener('abort', onOuter);
+    job.interrupt = null;
+    // Commit what is already buffered, also on pause / suspension: finished segments are never thrown away.
+    await writer.flush();
+    if (!results.some((r) => r.status === 'rejected')) {
+      if (writer.error) throw writer.error;
+      continue; // loop re-checks: everything done -> return
     }
+    if (outer.aborted) throw abortError();
+    if (writer.error) throw writer.error;
+    const errs = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
+    const suspend = errs.find((e) => e instanceof SuspendError);
+    if (suspend) throw suspend;
+    if (job.restartRequested || errs.some((e) => e instanceof RestartSignal)) {
+      job.restartRequested = false;
+      job.backgroundedAt = 0;
+      continue;
+    }
+    // The first real (non-abort) error is the cause; AbortErrors were caused by aborting the siblings.
+    throw errs.find((e) => !isAbort(e)) ?? firstErr;
   }
 }
 
 /** Single-connection fallback: stream the body into ~8 MiB segments. */
-async function streamToSegments(id: string, res: Response, signal: AbortSignal, addBytes: (n: number) => void): Promise<number> {
+async function streamToSegments(id: string, res: Response, signal: AbortSignal, stats: DownloadStats, addBytes: (n: number) => void): Promise<number> {
   await dbDeleteSegments(id);
+  const put = async (index: number, blob: Blob) => {
+    const t0 = performance.now();
+    await dbPutSegment(id, index, blob);
+    stats.idbBusyMs += performance.now() - t0;
+    stats.idbWrites++;
+    stats.idbBytes += blob.size;
+  };
   if (!res.body) {
     const blob = await res.blob();
     addBytes(blob.size);
-    await dbPutSegment(id, 0, blob);
+    await put(0, blob);
     return 1;
   }
   const reader = res.body.getReader();
   let chunks: Uint8Array[] = [];
   let bytes = 0;
   let index = 0;
+  stats.active = 1;
+  stats.maxActive = 1;
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -1047,7 +1481,7 @@ async function streamToSegments(id: string, res: Response, signal: AbortSignal, 
       bytes += value.byteLength;
       addBytes(value.byteLength);
       if (bytes >= SEQ_SEGMENT) {
-        await dbPutSegment(id, index++, new Blob(chunks as BlobPart[]));
+        await put(index++, new Blob(chunks as BlobPart[]));
         chunks = [];
         bytes = 0;
       }
@@ -1056,8 +1490,10 @@ async function streamToSegments(id: string, res: Response, signal: AbortSignal, 
     const why = suspendReason();
     if (!signal.aborted && why) throw new SuspendError(why);
     throw err;
+  } finally {
+    stats.active = 0;
   }
-  if (bytes > 0 || index === 0) await dbPutSegment(id, index++, new Blob(chunks as BlobPart[]));
+  if (bytes > 0 || index === 0) await put(index++, new Blob(chunks as BlobPart[]));
   return index;
 }
 
@@ -1154,7 +1590,7 @@ function onReturn(why: string): void {
   const now = Date.now();
   let any = false;
   for (const j of jobs.values()) {
-    if (j.started && j.backgroundedAt) {
+    if (j.started && j.backgroundedAt && !j.mode) {
       any = true;
       // Requests may have been killed by a freeze without erroring yet: if nothing arrived recently, restart them.
       if (now - j.lastProgressAt > 3000) j.interrupt?.();
@@ -1196,6 +1632,7 @@ export async function removeDownload(itemId: string): Promise<void> {
   }
   await Promise.allSettled([dbDelete('downloads', itemId), dbDelete('images', itemId), dbDeleteSegments(itemId)]);
   dropRecord(itemId);
+  lastStats.delete(itemId);
   void useDownloadStore.getState().refreshStorage();
 }
 

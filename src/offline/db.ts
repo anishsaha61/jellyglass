@@ -98,30 +98,73 @@ export async function dbClear(store: StoreName): Promise<void> {
 
 /* ------------------------------------------------------------------ segments (downloaded file parts) */
 
+// Complete segments use keys [itemId, index] with index >= 0. A PARTIAL segment (the bytes of segment i received before a
+// pause / suspension) is stored under [itemId, -(i + 1)], so every query over `segRange` (indices >= 0) ignores partials
+// and the store layout / DB version stay unchanged.
 const segRange = (itemId: string) => IDBKeyRange.bound([itemId, 0], [itemId, Number.MAX_SAFE_INTEGER]);
+const partialRange = (itemId: string) => IDBKeyRange.bound([itemId, -Number.MAX_SAFE_INTEGER], [itemId, -1]);
+const allRange = (itemId: string) => IDBKeyRange.bound([itemId, -Number.MAX_SAFE_INTEGER], [itemId, Number.MAX_SAFE_INTEGER]);
 
 export async function dbPutSegment(itemId: string, index: number, blob: Blob): Promise<void> {
   await run('segments', 'readwrite', (s) => s.put({ itemId, index, blob } satisfies SegmentRow));
 }
 
-/** Indices of the segments stored for an item (keys only: no blob data is read). */
+/**
+ * Write several complete segments in ONE readwrite transaction and drop their partial rows. Resolves when the
+ * transaction has committed (the data is on disk as far as IndexedDB promises).
+ */
+export async function dbPutSegments(itemId: string, rows: Array<{ index: number; blob: Blob }>): Promise<void> {
+  if (!rows.length) return;
+  const db = await openDb();
+  const tx = db.transaction('segments', 'readwrite');
+  const done = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+  });
+  const store = tx.objectStore('segments');
+  for (const r of rows) {
+    store.put({ itemId, index: r.index, blob: r.blob } satisfies SegmentRow);
+    store.delete([itemId, -(r.index + 1)]);
+  }
+  await done;
+}
+
+/** Store the first bytes of segment `index` (a pause / suspension interrupted it). */
+export async function dbPutPartial(itemId: string, index: number, blob: Blob): Promise<void> {
+  await run('segments', 'readwrite', (s) => s.put({ itemId, index: -(index + 1), blob } satisfies SegmentRow));
+}
+
+/** Partial segments of an item: segment index -> the bytes received so far (disk-backed Blob handles). */
+export async function dbGetPartials(itemId: string): Promise<Map<number, Blob>> {
+  const rows = await run<SegmentRow[]>('segments', 'readonly', (s) => s.getAll(partialRange(itemId)) as IDBRequest<SegmentRow[]>);
+  return new Map(rows.map((r) => [-r.index - 1, r.blob]));
+}
+
+/** Indices of the COMPLETE segments stored for an item (keys only: no blob data is read). */
 export async function dbSegmentIndices(itemId: string): Promise<number[]> {
   const keys = await run<IDBValidKey[]>('segments', 'readonly', (s) => s.getAllKeys(segRange(itemId)));
   return keys.map((k) => (k as [string, number])[1]);
 }
 
-/** All distinct item ids that have stored segments. */
+/** All distinct item ids that have stored segments (complete or partial). */
 export async function dbSegmentItemIds(): Promise<string[]> {
   const keys = await run<IDBValidKey[]>('segments', 'readonly', (s) => s.getAllKeys());
   return [...new Set(keys.map((k) => (k as [string, number])[0]))];
 }
 
-/** Segment blobs in index order (IndexedDB hands back disk-backed Blob handles; nothing is copied into JS memory). */
+/** Complete segment blobs in index order (IndexedDB hands back disk-backed Blob handles; nothing is copied into JS memory). */
 export async function dbGetSegmentBlobs(itemId: string): Promise<Blob[]> {
   const rows = await run<SegmentRow[]>('segments', 'readonly', (s) => s.getAll(segRange(itemId)) as IDBRequest<SegmentRow[]>);
   return rows.sort((a, b) => a.index - b.index).map((r) => r.blob);
 }
 
+/** Delete every segment of an item, complete and partial. */
 export async function dbDeleteSegments(itemId: string): Promise<void> {
-  await run('segments', 'readwrite', (s) => s.delete(segRange(itemId)));
+  await run('segments', 'readwrite', (s) => s.delete(allRange(itemId)));
+}
+
+/** Delete only the partial segments of an item (after it completed). */
+export async function dbDeletePartials(itemId: string): Promise<void> {
+  await run('segments', 'readwrite', (s) => s.delete(partialRange(itemId)));
 }

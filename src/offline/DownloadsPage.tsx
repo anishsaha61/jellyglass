@@ -1,6 +1,6 @@
 // OWNER: music/offline agent. Route: /downloads. Reads only from IndexedDB / in-memory store, so it works with no network.
 import { JellyImg } from '@/components/media/JellyImg';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
 import { GlassButton } from '@/components/glass';
@@ -10,6 +10,7 @@ import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { CloseGlyph, FilmGlyph, NoteGlyph, PauseGlyph, PlayGlyph, TrashGlyph, WifiOffGlyph } from '@/music/icons';
 import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, type DownloadRecord } from './downloads';
 import { useArtwork } from './useArtwork';
+import { statsLines } from './downloadStats';
 import { useOnlineStatus } from './useOnlineStatus';
 import '@/music/music.css';
 import './offline.css';
@@ -79,7 +80,23 @@ function pausedText(rec: DownloadRecord): string {
   }
 }
 
+/** Measured engine details (what is really happening, not what was configured), shown full-width under the row. */
+function RowDetails({ rec, id }: { rec: DownloadRecord; id: string }) {
+  if (!rec.stats) return null;
+  return (
+    <ul id={id} className="dl-details__list">
+      {statsLines(rec.stats).map((l) => (
+        <li key={l} className={l.startsWith('Verdict:') ? 'dl-details__verdict' : l.startsWith('  ') ? 'dl-details__note' : undefined}>
+          {l.trim()}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ActiveRow({ rec }: { rec: DownloadRecord }) {
+  const [details, setDetails] = useState(false);
+  const detailsId = `dl-details-${rec.itemId}`;
   const failed = rec.status === 'error';
   const queued = rec.status === 'queued';
   const paused = rec.status === 'paused';
@@ -88,7 +105,7 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
   const live = rec.status === 'downloading' && rec.speed && rec.speed > 0 ? rec.speed : 0;
   const eta = live && rec.totalBytes ? formatEta((rec.totalBytes - rec.size) / live) : '';
   return (
-    <li className="dl-row">
+    <li className="dl-row dl-row--active">
       <Poster item={rec.item} kind={rec.kind} />
       <div className="dl-row__body">
         <span className="dl-row__title">{rec.item.Name ?? 'Untitled'}</span>
@@ -106,11 +123,20 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
               <span className="dl-row__sub">
                 {formatSpeed(live)}
                 {eta ? ` · ${eta}` : ''}
-                {rec.connections && rec.connections > 1 ? ` · ${rec.connections} connections` : ''}
+                {rec.stats && rec.stats.path === 'in-page'
+                  ? ` · ${rec.stats.active === rec.stats.effective ? rec.stats.active : `${rec.stats.active}/${rec.stats.effective}`} conn.`
+                  : rec.connections && rec.connections > 1
+                    ? ` · ${rec.connections} connections`
+                    : ''}
               </span>
             ) : null}
           </>
         )}
+        {rec.stats ? (
+          <button type="button" className="dl-details__toggle" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails((v) => !v)}>
+            {details ? 'Hide details' : 'Details'}
+          </button>
+        ) : null}
       </div>
       {failed ? (
         <>
@@ -137,6 +163,7 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
           </button>
         </>
       )}
+      {details ? <RowDetails rec={rec} id={detailsId} /> : null}
     </li>
   );
 }

@@ -259,7 +259,13 @@ stored segments; a page freeze / screen off / offline pauses a job (reason backg
 return (`visibilitychange`, `pageshow`, `resume`, `online`, `focus`). While downloading: Wake Lock (visible), a silent-audio
 keep-alive + MediaSession (`offline/keepAlive.ts`, yields to music/video), and optionally Background Fetch
 (`public/bgfetch-sw.js`, enabled only after Diagnostics > Background fetch test passes). Diagnostics has a download speed
-test (1/4/8 streams) and a keep-alive/lifecycle log (`offline/lifecycleLog.ts`).
+test (1/4/8 streams + a server-cache re-read), a storage write speed test and a keep-alive/lifecycle log
+(`offline/lifecycleLog.ts`). Pause keeps everything stored (complete segments, plus the received prefix of interrupted
+segments as "partial" rows keyed `[itemId, -(index+1)]`); nothing but Cancel or a changed file deletes stored data.
+Network readers hand finished segments to a bounded write buffer (`SegmentWriter`) so IndexedDB latency does not pace
+the network; plain-http servers get at most 6 connections (browser HTTP/1.1 per-host limit). Every run records measured
+`DownloadRecord.stats` (path, Range probe, requested/effective/streaming connections, network rate, IndexedDB busy and
+blocked time), shown under Downloads > Details and in Diagnostics > Copy report. See DOWNLOADS.md for speed troubleshooting.
 synthetic same-origin keys (never the tokenized stream URL). The module hydrates itself on import.
 ```ts
 // imperative

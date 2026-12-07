@@ -7,12 +7,20 @@ import {
   bgFetchLines,
   runBackgroundFetchTest,
   runSpeedTest,
+  runStorageWriteTest,
   speedTestLines,
+  stageDetail,
+  stageLabel,
+  storageTestLines,
+  storageVerdict,
   type BgFetchResult,
   type SpeedProgress,
   type SpeedTestResult,
+  type StorageTestResult,
 } from '@/diagnostics/speedTest';
 import { probeKeepAliveAudio } from '@/offline/keepAlive';
+import { getDownloadStatsSnapshot } from '@/offline/downloads';
+import { statsLines } from '@/offline/downloadStats';
 import { useImageErrors } from '@/store/imageErrors';
 import './Settings.css';
 import './Diagnostics.css';
@@ -28,6 +36,8 @@ export default function Diagnostics() {
   const [speedRunning, setSpeedRunning] = useState(false);
   const speedCtrl = useRef<AbortController | null>(null);
   const [bg, setBg] = useState<BgFetchResult | null>(null);
+  const [store, setStore] = useState<StorageTestResult | null>(null);
+  const [storeRunning, setStoreRunning] = useState(false);
   const [bgRunning, setBgRunning] = useState(false);
   const [kaTick, setKaTick] = useState(0);
   const [kaProbe, setKaProbe] = useState<string | null>(null);
@@ -58,6 +68,16 @@ export default function Diagnostics() {
     }
   };
 
+  const startStore = async () => {
+    setStoreRunning(true);
+    setStore(null);
+    try {
+      setStore(await runStorageWriteTest(new AbortController().signal));
+    } finally {
+      setStoreRunning(false);
+    }
+  };
+
   const startBg = async () => {
     setBgRunning(true);
     setBg(null);
@@ -81,6 +101,14 @@ export default function Diagnostics() {
       firstFailingUrl: firstUrl,
       extraSections: [
         ['== Download speed test ==', ...(speed ? speedTestLines(speed) : ['not run'])],
+        ['== Storage write speed test ==', ...(store ? storageTestLines(store, speed) : ['not run'])],
+        [
+          '== Download engine (measured, this session) ==',
+          ...(() => {
+            const snap = getDownloadStatsSnapshot();
+            return snap.length ? snap.flatMap((d) => [`${d.name.slice(0, 40)} [${d.status}]`, ...statsLines(d.stats).map((l) => `  ${l}`)]) : ['no download ran in this session'];
+          })(),
+        ],
         ['== Background fetch test ==', ...(bg ? bgFetchLines(bg) : ['not run'])],
         ['== Keep-alive / page lifecycle ==', ...keepAliveLines()],
       ],
@@ -161,6 +189,7 @@ export default function Diagnostics() {
               <span className="diag__text">
                 <strong>
                   Stage {speedProgress.stage} of {speedProgress.stages}: {speedProgress.streams} stream{speedProgress.streams > 1 ? 's' : ''}
+                  {speedProgress.cached ? ' (re-read, server cache)' : ''}
                 </strong>
                 <progress max={speedProgress.stageBytes} value={speedProgress.bytes} style={{ width: '100%' }} />
                 <span className="diag__detail">{speedProgress.mbps.toFixed(1)} MB/s so far</span>
@@ -170,14 +199,12 @@ export default function Diagnostics() {
           {speed ? (
             <>
               {speed.stages.map((st) => (
-                <div key={st.streams} className="settings__row diag__row">
+                <div key={`${st.streams}-${st.cached ? 'c' : 'f'}`} className="settings__row diag__row">
                   <span className="diag__text">
                     <strong>
-                      {st.streams} stream{st.streams > 1 ? 's' : ''}: {st.mbps.toFixed(1)} MB/s
+                      {stageLabel(st)}: {st.mbps.toFixed(1)} MB/s
                     </strong>
-                    <span className="diag__detail">
-                      {(st.bytes / 1e6).toFixed(0)} MB in {st.seconds.toFixed(1)} s{st.note ? ` (${st.note})` : ''}
-                    </span>
+                    <span className="diag__detail">{stageDetail(st)}</span>
                   </span>
                 </div>
               ))}
@@ -192,8 +219,50 @@ export default function Diagnostics() {
           ) : null}
         </div>
         <p className="settings__footer">
-          Reads about 48 MB of your first large movie using 1, then 4, then 8 parallel streams (never more than 200 MB in total) and shows MB/s for each. For the cleanest answer run it
-          on the home Wi-Fi with Tailscale ON, then again with Tailscale OFF, and once on 5 GHz.
+          Reads about 48 MB of your first large movie with 1, 4 and 8 parallel streams, then re-reads the first part with 4 streams (about 190 MB in total, never more than 200 MB) and
+          shows MB/s for each. Only the network is measured: nothing is saved. If all stages are about the same, more connections cannot help; the re-read tells the server's disk apart
+          from the Wi-Fi / network.
+        </p>
+      </section>
+
+      <section className="settings__section" aria-label="Storage write speed test">
+        <h2 className="settings__h2">Storage write speed test</h2>
+        <div className="settings__group">
+          <button type="button" className="settings__row settings__row--button" onClick={() => void startStore()} disabled={storeRunning}>
+            <span className="settings__label">{storeRunning ? 'Writing 128 MB...' : 'Run storage write speed test'}</span>
+          </button>
+          {store ? (
+            <>
+              {store.error ? null : (
+                <>
+                  <div className="settings__row diag__row">
+                    <span className="diag__text">
+                      <strong>One segment per write: {store.oneByOneMBps.toFixed(1)} MB/s</strong>
+                      <span className="diag__detail">
+                        {store.blobs / 2} x 8 MiB, average {store.avgWriteMs.toFixed(0)} ms, slowest {store.maxWriteMs.toFixed(0)} ms per write
+                      </span>
+                    </span>
+                  </div>
+                  <div className="settings__row diag__row">
+                    <span className="diag__text">
+                      <strong>Four segments per write: {store.batchedMBps.toFixed(1)} MB/s</strong>
+                      <span className="diag__detail">How the downloader writes when segments queue up</span>
+                    </span>
+                  </div>
+                </>
+              )}
+              <div className="settings__row diag__row">
+                <span className="diag__text">
+                  <strong>{store.error ? 'Failed' : 'What this means'}</strong>
+                  <span className="diag__detail">{storageVerdict(store, speed)}</span>
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+        <p className="settings__footer">
+          Writes 16 blocks of 8 MiB random data into the app's offline storage (IndexedDB) the same way downloads are saved, measures MB/s, then deletes them. Compare with the download
+          speed test: if storage is several times faster than the network, the phone's storage is not what slows downloads.
         </p>
       </section>
 
