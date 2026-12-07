@@ -62,6 +62,7 @@ jellyglass/
 | `src/player/*` | video player agent | |
 | `src/music/*`, `src/offline/*` | music/offline agent | |
 | `src/pwa/*`, `public/*` (icons, manifest), `Dockerfile`, `nginx.conf` | PWA/deploy agent | |
+| `src/arr/*`, `INTEGRATIONS.md` | arr integration | Radarr/Sonarr; hooks into Home (chip), Search (request section), ItemDetail (Manage group), Settings (Integrations) via one-line additions |
 
 Each file starts with `// OWNER: <agent>` (CSS: `/* OWNER: ... */`). Do not edit files you don't own;
 if you need a change in someone else's file, add a new file/export in your own area, or keep the change
@@ -82,6 +83,7 @@ strictly additive and note it in your report.
 | `/watch/:id` | `player/VideoPlayer` (lazy) | **no** (full-screen) | required |
 | `/music/*` | `music/MusicPage` (lazy, may nest routes) | yes | required |
 | `/downloads` | `offline/DownloadsPage` (lazy) | yes | required |
+| `/requests` | `arr/RequestsPage` (lazy; Radarr/Sonarr Queue \| Missing \| Calendar, `?tab=`), linked from the Home "Requests" chip | yes | required |
 | `*` | redirect to `/` | | |
 
 Route components are **default exports** (they are `React.lazy`-loaded). Unauthenticated access redirects
@@ -278,6 +280,21 @@ useDownloadRecord(itemId): DownloadRecord | undefined  // live record, any statu
 Pages use these directly (`components/media/ItemActions` shows Download / Cancel (n%) / Remove / Retry; albums use
 `downloadMany`). The music player prefers a downloaded blob over streaming; offline video playback is wired by the player.
 
+## Radarr / Sonarr (`src/arr/`)
+
+Direct browser calls to `/api/v3` with the `X-Api-Key` header (see INTEGRATIONS.md for CORS / mixed content).
+- `client.ts`: `normalizeArrUrl`, `arrRequest` (10 s timeout, `ArrError.kind`: network | cors | auth | notfound | timeout | http |
+  badresponse | exists | config; CORS detected by a `mode:'no-cors'` re-probe), `explainArrError` (plain-English title/detail/fixes),
+  `testConnection`, defensive parsers (`parseMovie`, `parseSeries`, `parseQueueItem`), endpoint functions, `arrImageUrl`, `redactArr`.
+- `store.ts`: `useArrStore` (persisted `jellyglass.arr`), `useArrConfig(service)` (null unless enabled + complete).
+- `hooks.ts`: react-query keys `['arr', service, url, ...]` (`arrKeys`, `invalidateArr`), `useLookup`, `useQueues(interval)`
+  (polls only while visible), `useQueueCount`, `useMissing`, `useCalendar`, `useArrMatch(item)` (ProviderIds -> Radarr/Sonarr),
+  `useSearchCommand` (no double submits). The whole feature is hidden offline (`useArrAvailable`).
+- UI: `RequestSection` (Search), `RequestSheet`, `RequestsPage` (`/requests`), `ManageGroup` (ItemDetail), `IntegrationsSection`
+  + `CorsHelpSheet` (Settings), `RequestsChip` (Home), `ArrPoster` (CDN https -> `<img>`; server artwork -> fetch with header -> blob).
+  All reuse the Settings grouped-list classes (`settings__group`, `settings__row`, `settings__switch`) plus `arr.css`.
+- `DEFAULT_DETAIL_FIELDS` includes `ProviderIds` (used for matching).
+
 ## Shell and integration slots
 
 `Shell` renders: `<main class="shell__main">` (routed `<Outlet/>` in Suspense), an overlay slot
@@ -358,6 +375,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.glassMode`, `jellyglass.wallpaper` | `lib/glass/prefs` | appearance (wallpaper: `ambient`\|`aurora`\|`accent`\|`plain`; absent = ambient) |
 | `jellyglass.music.volume` | `music/useMusicPlayer` | volume |
 | `jellyglass.installDismissedAt` | `pwa/useInstallPrompt` | install pill snoozed for 14 days |
+| `jellyglass.arr` (localStorage) | `arr/store` | Radarr/Sonarr `{ url, apiKey, enabled }` + last request-sheet choices; kept on logout, removable in Settings |
 | IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs |
 | Cache `jellyglass-media-v1` | `offline/downloads.ts` | downloaded media bytes (app-managed, not the SW) |
 | Cache `jellyfin-images-v2` | service worker (workbox) | Jellyfin images, CacheFirst |

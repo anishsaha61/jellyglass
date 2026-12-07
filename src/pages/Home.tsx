@@ -20,6 +20,7 @@ import { cx } from '@/lib/cx';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { useBoxSets } from '@/hooks/useCollections';
+import { RequestsChip } from '@/arr/RequestsChip';
 import './Home.css';
 
 const LATEST_TYPES = new Set(['movies', 'tvshows', 'music', 'homevideos', 'musicvideos']);
@@ -157,6 +158,7 @@ export default function Home() {
               Collections
             </Link>
           ) : null}
+          <RequestsChip />
         </nav>
       ) : null}
 

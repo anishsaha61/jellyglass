@@ -42,6 +42,7 @@ export const DEFAULT_DETAIL_FIELDS: ItemFields[] = [
   'RecursiveItemCount',
   'OriginalTitle',
   'DateCreated',
+  'ProviderIds',
 ];
 
 // ---------------------------------------------------------------------------

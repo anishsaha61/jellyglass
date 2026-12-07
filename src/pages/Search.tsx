@@ -9,6 +9,7 @@ import { GlassInput } from '@/components/glass';
 import { MediaCard, Row, StateMessage, type CardShape } from '@/components/media';
 import { useDebounced } from '@/hooks/useDebounced';
 import { useLocalStorageState } from '@/hooks/useLocalStorageState';
+import { RequestSection } from '@/arr/RequestSection';
 import './Search.css';
 
 const RECENT_KEY = 'jellyglass.recentSearches';
@@ -150,6 +151,8 @@ export default function Search() {
           ))}
         </Row>
       ))}
+
+      {searching ? <RequestSection term={debounced} /> : null}
     </div>
   );
 }

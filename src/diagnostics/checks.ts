@@ -1,5 +1,7 @@
 // Diagnostics engine: probes the environment and the image pipeline to find out why artwork does not load.
 // Pure functions + one async runner; the UI lives in src/pages/Diagnostics.tsx.
+import { redactArr } from '@/arr/client';
+import { useArrStore } from '@/arr/store';
 import { api, tokenParamName, fetchPublicSystemInfo } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
 import { useImageErrors } from '@/store/imageErrors';
@@ -678,7 +680,9 @@ export function reportText(report: DiagnosticsReport, extra: { imageErrors: numb
     lines.push('');
     lines.push(...sec);
   }
-  return redact(lines.join('\n'), api.token);
+  // Radarr/Sonarr keys never belong in a report either (defence in depth: nothing above includes them today).
+  const arr = useArrStore.getState();
+  return redactArr(redact(lines.join('\n'), api.token), [arr.radarr.apiKey, arr.sonarr.apiKey]);
 }
 
 export async function resetApp(): Promise<void> {

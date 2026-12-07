@@ -132,6 +132,8 @@ export interface BaseItemDto {
 
   Overview?: string;
   Taglines?: string[];
+  /** External ids (Tmdb, Tvdb, Imdb, ...); only returned when Fields includes ProviderIds. */
+  ProviderIds?: Record<string, string>;
   ProductionYear?: number;
   PremiereDate?: string;
   EndDate?: string;
@@ -318,6 +320,7 @@ export type ItemFields =
   | 'Path'
   | 'Tags'
   | 'OriginalTitle'
+  | 'ProviderIds'
   | (string & {});
 
 export interface GetItemsParams {

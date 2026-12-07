@@ -71,6 +71,64 @@ directives with your exact Jellyfin origin in `nginx.conf`.
   stored and cached images survive re-login. The cache is deleted on logout.
 - Never cached by the SW: API calls, `/Videos/`, `/Audio/`, `/Sessions/`, HLS (`.m3u8`, `.ts`, `.m4s`), and the offline downloads cache `jellyglass-media-v1` (managed by the app itself).
 
+### Radarr / Sonarr (optional)
+Settings > Integrations connects Jellyglass straight from the browser to Radarr and Sonarr (`/api/v3`, `X-Api-Key` header).
+The same two browser rules apply as for Jellyfin: **mixed content** (https app -> http Radarr/Sonarr) and **CORS** (the
+`X-Api-Key` header triggers an `OPTIONS` preflight that the server must answer with `Access-Control-Allow-*`).
+If Settings > Integrations > Test connection reports *Blocked by CORS*, run a small CORS proxy in front of them and use
+its address instead (full guide, nginx and Docker Compose versions, and security notes: [INTEGRATIONS.md](INTEGRATIONS.md)).
+Replace the origin with the address you open Jellyglass at:
+
+```caddyfile
+# Caddyfile: CORS front for Radarr and Sonarr (plain http on the LAN)
+{
+	auto_https off
+}
+
+:17878 {
+	# Answer the CORS preflight ourselves (Radarr/Sonarr never see OPTIONS)
+	@preflight method OPTIONS
+	header {
+		defer
+		Access-Control-Allow-Origin "https://jellyglass.example.com"
+		Access-Control-Allow-Headers "X-Api-Key, Content-Type"
+		Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+		Access-Control-Max-Age "600"
+		Vary "Origin"
+	}
+	respond @preflight 204
+	reverse_proxy 192.168.1.10:7878 {
+		# drop any CORS headers from upstream so the browser sees exactly one set
+		header_down -Access-Control-Allow-Origin
+		header_down -Access-Control-Allow-Headers
+		header_down -Access-Control-Allow-Methods
+	}
+}
+
+:18989 {
+	# Answer the CORS preflight ourselves (Radarr/Sonarr never see OPTIONS)
+	@preflight method OPTIONS
+	header {
+		defer
+		Access-Control-Allow-Origin "https://jellyglass.example.com"
+		Access-Control-Allow-Headers "X-Api-Key, Content-Type"
+		Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+		Access-Control-Max-Age "600"
+		Vary "Origin"
+	}
+	respond @preflight 204
+	reverse_proxy 192.168.1.10:8989 {
+		# drop any CORS headers from upstream so the browser sees exactly one set
+		header_down -Access-Control-Allow-Origin
+		header_down -Access-Control-Allow-Headers
+		header_down -Access-Control-Allow-Methods
+	}
+}
+```
+
+Not verified against a real Caddy here (see INTEGRATIONS.md, "Verification status"). The API keys are stored in the browser's
+localStorage on each device that uses the integration.
+
 ## 4. Installing the app
 
 - **Android (Chrome/Edge/Samsung Internet)**: open the site, tap the in-app **Install** banner, or browser menu -> *Install app*.

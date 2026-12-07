@@ -9,6 +9,7 @@ import { GlassButton, GlassSettingsPicker, GlassSheet } from '@/components/glass
 import { usePlaybackPrefs } from '@/hooks/usePlaybackPrefs';
 import { MAX_CONNECTIONS, MIN_CONNECTIONS, useDownloadPrefs } from '@/hooks/useDownloadPrefs';
 import { cx } from '@/lib/cx';
+import { IntegrationsSection } from '@/arr/IntegrationsSection';
 import './Settings.css';
 
 // Appearance (glass mode + wallpaper) uses GlassSettingsPicker from the glass system. The list picker below
@@ -209,6 +210,8 @@ export default function Settings() {
           />
         </label>
       </Section>
+
+      <IntegrationsSection />
 
       <Section title="Storage">
         <Link to="/downloads" className="settings__row settings__row--button">

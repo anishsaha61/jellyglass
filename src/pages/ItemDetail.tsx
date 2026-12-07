@@ -12,6 +12,7 @@ import { useParallax } from '@/hooks/useParallax';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { cx } from '@/lib/cx';
 import { useCollectionItems, useMovieCollections } from '@/hooks/useCollections';
+import { ManageGroup } from '@/arr/ManageGroup';
 import {
   CastRow,
   EpisodeList,
@@ -440,6 +441,8 @@ function Detail({ item }: { item: BaseItemDto }) {
           )}
         </section>
       ) : null}
+
+      {type === 'Movie' || isSeries ? <ManageGroup item={item} /> : null}
 
       {movieCollections.slice(0, 2).map((c) => (
         <CollectionRow key={c.Id} boxset={c} currentId={id} />

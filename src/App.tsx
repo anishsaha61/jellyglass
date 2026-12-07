@@ -17,6 +17,7 @@ const Diagnostics = lazy(() => import('@/pages/Diagnostics'));
 const VideoPlayer = lazy(() => import('@/player/VideoPlayer'));
 const MusicPage = lazy(() => import('@/music/MusicPage'));
 const DownloadsPage = lazy(() => import('@/offline/DownloadsPage'));
+const RequestsPage = lazy(() => import('@/arr/RequestsPage'));
 
 export default function App() {
   return (
@@ -57,6 +58,7 @@ export default function App() {
               />
               <Route path="/music/*" element={<MusicPage />} />
               <Route path="/downloads" element={<DownloadsPage />} />
+              <Route path="/requests" element={<RequestsPage />} />
             </Route>
           </Route>
 
