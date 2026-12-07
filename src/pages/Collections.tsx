@@ -1,6 +1,7 @@
 // OWNER: pages agent. All of the user's collections (BoxSets). Cards open /collection/:id.
 import { PosterGrid, SkeletonGrid, StateMessage } from '@/components/media';
 import { useBoxSets } from '@/hooks/useCollections';
+import { GlassHeaderSurface } from '@/components/glass/GlassHeaderSurface';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import './Library.css';
 
@@ -10,7 +11,8 @@ export default function Collections() {
   useAmbientFromItem(q.isLoading ? undefined : (items[0] ?? null));
   return (
     <div className="jg-page library">
-      <div className="library__bar glass glass--thin">
+      <div className="library__bar">
+        <GlassHeaderSurface />
         <div className="library__heading">
           <h1 className="library__title">Collections</h1>
           {q.data ? (

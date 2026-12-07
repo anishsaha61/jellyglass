@@ -1,0 +1,22 @@
+/* OWNER: glass design system agent. Surface of a sticky page header: the tab bar's .glass-float material (rim, sheen,
+   lens, frosted/solid modes all come from styles/glass/navglass.css) with a header-sized geometry and the header tints.
+   The layer extends 48px ABOVE the host (clipped by the viewport) so its top corners/rim stay off-screen and the status
+   bar area is covered; its bottom edge carries the rim. */
+.glass-float.glass-header__surface {
+  position: absolute;
+  z-index: -1;                       /* inside the host's stacking context (sticky + z-index), under its controls */
+  inset: -48px 0 0;
+  border-radius: var(--jg-radius-lg);
+  pointer-events: none;
+  /* header tints (dark rgb(28 28 32/.38), light rgb(255 255 255/.56)) for liquid + frosted */
+  --nav-fill: rgb(28 28 32 / 0.38);
+  --fr-fill: rgb(28 28 32 / 0.38);
+  --lg-drop-float: 0 1px 3px #0005, 0 10px 28px #0000004d;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .glass-float.glass-header__surface {
+    --nav-fill: rgb(255 255 255 / 0.56);
+    --fr-fill: rgb(255 255 255 / 0.56);
+    --lg-drop-float: 0 1px 3px #0f172a14, 0 8px 22px #0f172a1f;
+  }
+}

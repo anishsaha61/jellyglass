@@ -6,6 +6,7 @@ import type { BaseItemDto, GetItemsParams, ItemSortBy, ItemType, QueryResult, So
 import { useApi } from '@/store/auth';
 import { qk } from '@/lib/queryClient';
 import { Chip, PosterGrid, Segmented, SkeletonGrid, StateMessage, type CardShape } from '@/components/media';
+import { GlassHeaderSurface } from '@/components/glass/GlassHeaderSurface';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import './Library.css';
 
@@ -147,7 +148,8 @@ export default function Library() {
 
   return (
     <div className="jg-page library">
-      <div className="library__bar glass glass--thin">
+      <div className="library__bar">
+        <GlassHeaderSurface />
         <div className="library__heading">
           <h1 className="library__title">{library.data?.Name ?? ' '}</h1>
           {total != null ? <span className="jg-muted library__count">{total.toLocaleString()} {total === 1 ? 'item' : 'items'}</span> : null}

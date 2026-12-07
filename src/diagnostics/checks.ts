@@ -258,6 +258,20 @@ export function glassChecks(add: AddFn): void {
   } else {
     add(G, 'glass-svg-backdrop', 'pass', 'SVG backdrop filters', 'Supported (Chromium)');
   }
+  // Sticky page header (Library / Collections): only on screen on those pages.
+  const header = document.querySelector<HTMLElement>('.glass-header__surface');
+  if (header && gs.mode === 'liquid') {
+    const hp = navLensParams(header);
+    const hbf = getComputedStyle(header).backdropFilter || 'none';
+    const hok = header.hasAttribute('data-lg-lens') && !!hp && !!document.getElementById(hp.id) && /url\(.*lg-nav-/.test(hbf);
+    add(
+      G,
+      'glass-header-lens',
+      hok ? 'pass' : 'warn',
+      'Page header lens',
+      hok && hp ? `built: ${hp.w}x${hp.h} r${hp.r} bezel ${hp.bezel} scale ${hp.scale} blur ${hp.blur}, backdrop-filter ${hbf}` : `not built (backdrop-filter ${hbf}); header may exceed its maxArea`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
