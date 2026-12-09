@@ -43,7 +43,8 @@ jellyglass/
     ├── pages/              # Login, Home, Library, ItemDetail, Search, Settings
     ├── player/             # VideoPlayer (/watch/:id), controls/, stream planning, device profile
     ├── music/              # MusicPage, MiniPlayer, NowPlaying, QueueSheet, useMusicPlayer, audioEngine
-    ├── offline/            # downloads.ts (engine + store), db.ts (IndexedDB), DownloadsPage, useArtwork, useOnlineStatus
+    ├── offline/            # downloads.ts (engine + store), db.ts (IndexedDB), compat.ts (offline playability), integrity.ts
+    │                       # (verify), playback.ts (play a download), DownloadsPage, useArtwork, useOnlineStatus
     ├── hooks/              # useDebounced, useInView, useLocalStorageState, useParallax, usePlaybackPrefs, useReducedMotion
     └── pwa/                # register.ts (SW + update state), InstallBanner.tsx (<PwaPrompts/>), useInstallPrompt
 ```
@@ -273,10 +274,42 @@ Network readers hand finished segments to a bounded write buffer (`SegmentWriter
 the network; plain-http servers get at most 6 connections (browser HTTP/1.1 per-host limit). Every run records measured
 `DownloadRecord.stats` (path, Range probe, requested/effective/streaming connections, network rate, IndexedDB busy and
 blocked time), shown under Downloads > Details and in Diagnostics > Copy report. See DOWNLOADS.md for speed troubleshooting.
+
+**Offline playability (`offline/compat.ts`).** A download is the original file played by a plain `<video>` (no server, no
+HLS), so `analyzeCompat(mediaSource)` probes `canPlayType` (+ `MediaCapabilities.decodingInfo` in the async variant) with
+RFC 6381 codec strings built from the item's MediaStreams (container, video codec/profile/level/bit depth, default audio
+codec). Verdicts: `ok`, `no-audio`, `no-video`, `container`, `unknown`. `ItemActions` runs it before a NEW video download
+and, if not ok, shows a sheet: "Download compatible copy" (variant `compatible`: progressive server transcode
+`/Videos/{id}/stream.mp4?static=false` that copies what plays and converts only the rest: e.g. AAC stereo audio with the
+video copied; full H.264 re-encode only when the video itself cannot be decoded) or "Download original anyway". A
+compatible copy is one connection, no Content-Length (progress from an estimate), not resumable, and is stopped on the
+server (`DELETE /Videos/ActiveEncodings`) when cancelled. The verdict is stored on the record (`compat`); online, the
+player streams instead of using a local copy whose verdict is not ok. `offline/onlineMirror.ts` evaluates the player's
+own DeviceProfile (player/deviceProfile.ts) for the file (would the ONLINE player direct-play it?) and records the server's
+real choice per item when played online (`jellyglass.lastOnlinePlay`: PlayMethod + TranscodeReasons); if online would not
+direct-play, the download sheet offers the compatible copy and the player streams instead of the local original.
+
+**Integrity (`offline/integrity.ts`).** `verifyStoredMedia` checks all segments present, each the right size (ranged
+layout), the sum equal to the file size, and the header family (MP4 box / EBML / TS ...; a mismatch is a warning only).
+Run at completion (a failure is an `error`, not `done`; damaged ranged segments are dropped so Retry refetches only them),
+from Downloads > Details > Verify, and by `repairDownload` (refetches missing/damaged parts of a completed download).
+Nothing deletes a completed download except the user.
+
+**Playing a download (`offline/playback.ts`, `player/usePlaybackSession.ts`).** `getDownloadBlob(id)` returns ONE Blob
+assembled from the segment blobs WITHOUT copying (legacy: the Cache API body); the player hands
+`URL.createObjectURL(blob)` to the element. Never `fetch(blobUrl).blob()` it: that copies the whole file into Chrome's
+blob storage, which is capped (Android: 6% of disk / 1% of RAM) and made big downloads fail to start (the bug fixed in
+this design). If the Blob URL errors, the player retries once through the service worker route
+`/__jellyglass_offline__/play/{id}` (`public/offline-media-sw.js`: real 206 byte-range responses sliced from the segment
+blobs; needs a controlled page). Errors are visible: MediaError code + browser message, the file's format and verdict,
+the stored-data check (player error panel with a "Download details" link); silent failures (no picture / no sound,
+from `videoWidth` and Chrome's decoded-byte counters) show a warning in the player. The last attempt is stored on the
+record (`lastPlayback`) and shown in Downloads > Details. Diagnostics > Offline playback test runs the whole chain
+(verify, open, canPlayType, 3 s play + seek via Blob URL and via the service worker) and is part of Copy report.
 synthetic same-origin keys (never the tokenized stream URL). The module hydrates itself on import.
 ```ts
 // imperative
-downloadItem(item: BaseItemDto, { onProgress?, signal? }?): Promise<DownloadRecord>   // rejects AbortError on cancel
+downloadItem(item: BaseItemDto, { onProgress?, signal?, variant?: 'original' | 'compatible' }?): Promise<DownloadRecord>   // rejects AbortError on cancel
 downloadMany(items: BaseItemDto[]): Promise<void>      // e.g. album tracks; never rejects
 cancelDownload(itemId): void
 removeDownload(itemId): Promise<void>
@@ -284,6 +317,9 @@ clearAllDownloads(): Promise<void>
 listDownloads(): Promise<DownloadRecord[]>             // completed only, newest first
 isDownloaded(itemId): Promise<boolean>; isDownloadedSync(itemId): boolean
 getDownloadRecord(itemId); getDownloadBlobUrl(itemId): Promise<string | null>   // object URL for <audio>/<video>
+getDownloadBlob(itemId): Promise<{ ok: true, blob, rec, parts } | { ok: false, reason }>  // no copy; incomplete data -> reason
+verifyDownload(itemId): Promise<VerifyResult | null>; repairDownload(itemId): Promise<string>
+updateDoneRecord(itemId, { verify?, lastPlayback?, compat? })
 getOfflineImageUrl(itemId); getStorageEstimate(); subscribeDownloads(cb)
 canDownloadItem(item): boolean; downloadKindOf(item): 'audio' | 'video' | null
 // React
@@ -392,11 +428,12 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.recentSearches` | `pages/Search` | recent search terms |
 | `jellyglass.playbackPrefs` | `hooks/usePlaybackPrefs` / `player/streamPlan` | `{ maxBitrateMbps, preferDirectPlay }` |
 | `jellyglass.glassMode`, `jellyglass.wallpaper` | `lib/glass/prefs` | appearance (wallpaper: `ambient`\|`aurora`\|`accent`\|`plain`; absent = ambient) |
+| `jellyglass.lastOnlinePlay` | `offline/onlineMirror` | last online PlayMethod / TranscodeReasons per item (max 200) |
 | `jellyglass.music.volume` | `music/useMusicPlayer` | volume |
 | `jellyglass.installDismissedAt` | `pwa/useInstallPrompt` | install pill snoozed for 14 days |
 | `jellyglass.arr` (localStorage) | `arr/store` | Radarr/Sonarr `{ url, apiKey, enabled }` + last request-sheet choices; kept on logout, removable in Settings |
-| IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs |
-| Cache `jellyglass-media-v1` | `offline/downloads.ts` | downloaded media bytes (app-managed, not the SW) |
+| IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs + media segments (`segments`) |
+| Cache `jellyglass-media-v1` | `offline/downloads.ts` | media bytes of LEGACY downloads (app-managed; read by `getDownloadBlob` and the SW play route) |
 | Cache `jellyfin-images-v2` | service worker (workbox) | Jellyfin images, CacheFirst |
 
 ## Coding conventions

@@ -575,6 +575,20 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
           </span>
         ) : null}
       </div>
+      {session.localWarning ? (
+        <div className="vp__local-warning glass-float glass-float--dark" role="alert">
+          <span>{session.localWarning}</span>
+          <span className="vp__local-warning-hint">Online playback converts it. Or download a compatible copy: Downloads &gt; Details.</span>
+          <span className="vp__local-warning-actions">
+            <button type="button" onClick={() => navigate(`/downloads?item=${item.Id}`)}>
+              Details
+            </button>
+            <button type="button" aria-label="Dismiss" onClick={session.dismissLocalWarning}>
+              OK
+            </button>
+          </span>
+        </div>
+      ) : null}
 
       {/* Center transport */}
       {session.phase === 'ready' && !busy ? (
@@ -681,11 +695,19 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
           <GlassPanel variant="thick" className="vp__error" role="alert">
             <p className="vp__error-title">Playback failed</p>
             <p className="vp__error-msg">{session.error}</p>
+            {session.errorDetails.length ? (
+              <ul className="vp__error-details">
+                {session.errorDetails.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            ) : null}
             {vs.currentTime > 0 ? <p className="vp__error-msg">Stopped at {formatTicksClock(session.currentPosTicks())}</p> : null}
             <div className="vp__error-actions">
               <GlassButton variant="primary" onClick={session.retry}>
                 Retry
               </GlassButton>
+              {session.errorDetails.length ? <GlassButton onClick={() => navigate(`/downloads?item=${item.Id}`)}>Download details</GlassButton> : null}
               <GlassButton onClick={goBack}>Back</GlassButton>
             </div>
           </GlassPanel>

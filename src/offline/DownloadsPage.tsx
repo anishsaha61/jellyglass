@@ -1,14 +1,16 @@
 // OWNER: music/offline agent. Route: /downloads. Reads only from IndexedDB / in-memory store, so it works with no network.
 import { JellyImg } from '@/components/media/JellyImg';
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
 import { GlassButton } from '@/components/glass';
 import { cx } from '@/lib/cx';
 import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { CloseGlyph, FilmGlyph, NoteGlyph, PauseGlyph, PlayGlyph, TrashGlyph, WifiOffGlyph } from '@/music/icons';
-import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, type DownloadRecord } from './downloads';
+import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, downloadItem, verifyDownload, repairDownload, type DownloadRecord } from './downloads';
+import { compatOf } from './playback';
+import { lastOnlineMethod, onlineDirectPlay, onlineFactText } from './onlineMirror';
 import { useArtwork } from './useArtwork';
 import { statsLines } from './downloadStats';
 import { useOnlineStatus } from './useOnlineStatus';
@@ -68,6 +70,7 @@ export function formatEta(seconds: number): string {
 }
 
 function pausedText(rec: DownloadRecord): string {
+  if (rec.variant === 'compatible') return 'Paused. A compatible copy cannot resume: it starts again from the beginning.';
   switch (rec.pauseReason) {
     case 'background':
       return 'Paused: screen off / app in background. Resumes when you return.';
@@ -101,7 +104,10 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
   const queued = rec.status === 'queued';
   const paused = rec.status === 'paused';
   const pct = Math.round((rec.progress ?? 0) * 100);
-  const sizes = `${formatBytes(rec.size)}${rec.totalBytes ? ` of ${formatBytes(rec.totalBytes)}` : ''} · ${pct}%`;
+  const sizes =
+    rec.variant === 'compatible' && !rec.totalBytes
+      ? `${formatBytes(rec.size)}${rec.estimatedBytes ? ` of about ${formatBytes(rec.estimatedBytes)}` : ''} · converting on the server`
+      : `${formatBytes(rec.size)}${rec.totalBytes ? ` of ${formatBytes(rec.totalBytes)}` : ''} · ${pct}%`;
   const live = rec.status === 'downloading' && rec.speed && rec.speed > 0 ? rec.speed : 0;
   const eta = live && rec.totalBytes ? formatEta((rec.totalBytes - rec.size) / live) : '';
   return (
@@ -109,6 +115,7 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
       <Poster item={rec.item} kind={rec.kind} />
       <div className="dl-row__body">
         <span className="dl-row__title">{rec.item.Name ?? 'Untitled'}</span>
+        {rec.variant === 'compatible' ? <span className="dl-row__sub">Compatible copy (converted by the server)</span> : null}
         {failed ? (
           <span className="dl-row__sub jg-error">
             {rec.error ?? 'Download failed'}
@@ -168,16 +175,146 @@ function ActiveRow({ rec }: { rec: DownloadRecord }) {
   );
 }
 
-function DoneRow({ rec, onPlay }: { rec: DownloadRecord; onPlay: () => void }) {
-  const isCurrent = useMusicPlayer((s) => s.current?.Id === rec.itemId);
+function when(iso: string | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/**
+ * "File & playback" details of a completed download: what the file is, whether it plays offline on THIS device and why
+ * not, the stored-data check, and the last playback attempt; with Verify and "Replace with compatible copy".
+ */
+function FileDetails({ rec, id }: { rec: DownloadRecord; id: string }) {
+  const online = useOnlineStatus();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const compat = useMemo(() => compatOf(rec), [rec]);
+  const v = rec.verify;
+  const lp = rec.lastPlayback;
+  const lines: Array<{ t: string; cls?: string }> = [];
+  lines.push({ t: rec.variant === 'compatible' ? 'Copy: compatible copy (converted by the server for offline playback)' : 'Copy: original file' });
+  if (compat) {
+    lines.push({ t: `Format: ${compat.summary}` });
+    lines.push(
+      compat.verdict === 'ok'
+        ? { t: 'Offline playback on this device: should play', cls: 'dl-details__verdict' }
+        : compat.verdict === 'unknown'
+          ? { t: 'Offline playback on this device: unknown (no stream information)', cls: 'dl-details__verdict' }
+          : { t: `Offline playback on this device: ${compat.verdict === 'no-audio' ? 'no sound' : compat.verdict === 'no-video' ? 'no picture' : 'will not play'}`, cls: 'dl-details__verdict dl-details__bad' },
+    );
+    for (const r of compat.reasons) lines.push({ t: r, cls: 'dl-details__note' });
+    for (const n of compat.notes) lines.push({ t: n, cls: 'dl-details__note' });
+  }
+  if (rec.kind === 'video' && rec.variant !== 'compatible') {
+    const m = onlineDirectPlay(rec.item.MediaSources?.[0]);
+    if (m) lines.push({ t: m.text, cls: m.direct ? undefined : 'dl-details__bad' });
+  }
+  const lastOnline = onlineFactText(lastOnlineMethod(rec.itemId));
+  if (lastOnline) lines.push({ t: lastOnline });
+  if (v) {
+    lines.push(
+      v.ok
+        ? { t: `Stored data: complete (${v.segments} part${v.segments === 1 ? '' : 's'}, ${formatBytes(v.bytes)}, checked ${when(v.at)})` }
+        : { t: `Stored data: PROBLEM (checked ${when(v.at)})`, cls: 'dl-details__verdict dl-details__bad' },
+    );
+    for (const p of v.problems) lines.push({ t: p, cls: 'dl-details__note' });
+    for (const w of v.warnings) lines.push({ t: w, cls: 'dl-details__note' });
+  } else lines.push({ t: 'Stored data: not checked yet (downloaded by an older version). Tap Verify.' });
+  if (lp) {
+    lines.push(
+      lp.ok
+        ? { t: `Last played: OK (${lp.via === 'sw' ? 'service worker' : 'local file'}, ${when(lp.at)})` }
+        : { t: `Last played: ${lp.warnings?.length ? 'with problems' : 'FAILED'} (${when(lp.at)})`, cls: 'dl-details__verdict dl-details__bad' },
+    );
+    if (!lp.ok && !lp.warnings?.length) lines.push({ t: lp.message, cls: 'dl-details__note' });
+    for (const w of lp.warnings ?? []) lines.push({ t: w, cls: 'dl-details__note' });
+  }
+  const canReplace = rec.kind === 'video' && rec.variant !== 'compatible' && (!!compat?.plan || onlineDirectPlay(rec.item.MediaSources?.[0])?.direct === false);
+
+  const verify = async () => {
+    setBusy('verify');
+    setNote(null);
+    try {
+      const r = await verifyDownload(rec.itemId);
+      setNote(r ? (r.ok ? 'Check passed: every part is stored and the sizes add up.' : `Check failed: ${r.problems.join(' ')}`) : 'Nothing to check.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const repair = async () => {
+    setBusy('repair');
+    try {
+      setNote(await repairDownload(rec.itemId));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const replace = async () => {
+    if (!window.confirm(`Delete the downloaded original of "${rec.item.Name ?? 'this item'}" (${formatBytes(rec.size)}) and download a compatible copy instead? The server converts it; this can take a while.`)) return;
+    setBusy('replace');
+    try {
+      await removeDownload(rec.itemId);
+      void downloadItem(rec.item, { variant: 'compatible' }).catch(() => undefined);
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
-    <li className={cx('dl-row', isCurrent && 'is-current')}>
+    <div id={id} className="dl-details__list dl-file">
+      <ul className="dl-file__lines">
+        {lines.map((l, i) => (
+          <li key={i} className={l.cls}>
+            {l.t}
+          </li>
+        ))}
+      </ul>
+      <div className="dl-file__actions">
+        <GlassButton size="sm" onClick={() => void verify()} disabled={!!busy}>
+          {busy === 'verify' ? 'Checking...' : 'Verify download'}
+        </GlassButton>
+        {v && !v.ok ? (
+          <GlassButton size="sm" onClick={() => void repair()} disabled={!!busy || !online}>
+            Repair download
+          </GlassButton>
+        ) : null}
+        {canReplace ? (
+          <GlassButton size="sm" onClick={() => void replace()} disabled={!!busy || !online}>
+            Replace with compatible copy
+          </GlassButton>
+        ) : null}
+      </div>
+      {(canReplace || (v && !v.ok)) && !online ? <span className="dl-details__note">Repair and Replace need the server: connect to your network first.</span> : null}
+      {note ? <span className="dl-file__result" role="status">{note}</span> : null}
+    </div>
+  );
+}
+
+function DoneRow({ rec, onPlay, focus }: { rec: DownloadRecord; onPlay: () => void; focus?: boolean }) {
+  const isCurrent = useMusicPlayer((s) => s.current?.Id === rec.itemId);
+  const [details, setDetails] = useState(!!focus);
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focus) {
+      setDetails(true);
+      ref.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [focus]);
+  const detailsId = `dl-file-${rec.itemId}`;
+  const bad =
+    (rec.verify && !rec.verify.ok) || (rec.lastPlayback && !rec.lastPlayback.ok) || (rec.kind === 'video' && rec.variant !== 'compatible' && rec.compat && rec.compat.verdict !== 'ok' && rec.compat.verdict !== 'unknown');
+  return (
+    <li ref={ref} className={cx('dl-row', 'dl-row--done', isCurrent && 'is-current')}>
       <button type="button" className="dl-row__main" onClick={onPlay} aria-label={`Play ${rec.item.Name ?? 'item'}`}>
         <Poster item={rec.item} kind={rec.kind} />
         <span className="dl-row__body">
           <span className="dl-row__title">{rec.item.Name ?? 'Untitled'}</span>
           <span className="dl-row__sub">{subtitle(rec.item)}</span>
-          <span className="dl-row__sub">{formatBytes(rec.size)}</span>
+          <span className="dl-row__sub">
+            {formatBytes(rec.size)}
+            {rec.variant === 'compatible' ? ' · compatible copy' : ''}
+            {bad ? <span className="dl-row__warn"> · may not play offline</span> : null}
+          </span>
         </span>
         <span className="dl-row__play" aria-hidden="true">
           <PlayGlyph width={18} height={18} />
@@ -193,6 +330,10 @@ function DoneRow({ rec, onPlay }: { rec: DownloadRecord; onPlay: () => void }) {
       >
         <TrashGlyph width={20} height={20} />
       </button>
+      <button type="button" className="dl-details__toggle dl-details__toggle--done" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails((x) => !x)}>
+        {details ? 'Hide details' : 'Details'}
+      </button>
+      {details ? <FileDetails rec={rec} id={detailsId} /> : null}
     </li>
   );
 }
@@ -204,6 +345,8 @@ export default function DownloadsPage() {
   const ready = useDownloadStore((s) => s.ready);
   const storage = useDownloadStore((s) => s.storage);
   const refreshStorage = useDownloadStore((s) => s.refreshStorage);
+  const [params] = useSearchParams();
+  const focusId = params.get('item');
 
   useEffect(() => {
     void refreshStorage();
@@ -269,7 +412,7 @@ export default function DownloadsPage() {
           <h2 className="dl-h2">Music</h2>
           <ul className="dl-list">
             {audio.map((r, i) => (
-              <DoneRow key={r.itemId} rec={r} onPlay={() => useMusicPlayer.getState().play(audio.map((a) => a.item), i)} />
+              <DoneRow key={r.itemId} rec={r} focus={focusId === r.itemId} onPlay={() => useMusicPlayer.getState().play(audio.map((a) => a.item), i)} />
             ))}
           </ul>
         </section>
@@ -280,7 +423,7 @@ export default function DownloadsPage() {
           <h2 className="dl-h2">Videos</h2>
           <ul className="dl-list">
             {video.map((r) => (
-              <DoneRow key={r.itemId} rec={r} onPlay={() => navigate(`/watch/${r.itemId}`)} />
+              <DoneRow key={r.itemId} rec={r} focus={focusId === r.itemId} onPlay={() => navigate(`/watch/${r.itemId}`)} />
             ))}
           </ul>
         </section>

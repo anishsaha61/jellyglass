@@ -57,3 +57,13 @@
 }
 .dl-details__note { padding-left: var(--jg-space-3); color: var(--jg-text-tertiary); }
 .dl-details__verdict { color: var(--jg-text); font-weight: 600; }
+
+/* Completed downloads: File & playback details (DownloadsPage > FileDetails) */
+.dl-row--done { flex-wrap: wrap; }
+.dl-details__toggle--done { flex: 1 0 100%; text-align: left; padding: 0 0 2px calc(42px + var(--jg-space-3)); min-height: 24px; }
+.dl-file { gap: 8px; }
+.dl-file__lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.dl-file__actions { display: flex; flex-wrap: wrap; gap: var(--jg-space-2); }
+.dl-file__result { color: var(--jg-text); font-weight: 600; }
+.dl-details__bad { color: var(--jg-warning, #ffb454); }
+.dl-row__warn { color: var(--jg-warning, #ffb454); }

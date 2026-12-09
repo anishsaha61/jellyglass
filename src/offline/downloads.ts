@@ -21,6 +21,13 @@
 //   app start.
 // - UI: store updates are throttled to ~4 per second; per-chunk work is just a counter and an array push.
 // - Cache keys for legacy items are SYNTHETIC same-origin URLs, so no token is ever persisted.
+// - Variants: 'original' (above) or 'compatible': a progressive server transcode (`/Videos/{id}/stream.mp4?static=false`,
+//   see ./compat.ts) for files this browser cannot play offline. One connection, no Content-Length, not resumable;
+//   progress is estimated from the expected size.
+// - Every completed download is VERIFIED (./integrity.ts: all segments present, right sizes, sum = file size, header)
+//   before it is marked done; a failed check is an error (ranged downloads keep their good segments: Retry refetches the rest).
+// - Playback (./playback.ts) hands the assembled Blob to <video> WITHOUT copying it. Nothing here deletes a completed
+//   download unless the user asks.
 import { create } from 'zustand';
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto, MediaSourceInfo } from '@/api/types';
@@ -28,6 +35,7 @@ import { getDownloadConnections } from '@/hooks/useDownloadPrefs';
 import {
   dbDelete,
   dbDeletePartials,
+  dbDeleteSegment,
   dbDeleteSegments,
   dbGet,
   dbGetAll,
@@ -42,6 +50,8 @@ import {
   type ImageRow,
 } from './db';
 import { configureKeepAlive, updateKeepAlive } from './keepAlive';
+import { analyzeCompat, normalizeContainer, type CompatVerdict } from './compat';
+import { verifyStoredMedia, type SegmentLayout, type VerifyResult } from './integrity';
 import { lifecycleCounters, lifecycleLog } from './lifecycleLog';
 
 export const MEDIA_CACHE_NAME = 'jellyglass-media-v1';
@@ -102,12 +112,47 @@ export interface DownloadRecord {
   segSize?: number;
   segCount?: number;
   pauseReason?: PauseReason;
+  /** 'original' file (default) or a 'compatible' copy transcoded by the server for offline playback. */
+  variant?: DownloadVariant;
+  /** How segments are cut ('ranged' fixed size / 'stream' variable). Missing on records of older builds (inferred). */
+  layout?: SegmentLayout;
+  /** Offline playability of the stored file on this device, decided when the download started (see ./compat.ts). */
+  compat?: CompatSnapshot;
+  /** Compatible copies: expected size (no Content-Length from a transcode); progress is estimated from it. */
+  estimatedBytes?: number;
+  /** Compatible copies: Jellyfin play session of the transcode (to stop it on cancel). */
+  playSessionId?: string;
+  /** Last integrity check (at completion, or Downloads > Details > Verify). */
+  verify?: VerifyResult;
+  /** Last attempt to play this download (visible in Downloads > Details and the Diagnostics report). */
+  lastPlayback?: PlaybackAttempt;
   /** Live (memory only): bytes per second. */
   speed?: number;
   /** Live (memory only): connections currently used. */
   connections?: number;
   /** Live (memory only): truthful engine instrumentation for the current / last run (Downloads > details, Diagnostics). */
   stats?: DownloadStats;
+}
+
+export type DownloadVariant = 'original' | 'compatible';
+
+export interface CompatSnapshot {
+  verdict: CompatVerdict;
+  summary: string;
+  reasons: string[];
+  notes?: string[];
+}
+
+export interface PlaybackAttempt {
+  at: string;
+  ok: boolean;
+  /** 'blob' = Blob URL of the stored segments; 'sw' = service worker byte-range route. */
+  via: 'blob' | 'sw' | 'none';
+  /** MediaError code (1-4) when the element failed. */
+  code?: number;
+  message: string;
+  /** Silent problems seen while it played (no picture / no sound). */
+  warnings?: string[];
 }
 
 /** Which code path moves the bytes. */
@@ -166,6 +211,8 @@ export interface DownloadStats {
 export interface DownloadOptions {
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
+  /** Default: the variant of an existing (paused / failed) record, else 'original'. */
+  variant?: DownloadVariant;
 }
 
 export interface StorageEstimateInfo {
@@ -286,6 +333,9 @@ function pickContainer(item: BaseItemDto, source?: MediaSourceInfo): string | un
     return m?.[1]?.toLowerCase();
   }
   const parts = raw.toLowerCase().split(',').map((p) => p.trim());
+  // Jellyfin lists MP4 as "mov,mp4,m4a,...": prefer the real container over the first alias (was "mov" -> video/quicktime).
+  const norm = normalizeContainer(raw, source?.Path);
+  if (norm && norm in MIME_BY_EXT) return norm;
   return parts.find((p) => p in MIME_BY_EXT) ?? parts[0];
 }
 
@@ -357,7 +407,7 @@ interface DownloadState {
 
   hydrate: () => Promise<void>;
   /** Fire-and-forget download (errors land in `records[id].error`). */
-  start: (item: BaseItemDto) => void;
+  start: (item: BaseItemDto, variant?: DownloadVariant) => void;
   cancel: (itemId: string) => void;
   pause: (itemId: string) => void;
   resume: (itemId: string) => void;
@@ -371,8 +421,8 @@ export const useDownloadStore = create<DownloadState>()((set) => ({
   storage: null,
 
   hydrate: () => hydrate(),
-  start(item) {
-    downloadItem(item).catch(() => undefined);
+  start(item, variant) {
+    downloadItem(item, { variant }).catch(() => undefined);
   },
   cancel(itemId) {
     cancelDownload(itemId);
@@ -530,6 +580,7 @@ interface Job {
   /** Epoch ms when the page was hidden/frozen while this job ran (0 = not). */
   backgroundedAt: number;
   lastProgressAt: number;
+  variant: DownloadVariant;
 }
 
 const jobs = new Map<string, Job>();
@@ -578,6 +629,7 @@ export async function downloadItem(item: BaseItemDto, opts: DownloadOptions = {}
   }
   const existing = useDownloadStore.getState().records[item.Id];
   if (existing?.status === 'done') return existing;
+  const variant: DownloadVariant = opts.variant ?? existing?.variant ?? 'original';
 
   const kind = downloadKindOf(item);
   if (!kind) throw new Error('This item type cannot be downloaded');
@@ -609,13 +661,15 @@ export async function downloadItem(item: BaseItemDto, opts: DownloadOptions = {}
     backgroundedAt: 0,
     checkpoint: null,
     lastProgressAt: Date.now(),
+    variant,
   };
   jobs.set(item.Id, job);
   pausedByMediaSession.delete(item.Id);
-  const resumable = existing && existing.storage === 'idb' && (existing.status === 'paused' || existing.status === 'error');
+  const resumable = existing && existing.storage === 'idb' && (existing.status === 'paused' || existing.status === 'error') && (existing.variant ?? 'original') === variant;
   patchRecord(item.Id, {
     item,
     kind,
+    variant,
     status: 'queued',
     progress: resumable ? existing.progress ?? 0 : 0,
     size: resumable ? existing.size : 0,
@@ -833,6 +887,10 @@ async function runJob(job: Job): Promise<DownloadRecord> {
   let measured = false;
   let received = 0;
   let total = 0;
+  /** Compatible copies: expected size (a transcode sends no Content-Length). */
+  let estimated = 0;
+  /** Compatible copies: the transcode's play session (stopped on cancel / failure). */
+  let compatSession: string | null = null;
   let connections = 1;
   let inPool = false;
   let stallRestarts = 0;
@@ -851,7 +909,7 @@ async function runJob(job: Job): Promise<DownloadRecord> {
     stats.netBps = speed;
     stats.runMs = now - runStart;
     stats.avgBps = stats.runMs > 0 ? (stats.netBytes / stats.runMs) * 1000 : 0;
-    const fraction = total > 0 ? Math.min(1, received / total) : 0;
+    const fraction = total > 0 ? Math.min(1, received / total) : estimated > 0 ? Math.min(0.99, received / estimated) : 0;
     const rec = useDownloadStore.getState().records[id];
     // After a pause the record already says "paused": keep the bar, drop the live numbers.
     if (!measured || (rec && rec.status === 'paused' && job.mode)) patchRecord(id, { stats: { ...stats } });
@@ -862,7 +920,8 @@ async function runJob(job: Job): Promise<DownloadRecord> {
   const timer = setInterval(() => {
     emit();
     // Stall watchdog: visible, online, pool running, not paused, no byte for STALL_MS => drop the connections and re-queue.
-    if (inPool && !job.mode && !suspendReason() && Date.now() - job.lastProgressAt > STALL_MS) {
+    // A server transcode may pause while it works on a hard part: give compatible copies more time.
+    if (inPool && !job.mode && !suspendReason() && Date.now() - job.lastProgressAt > (job.variant === 'compatible' ? 4 * STALL_MS : STALL_MS)) {
       lifecycleCounters.stallRestarts++;
       lifecycleLog(`stall watchdog: no data for ${STALL_MS / 1000}s, restarting connections`);
       job.lastProgressAt = Date.now();
@@ -876,6 +935,66 @@ async function runJob(job: Job): Promise<DownloadRecord> {
     cache: 'no-store',
     signal,
   });
+
+  /** Verify what is stored, then mark the download done. A failed check throws (the catch below keeps resumable data). */
+  const finish = async (o: {
+    item: BaseItemDto;
+    kind: DownloadKind;
+    hasImage: boolean;
+    segSize: number;
+    segCount: number;
+    layout: SegmentLayout;
+    mime: string;
+    container: string | undefined;
+    compat: CompatSnapshot | undefined;
+    variant: DownloadVariant;
+  }): Promise<DownloadRecord> => {
+    if (ctrl.signal.aborted) throw abortError();
+    clearInterval(timer);
+    if (!total) total = received;
+    received = total;
+    stats.storedSegments = o.segCount;
+    emit();
+    patchRecord(id, { speed: undefined, connections: undefined });
+    void dbDeletePartials(id).catch(() => undefined);
+
+    const verify = await verifyStoredMedia({ itemId: id, storage: 'idb', segSize: o.segSize, segCount: o.segCount, totalBytes: total, size: total, container: o.container, layout: o.layout });
+    if (!verify.ok) {
+      // Damaged pieces of a ranged download are dropped so Retry fetches exactly those (and the missing ones) again.
+      if (o.layout === 'ranged') for (const i of verify.badSegments) await dbDeleteSegment(id, i).catch(() => undefined);
+      lifecycleLog(`verify FAILED ${id.slice(0, 8)}: ${verify.problems.join(' ')}`);
+      patchRecord(id, { verify });
+      throw new Error(`Download check failed: ${verify.problems[0] ?? 'stored data is incomplete'} ${o.layout === 'ranged' ? 'Retry downloads the missing parts.' : 'Retry downloads it again.'}`);
+    }
+    if (verify.warnings.length) lifecycleLog(`verify ${id.slice(0, 8)}: ${verify.warnings.join(' ')}`);
+
+    const record: DownloadRecord = {
+      itemId: id,
+      item: o.item,
+      size: total,
+      downloadedAt: new Date().toISOString(),
+      status: 'done',
+      progress: 1,
+      kind: o.kind,
+      mimeType: o.mime,
+      container: o.container,
+      totalBytes: total,
+      hasImage: o.hasImage,
+      storage: 'idb',
+      segSize: o.segSize,
+      segCount: o.segCount,
+      layout: o.layout,
+      variant: o.variant,
+      compat: o.compat,
+      verify,
+      ...(o.variant === 'compatible' ? { estimatedBytes: estimated || undefined } : {}),
+    };
+    await dbPut('downloads', record);
+    patchRecord(id, { ...record, speed: undefined, connections: undefined, stats: { ...stats } });
+    for (const l of job.listeners) l(1);
+    void useDownloadStore.getState().refreshStorage();
+    return record;
+  };
 
   try {
     if (job.mode) throw abortError();
@@ -898,6 +1017,87 @@ async function runJob(job: Job): Promise<DownloadRecord> {
     const source = item.MediaSources?.[0];
     const container = pickContainer(item, source);
     const expected = source?.Size ?? 0;
+    // Will the stored file play offline here? Decided from the item's streams (./compat.ts), kept with the record.
+    const compatReport = kind === 'video' ? analyzeCompat(source) : null;
+    const compat: CompatSnapshot | undefined = compatReport
+      ? { verdict: compatReport.verdict, summary: compatReport.summary, reasons: compatReport.reasons, notes: compatReport.notes }
+      : undefined;
+    if (compat) patchRecord(id, { compat });
+
+    if (job.variant === 'compatible' && kind === 'video') {
+      // Compatible copy: a progressive transcode/remux by the server. One connection, no Content-Length, no Range, so
+      // nothing of an earlier attempt can be reused (a transcode is not byte-identical between runs).
+      const plan = compatReport?.plan ?? {
+        params: { Static: false, Container: 'mp4', VideoCodec: 'h264', AudioCodec: 'aac', AllowVideoStreamCopy: true, AllowAudioStreamCopy: true, EnableAutoStreamCopy: true, TranscodingMaxAudioChannels: 2, Context: 'Static' },
+        estimatedBytes: expected,
+        heavy: false,
+      };
+      const playSessionId = newSessionId();
+      const curl = api.url(`/Videos/${id}/stream.mp4`, {
+        ...plan.params,
+        MediaSourceId: source?.Id,
+        DeviceId: api.deviceId,
+        PlaySessionId: playSessionId,
+        ...api.tokenQuery(),
+      });
+      await dbDeleteSegments(id).catch(() => undefined);
+      hadResumable = false;
+      resumablePersisted = false;
+      estimated = plan.estimatedBytes;
+      total = 0;
+      received = 0;
+      measured = true;
+      connections = 1;
+      stats.path = 'single-stream';
+      stats.pathNote = `Compatible copy: server ${plan.heavy ? 're-encodes the video' : 'converts audio / repackages'}; one connection, not resumable`;
+      stats.probe = 'not used (server transcode)';
+      stats.effective = 1;
+      const hasImage = await storeArtwork(item, ctrl.signal);
+      patchRecord(id, {
+        item,
+        hasImage,
+        kind,
+        container: 'mp4',
+        mimeType: 'video/mp4',
+        variant: 'compatible',
+        estimatedBytes: estimated || undefined,
+        playSessionId,
+        totalBytes: undefined,
+        size: 0,
+        progress: 0,
+        storage: 'idb',
+        layout: 'stream',
+        segSize: SEQ_SEGMENT,
+      });
+      if (estimated) await assertSpace(estimated);
+      compatSession = playSessionId;
+      const res = await fetch(curl, fetchOpts(null, ctrl.signal));
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error(
+          res.status === 401 || res.status === 403
+            ? `The server refused to convert this video (${res.status}). In Jellyfin, the user needs "Allow video playback that requires transcoding".`
+            : `Server returned ${res.status} for the compatible copy`,
+        );
+      }
+      const cct = res.headers.get('content-type');
+      if (cct && /json|html|text\//i.test(cct)) throw new Error('Server did not return media for the compatible copy');
+      inPool = true;
+      let n: number;
+      try {
+        n = await streamToSegments(id, res, ctrl.signal, stats, (b) => {
+          received += b;
+          stats.netBytes += b;
+          job.lastProgressAt = Date.now();
+        });
+      } finally {
+        inPool = false;
+      }
+      total = received;
+      const done = await finish({ item, kind, hasImage, segSize: SEQ_SEGMENT, segCount: n, layout: 'stream', mime: 'video/mp4', container: 'mp4', compat, variant: 'compatible' });
+      compatSession = null;
+      return done;
+    }
 
     // ORIGINAL file bytes (static=true): never a transcode / remux. Token goes in the query so the request is a
     // CORS-"simple" one (Range is safelisted) and needs no preflight per segment.
@@ -1075,37 +1275,21 @@ async function runJob(job: Job): Promise<DownloadRecord> {
       }
       if (!total) total = received;
     }
-    if (ctrl.signal.aborted) throw abortError();
-    clearInterval(timer);
-    received = total || received;
-    stats.storedSegments = finalSegCount;
-    emit();
-    patchRecord(id, { speed: undefined, connections: undefined });
-    void dbDeletePartials(id).catch(() => undefined);
-
-    const record: DownloadRecord = {
-      itemId: id,
+    return await finish({
       item,
-      size: received,
-      downloadedAt: new Date().toISOString(),
-      status: 'done',
-      progress: 1,
       kind,
-      mimeType: mime,
-      container,
-      totalBytes: total || received,
       hasImage,
-      storage: 'idb',
       segSize,
       segCount: finalSegCount,
-    };
-    await dbPut('downloads', record);
-    patchRecord(id, { ...record, speed: undefined, connections: undefined, stats: { ...stats } });
-    for (const l of job.listeners) l(1);
-    void useDownloadStore.getState().refreshStorage();
-    return record;
+      layout: ranged ? 'ranged' : 'stream',
+      mime,
+      container,
+      compat,
+      variant: 'original',
+    });
   } catch (err) {
     clearInterval(timer);
+    if (compatSession) void api.stopEncoding(compatSession).catch(() => undefined);
     stats.active = 0;
     stats.waiting = 0;
     stats.runMs = performance.now() - runStart;
@@ -1156,6 +1340,14 @@ async function runJob(job: Job): Promise<DownloadRecord> {
       patchRecord(id, { status: 'error', error: message, size: 0, progress: undefined, ...live });
     }
     throw new Error(message);
+  }
+}
+
+function newSessionId(): string {
+  try {
+    return crypto.randomUUID().replace(/-/g, '');
+  } catch {
+    return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
   }
 }
 
@@ -1802,11 +1994,52 @@ function revokeBlobUrl(id: string): void {
   blobUrls.delete(id);
 }
 
+export type OpenBlobResult = { ok: true; blob: Blob; rec: DownloadRecord; parts: number } | { ok: false; reason: string; rec?: DownloadRecord };
+
 /**
- * Object URL for the downloaded media bytes (usable as <audio>/<video> src), or null if not downloaded / evicted.
- * New-format items assemble `new Blob(segments)` lazily (the parts are disk-backed IndexedDB blobs, so nothing is
- * copied into memory); legacy items come from the Cache API. The URL is cached per id and revoked by `removeDownload`.
- * Video offline playback requires a browser-playable container/codec.
+ * The downloaded media as ONE Blob, without copying a byte: new-format items are `new Blob(segmentBlobs)` (the parts
+ * are disk-backed IndexedDB blobs, so the result only references them); legacy items are the Cache API body (also
+ * disk-backed). Hand it to `URL.createObjectURL` and a media element: that references the same data too.
+ *
+ * Never `fetch(blobUrl).blob()` / `.arrayBuffer()` it: that COPIES the whole file into the browser's blob storage,
+ * which Chrome caps (Android: 6% of the disk, 1% of RAM in memory); a 4 GB film then fails with "Failed to fetch" before
+ * playback starts (measured, see DOWNLOADS.md).
+ *
+ * Missing or short data is reported (`ok: false`), never deleted: only the user removes a download.
+ */
+export async function getDownloadBlob(itemId: string): Promise<OpenBlobResult> {
+  await hydrate();
+  const rec = useDownloadStore.getState().records[itemId];
+  if (!rec) return { ok: false, reason: 'Not downloaded on this device.' };
+  if (rec.status !== 'done') return { ok: false, reason: `The download is not finished (${rec.status}).`, rec };
+  try {
+    if (rec.storage === 'idb') {
+      const parts = await dbGetSegmentBlobs(itemId);
+      const bytes = parts.reduce((n, b) => n + b.size, 0);
+      const expected = rec.totalBytes ?? rec.size;
+      if ((rec.segCount !== undefined && parts.length !== rec.segCount) || (expected && bytes !== expected)) {
+        return {
+          ok: false,
+          reason: `The stored file is incomplete: ${parts.length} of ${rec.segCount ?? '?'} parts, ${bytes} of ${expected} bytes. The browser may have cleared part of it (storage pressure), or the download was damaged. Downloads > Details > Repair fetches the missing parts again.`,
+          rec,
+        };
+      }
+      return { ok: true, blob: new Blob(parts, { type: rec.mimeType ?? '' }), rec, parts: parts.length };
+    }
+    const cache = await openCache();
+    const res = await cache.match(mediaKey(itemId));
+    if (!res) return { ok: false, reason: 'The stored file is missing (the browser may have cleared it to free space). Delete it and download it again.', rec };
+    const blob = await res.blob(); // Cache API bodies are disk-backed: this does not copy the data
+    return { ok: true, blob: blob.type || !rec.mimeType ? blob : blob.slice(0, blob.size, rec.mimeType), rec, parts: 1 };
+  } catch (err) {
+    return { ok: false, reason: `Could not open the stored file: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`, rec };
+  }
+}
+
+/**
+ * Object URL for the downloaded media bytes (usable as <audio>/<video> src), or null if not downloaded / not openable.
+ * Built from `getDownloadBlob` (no copy). Cached per id and revoked by `removeDownload`. Used by the music player; the
+ * video player creates its own URL from `getDownloadBlob` so it can revoke it.
  */
 export async function getDownloadBlobUrl(itemId: string): Promise<string | null> {
   const cached = blobUrls.get(itemId);
@@ -1815,39 +2048,61 @@ export async function getDownloadBlobUrl(itemId: string): Promise<string | null>
   if (pending) return pending;
   const p = (async () => {
     try {
-      await hydrate();
-      const rec = useDownloadStore.getState().records[itemId];
-      if (rec?.status !== 'done') return null;
-      let blob: Blob | null = null;
-      if (rec.storage === 'idb') {
-        const parts = await dbGetSegmentBlobs(itemId);
-        if (parts.length !== rec.segCount) {
-          // Segments evicted by the browser: forget the stale record so the UI is truthful.
-          void removeDownload(itemId);
-          return null;
-        }
-        blob = new Blob(parts, { type: rec.mimeType ?? '' });
-      } else {
-        const cache = await openCache();
-        const res = await cache.match(mediaKey(itemId));
-        if (!res) {
-          void removeDownload(itemId);
-          return null;
-        }
-        blob = await res.blob();
+      const r = await getDownloadBlob(itemId);
+      if (!r.ok) {
+        if (r.rec) console.warn('[offline] cannot open download', itemId, r.reason);
+        return null;
       }
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(r.blob);
       blobUrls.set(itemId, url);
       return url;
-    } catch (err) {
-      console.warn('[offline] failed to open download', err);
-      return null;
     } finally {
       blobPending.delete(itemId);
     }
   })();
   blobPending.set(itemId, p);
   return p;
+}
+
+/** Persist extra facts on a COMPLETED download (verification, last playback attempt). No-op for other states. */
+export async function updateDoneRecord(itemId: string, patch: Pick<Partial<DownloadRecord>, 'verify' | 'lastPlayback' | 'compat'>): Promise<void> {
+  const rec = useDownloadStore.getState().records[itemId];
+  if (!rec || rec.status !== 'done') return;
+  patchRecord(itemId, patch);
+  await persistRecord(itemId).catch(() => undefined);
+}
+
+/**
+ * Repair a completed download whose check failed: drop the damaged segments and resume it, so only the missing /
+ * damaged parts are fetched again (ranged downloads only; others must be downloaded again). User action only.
+ */
+export async function repairDownload(itemId: string): Promise<string> {
+  await hydrate();
+  const rec = useDownloadStore.getState().records[itemId];
+  if (!rec || rec.status !== 'done') return 'Nothing to repair.';
+  const verify = await verifyDownload(itemId);
+  if (!verify || verify.ok) return 'The stored data is complete: nothing to repair.';
+  const ranged = rec.storage === 'idb' && !!rec.segSize && !!rec.totalBytes && (rec.layout ?? (verify.badSegments.length || verify.missingSegments.length ? 'ranged' : 'stream')) === 'ranged' && rec.variant !== 'compatible';
+  if (!ranged) return 'This download cannot be repaired piece by piece: delete it and download it again.';
+  for (const i of verify.badSegments) await dbDeleteSegment(itemId, i).catch(() => undefined);
+  revokeBlobUrl(itemId);
+  patchRecord(itemId, { status: 'error', error: 'Repairing: downloading the missing parts', layout: 'ranged' });
+  await persistRecord(itemId);
+  resumeDownload(itemId);
+  return `Downloading ${verify.badSegments.length + verify.missingSegments.length} damaged or missing part(s) again.`;
+}
+
+/** Integrity check of a completed download (Downloads > Details > Verify). Stores the result on the record. */
+export async function verifyDownload(itemId: string): Promise<VerifyResult | null> {
+  await hydrate();
+  const rec = useDownloadStore.getState().records[itemId];
+  if (!rec || rec.status !== 'done') return null;
+  const verify = await verifyStoredMedia(rec, async () => {
+    const res = await (await openCache()).match(mediaKey(itemId));
+    return res ? res.blob() : null;
+  });
+  await updateDoneRecord(itemId, { verify });
+  return verify;
 }
 
 const imageUrls = new Map<string, string>();

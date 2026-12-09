@@ -65,7 +65,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
         cleanupOutdatedCaches: true,
         // Background Fetch handlers (optional feature, feature-detected in the page): public/bgfetch-sw.js
-        importScripts: ['bgfetch-sw.js'],
+        // Offline media byte-range route for downloads (player fallback + Diagnostics): public/offline-media-sw.js
+        importScripts: ['bgfetch-sw.js', 'offline-media-sw.js'],
         clientsClaim: true, // skipWaiting is NOT set: updates activate when the user accepts the prompt
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/sw\.js$/, /^\/workbox-.*\.js$/, /^\/manifest\.webmanifest$/],

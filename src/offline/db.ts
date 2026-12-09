@@ -159,6 +159,17 @@ export async function dbGetSegmentBlobs(itemId: string): Promise<Blob[]> {
   return rows.sort((a, b) => a.index - b.index).map((r) => r.blob);
 }
 
+/** Complete segment rows (index + disk-backed Blob handle) in index order, for verification. */
+export async function dbGetSegmentRows(itemId: string): Promise<SegmentRow[]> {
+  const rows = await run<SegmentRow[]>('segments', 'readonly', (s) => s.getAll(segRange(itemId)) as IDBRequest<SegmentRow[]>);
+  return rows.sort((a, b) => a.index - b.index);
+}
+
+/** Delete one complete segment (verification found it damaged: a resume fetches it again). */
+export async function dbDeleteSegment(itemId: string, index: number): Promise<void> {
+  await run('segments', 'readwrite', (s) => s.delete([itemId, index]));
+}
+
 /** Delete every segment of an item, complete and partial. */
 export async function dbDeleteSegments(itemId: string): Promise<void> {
   await run('segments', 'readwrite', (s) => s.delete(allRange(itemId)));

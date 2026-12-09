@@ -8,7 +8,9 @@ import type { ErrorData } from 'hls.js';
 import { api, isNetworkError } from '@/api/jellyfin';
 import type { BaseItemDto, MediaSourceInfo, PlaybackProgressInfo } from '@/api/types';
 import { qk } from '@/lib/queryClient';
-import { getDownloadBlobUrl, getDownloadRecord } from '@/offline/downloads';
+import { getDownloadBlob, getDownloadRecord, useDownloadStore } from '@/offline/downloads';
+import { onlineDirectPlay, rememberOnlineMethod } from '@/offline/onlineMirror';
+import { compatOf, describeMediaError, recordPlayback, silentProblems, swMediaUrl, swPlaybackAvailable, whyLines } from '@/offline/playback';
 import { secondsToTicks, ticksToSeconds } from '@/lib/time';
 import { buildDeviceProfile, canPlayHls, detectCapabilities } from './deviceProfile';
 import {
@@ -60,6 +62,10 @@ export interface PlaybackSessionState {
   maxBitrateMbps: number | null;
   /** True while playing the downloaded file (no server session, no HLS, no reporting). */
   offline: boolean;
+  /** Extra lines for the error panel (local playback: browser error, file format, stored-data check). */
+  errorDetails: string[];
+  /** Local playback runs but something is silently wrong (no picture / no sound). */
+  localWarning: string | null;
 }
 
 interface LoadRequest {
@@ -138,6 +144,8 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
     subtitleTrack: null,
     maxBitrateMbps: readPlaybackPrefs().maxBitrateMbps,
     offline: false,
+    errorDetails: [],
+    localWarning: null,
   }));
 
   const stateRef = useRef(state);
@@ -152,6 +160,8 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
   /** Player-owned object URL of the downloaded file (revoked in detachMedia / on unmount). */
   const localUrlRef = useRef<string | null>(null);
   const localRef = useRef(false);
+  /** Why the local copy could not be opened (shown when there is no server to fall back to). */
+  const localProblemRef = useRef<string | null>(null);
   const cleanupMediaRef = useRef<(() => void) | null>(null);
   const lastPosTicksRef = useRef(opts.initialStartTicks);
   const unmountedRef = useRef(false);
@@ -250,12 +260,18 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
     (reason: string) => {
       const req = requestRef.current;
       if (localRef.current) {
-        // The downloaded file would not play: go to the server when reachable, else report the failure.
+        // The downloaded file would not play: go to the server when reachable, else report the failure in full.
         if (req && navigator.onLine !== false) {
           void loadRef.current({ ...req, forceStream: true, fallback: 0, startTicks: lastPosTicksRef.current });
           return;
         }
-        setState((s) => ({ ...s, phase: 'error', error: 'This downloaded video could not be played on this device.' }));
+        const rec = useDownloadStore.getState().records[itemId];
+        setState((s) => ({
+          ...s,
+          phase: 'error',
+          error: 'This download could not be played on this device.',
+          errorDetails: whyLines(rec, reason),
+        }));
         return;
       }
       const next = req ? nextFallback(req.fallback, planRef.current?.method ?? null) : null;
@@ -267,7 +283,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       reportStopped(true);
       setState((s) => ({ ...s, phase: 'error', error: reason }));
     },
-    [reportStopped],
+    [reportStopped, itemId],
   );
 
   const load = useCallback(
@@ -282,7 +298,8 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       detachMedia();
       requestRef.current = req;
       lastPosTicksRef.current = req.startTicks;
-      setState((s) => ({ ...s, phase: 'loading', error: null }));
+      localProblemRef.current = null;
+      setState((s) => ({ ...s, phase: 'loading', error: null, errorDetails: [], localWarning: null }));
 
       // ----- downloaded copy -------------------------------------------------------
       let record: Awaited<ReturnType<typeof getDownloadRecord>>;
@@ -297,32 +314,66 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       const hasCopy = isPlayableLocalCopy(record);
       const online = typeof navigator === 'undefined' || navigator.onLine !== false;
 
-      const playLocal = async (): Promise<boolean> => {
+      const localTried = new Set<'blob' | 'sw'>();
+      const playLocal = async (via: 'blob' | 'sw' = 'blob'): Promise<boolean> => {
         if (!record) return false;
         const video = videoRef.current;
         if (!video) return false;
-        let url: string | null = null;
-        try {
-          const shared = await getDownloadBlobUrl(itemId);
-          if (!shared) return false;
-          // The offline module caches and owns `shared`; re-wrap the same Blob (no copy) so we can revoke our URL on unmount.
-          const blob = await (await fetch(shared)).blob();
-          url = URL.createObjectURL(blob);
-        } catch {
-          return false;
+        localTried.add(via);
+        let url: string;
+        let owned = false;
+        if (via === 'sw') {
+          if (!swPlaybackAvailable()) return false;
+          url = swMediaUrl(itemId);
+        } else {
+          // The assembled Blob of the stored segments, NOT a copy. (The old `fetch(blobUrl).blob()` re-wrap copied the
+          // whole file into Chrome's blob storage, which is capped on Android: big downloads then never started.)
+          const opened = await getDownloadBlob(itemId);
+          if (!opened.ok) {
+            localProblemRef.current = opened.reason;
+            recordPlayback(itemId, { ok: false, via: 'blob', message: opened.reason });
+            return false;
+          }
+          url = URL.createObjectURL(opened.blob); // our own URL of the same Blob (revoked in detachMedia)
+          owned = true;
         }
         if (gen !== genRef.current || unmountedRef.current) {
-          URL.revokeObjectURL(url);
+          if (owned) URL.revokeObjectURL(url);
           return true; // superseded: nothing more to do for this request
         }
-        localUrlRef.current = url;
+        localUrlRef.current = owned ? url : null;
         localRef.current = true;
         planRef.current = null;
         reportRef.current = null; // no Jellyfin session reporting for local playback
 
         const startSeconds = ticksToSeconds(req.startTicks);
         video.src = url;
+        let checkTimer = 0;
+        let metaFired = false;
+        const state = () =>
+          `readyState ${video.readyState}, networkState ${video.networkState}, metadata ${metaFired ? 'loaded' : 'never loaded'}, via ${via === 'sw' ? 'service worker' : 'local Blob URL'}`;
+        // A load that neither errors nor gets metadata would leave a silent black screen: give up visibly.
+        const stallTimer = window.setTimeout(() => {
+          if (gen !== genRef.current || !localRef.current || metaFired || video.error) return;
+          const desc = `The downloaded file did not open within 20 s (no error from the browser; ${state()}).`;
+          console.warn('[offline] local playback stalled', desc);
+          recordPlayback(itemId, { ok: false, via, message: desc });
+          if (via === 'blob' && !localTried.has('sw') && swPlaybackAvailable()) {
+            cleanupMediaRef.current?.();
+            cleanupMediaRef.current = null;
+            if (localUrlRef.current) {
+              URL.revokeObjectURL(localUrlRef.current);
+              localUrlRef.current = null;
+            }
+            void playLocal('sw').then((ok) => {
+              if (!ok && gen === genRef.current) fail(desc);
+            });
+            return;
+          }
+          fail(desc);
+        }, 20000);
         const onMeta = () => {
+          metaFired = true;
           if (startSeconds > 0 && Math.abs(video.currentTime - startSeconds) > 1) {
             try {
               video.currentTime = startSeconds;
@@ -331,15 +382,47 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
             }
           }
         };
+        // Silent failures (black picture with sound, picture without sound) raise no error: look once it has played a bit.
+        const onPlaying = () => {
+          window.clearTimeout(checkTimer);
+          const from = video.currentTime;
+          checkTimer = window.setTimeout(() => {
+            if (gen !== genRef.current || !localRef.current || video.currentTime < from + 1) return;
+            const problems = silentProblems(video, useDownloadStore.getState().records[itemId] ?? record);
+            recordPlayback(itemId, { ok: problems.length === 0, via, message: problems.length ? 'Plays, but with problems' : 'Played', warnings: problems });
+            if (problems.length) setState((s) => ({ ...s, localWarning: problems.join(' ') }));
+          }, 3000);
+        };
         const onError = () => {
           if (gen !== genRef.current) return;
           if (video.error?.code === 1) return; // MEDIA_ERR_ABORTED: our own teardown
-          fail(video.error?.message || 'This downloaded video could not be played.');
+          window.clearTimeout(stallTimer);
+          const desc = `${describeMediaError(video.error)} (${state()})`;
+          console.warn('[offline] local playback error', desc);
+          recordPlayback(itemId, { ok: false, via, code: video.error?.code, message: desc });
+          if (via === 'blob' && !localTried.has('sw') && swPlaybackAvailable()) {
+            // Second, independent path: service-worker byte ranges (never builds a whole-file Blob).
+            cleanupMediaRef.current?.();
+            cleanupMediaRef.current = null;
+            if (localUrlRef.current) {
+              URL.revokeObjectURL(localUrlRef.current);
+              localUrlRef.current = null;
+            }
+            void playLocal('sw').then((ok) => {
+              if (!ok && gen === genRef.current) fail(desc);
+            });
+            return;
+          }
+          fail(desc);
         };
         video.addEventListener('loadedmetadata', onMeta, { once: true });
+        video.addEventListener('playing', onPlaying);
         video.addEventListener('error', onError);
         cleanupMediaRef.current = () => {
+          window.clearTimeout(checkTimer);
+          window.clearTimeout(stallTimer);
           video.removeEventListener('loadedmetadata', onMeta);
+          video.removeEventListener('playing', onPlaying);
           video.removeEventListener('error', onError);
         };
         video.load();
@@ -370,6 +453,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
           ...s,
           phase: 'ready',
           error: null,
+          errorDetails: [],
           source: src0 ? stripSubtitleStreams(src0) : null,
           method: null,
           playSessionId: null,
@@ -386,12 +470,23 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       if (hasCopy && record) {
         const probe = videoRef.current;
         const mime = localMimeType(record);
-        const canPlay = mime && probe ? canPlayTypeOk(probe.canPlayType(mime)) : null;
+        // Online, a file this device cannot fully decode (e.g. AC3 audio, HEVC without a decoder) is better streamed:
+        // the server converts it. Offline it is tried anyway (with a visible warning if something is missing).
+        const compat = compatOf(record);
+        const compatBad =
+          (!!compat && compat.verdict !== 'ok' && compat.verdict !== 'unknown') ||
+          (record.variant !== 'compatible' && onlineDirectPlay(record.item.MediaSources?.[0])?.direct === false);
+        const canPlay = mime && probe ? canPlayTypeOk(probe.canPlayType(mime)) && !compatBad : null;
         if (chooseLocalPlayback({ hasCopy, online, canPlay, forceStream: req.forceStream }) === 'local') {
           if (await playLocal()) return;
           if (!online) {
             // Offline and the file cannot be opened: PlaybackInfo cannot work either.
-            setState((s) => ({ ...s, phase: 'error', error: 'This download is not available on this device. Reconnect to stream it.' }));
+            setState((s) => ({
+              ...s,
+              phase: 'error',
+              error: 'This download cannot be opened on this device. Reconnect to stream it.',
+              errorDetails: localProblemRef.current ? [localProblemRef.current] : [],
+            }));
             return;
           }
         }
@@ -454,6 +549,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
           return;
         }
         planRef.current = plan;
+        rememberOnlineMethod(itemId, plan.method, plan.kind === 'transcode' ? source.TranscodingUrl : null);
         const playSessionId = info.PlaySessionId ?? undefined;
 
         let url: string;
@@ -599,6 +695,8 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
           subtitleTrack,
           maxBitrateMbps: req.maxBitrateMbps,
           offline: false,
+          errorDetails: [],
+          localWarning: null,
         }));
       } catch (err) {
         if (ac.signal.aborted || gen !== genRef.current || unmountedRef.current) return;
@@ -610,7 +708,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
             /* fall through to the error below */
           }
         }
-        setState((s) => ({ ...s, phase: 'error', error: errorMessage(err) }));
+        setState((s) => ({ ...s, phase: 'error', error: errorMessage(err), errorDetails: localProblemRef.current ? [`Downloaded copy: ${localProblemRef.current}`] : [] }));
       }
     },
     [itemId, videoRef, detachMedia, reportStopped, fail],
@@ -805,5 +903,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
     reloadWith({});
   }, [reloadWith]);
 
-  return { ...state, setSubtitle, setAudio, setQuality, retry, reportStopped, currentPosTicks };
+  const dismissLocalWarning = useCallback(() => setState((s) => ({ ...s, localWarning: null })), []);
+
+  return { ...state, setSubtitle, setAudio, setQuality, retry, reportStopped, currentPosTicks, dismissLocalWarning };
 }

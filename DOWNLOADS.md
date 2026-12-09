@@ -1,9 +1,73 @@
-# Offline downloads: how they work and how to troubleshoot speed
+# Offline downloads: how they work, why one may not play, and how to troubleshoot speed
+
+## A download finished but does not play: what to check
+
+Open **Settings > Diagnostics > Offline playback test** (works offline). It takes your newest downloaded video and shows,
+step by step: the file's format and whether this browser can decode it, whether every stored part is there, opening
+the file, a 3-second play and a seek (once from the local file, once through the service worker), with the browser's
+exact error if one fails. **Copy report** includes it, plus a line per download (format verdict, stored-data check, last
+playback attempt). The same facts are under **Downloads > (video) > Details**, with **Verify download**, **Repair
+download** and **Replace with compatible copy**.
+
+The causes, most important first:
+
+1. **Large files never started (fixed).** The player used to "re-wrap" the downloaded file with
+   `fetch(blobUrl).blob()`, which makes Chrome COPY the whole file into its blob storage before playback. Chrome caps
+   that storage: on Android at 6% of the phone's total storage (and 1% of RAM in memory), and it needs that much free
+   space as well. A 4.1 GB film on a 64 GB phone (cap 3.8 GB), or on a phone without 4 GB free, failed with "Failed to
+   fetch" and the app said "This download is not available on this device". Small test files (190 MB) never hit the
+   cap. Measured in the sandbox: playing a 2.2 GB download grew Chrome's blob storage by 2201 MiB (a full copy); with
+   the profile on a 4 GB filesystem (cap ~400 MB, like a phone) the copy failed in 9 ms and playback never started,
+   while handing the stored Blob directly played in 1 s and seeked to 95% with 0 bytes copied. Now the stored Blob is
+   handed to the player directly, and if that ever fails the player retries through the service worker, which serves
+   real byte ranges from the stored parts.
+2. **The file's format.** A download is the ORIGINAL file, played by the browser without the server. Online, Jellyfin
+   converts what the phone cannot play; offline nothing does. Typical films that download fine but do not play
+   properly offline: MKV with **AC3 / E-AC3 / DTS / TrueHD** audio (picture, no sound), **HEVC/H.265** on a phone
+   without a hardware decoder for that profile, or 10-bit (black picture, sound only), MPEG-TS / AVI / WMV containers
+   (do not open). These fail SILENTLY in Chrome (no error): the app now checks the format before downloading and the
+   player warns "No picture" / "No sound" while playing.
+   HEVC in MKV specifically: current Chromium lists HEVC (and AAC/H.264/AV1) as allowed inside `video/matroska`
+   (`media/base/mime_util_internal.cc`), its FFmpeg demuxer allow-list includes Matroska (`ffmpeg_glue.cc`) and
+   HEVC is decoded by the platform (Android MediaCodec) whatever the container. So HEVC+AAC in MKV plays offline
+   exactly when this phone has an HEVC decoder for that profile, which is also exactly when the ONLINE player
+   direct-plays it. The app asks the phone (canPlayType for the container AND for the codec, MediaCapabilities) instead
+   of assuming; if it decodes HEVC but refuses it inside MKV, the offer is a remux to MP4 (stream copy, cheap).
+   **Offline mirrors online:** the online player sends Jellyfin a device profile built from the same probes. If that
+   profile would not direct-play the file, or the last online play was a server conversion (recorded per item:
+   PlayMethod + TranscodeReasons), the original download will not play the same way and the download sheet offers
+   the compatible copy. Downloads > Details and Diagnostics show both facts.
+3. **Damaged or partly cleared data.** Every download is verified when it completes (every part present, sizes add up
+   to the file size). A browser under storage pressure can still clear data later (more likely when "persistent
+   storage" is not granted, see the note on the Downloads page). Verify/Repair in Details find and fix it.
+
+## Downloading a file that would not play: "compatible copy"
+
+When you tap Download on a video whose format this device cannot play offline, a sheet explains why and offers:
+
+- **Download compatible copy (recommended)**: Jellyfin converts only what is needed into an MP4 the phone plays:
+  - audio-only problem (e.g. AC3/DTS 5.1): audio becomes AAC stereo, the video is copied unchanged. Quick, light on the server.
+  - video problem (e.g. HEVC 10-bit without a decoder): the video is re-encoded to H.264 (max 1080p, 8-bit, 2-8 Mbit/s).
+    This is heavy: on a small server (e.g. an older i3 without hardware encoding) it can take longer than the film
+    and the server must stay on. The user needs Jellyfin's "Allow video playback that requires transcoding".
+  - A converted stream has no known size and cannot be resumed: one connection, progress is an estimate, an
+    interruption (screen off, network) starts it again from the beginning.
+- **Download original anyway**: keeps the exact file (plays where supported; online playback is unaffected).
+
+A load that never errors and never gets metadata (the silent black screen) is now stopped after 20 s: the player
+tries the service-worker route, then shows the error with the element's readyState / networkState and whether metadata
+ever loaded; the same facts are stored as the download's "Last played".
+
+A compatible copy is not resumable today: a remux is fast (disk speed) so restarting is cheap; a full re-encode is
+slow, so keep the screen on. (Saving Jellyfin's HLS fMP4 segments one by one would make it resumable; not done yet.)
+
+Downloads that do not need it (e.g. H.264 + AAC in MP4/MKV) start directly, as before. Online, a downloaded file whose
+format does not play on this device is streamed from the server instead (the server converts it).
 
 ## What the downloader does
 
 - Downloads the ORIGINAL file (`/Videos/{id}/stream?static=true`), never a transcode, so the server's CPU and transcoding
-  settings do not matter.
+  settings do not matter. (Exception: a "compatible copy" you choose for a file that would not play offline, see above.)
 - A `Range: bytes=0-0` probe checks that the server supports Range requests. If it does, the file is split into 32 MiB
   segments (files smaller than 32 MiB x connections are cut into about one piece per connection, at least 1 MiB each, so
   they still use every connection) that are fetched over several parallel connections (Settings > Downloads > Parallel connections, 1-8).

@@ -238,3 +238,11 @@
   }
 }
 @media (prefers-reduced-motion: reduce) { .hero__img { transition: none; } }
+
+/* Download-time offline playback warning (ItemActions > CompatPrompt) */
+.dl-compat__lead { margin: 0 0 var(--jg-space-2); font-size: 14px; line-height: 1.45; }
+.dl-compat__reasons { margin: 0 0 var(--jg-space-4); padding-left: 1.1em; font-size: 13px; line-height: 1.45; color: var(--jg-text-secondary); }
+.dl-compat__reasons li { margin-bottom: 4px; }
+.dl-compat__choice { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: var(--jg-space-4); }
+.dl-compat__note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--jg-text-secondary); }
+.dl-compat__cancel { display: flex; justify-content: center; margin-top: var(--jg-space-2); }

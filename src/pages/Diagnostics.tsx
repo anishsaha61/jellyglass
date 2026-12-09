@@ -19,7 +19,8 @@ import {
   type StorageTestResult,
 } from '@/diagnostics/speedTest';
 import { probeKeepAliveAudio } from '@/offline/keepAlive';
-import { getDownloadStatsSnapshot } from '@/offline/downloads';
+import { getDownloadStatsSnapshot, useDownloadStore } from '@/offline/downloads';
+import { offlinePlayLines, runOfflinePlaybackTest, type OfflinePlayTestResult } from '@/diagnostics/offlinePlayTest';
 import { statsLines } from '@/offline/downloadStats';
 import { useImageErrors } from '@/store/imageErrors';
 import './Settings.css';
@@ -41,6 +42,8 @@ export default function Diagnostics() {
   const [bgRunning, setBgRunning] = useState(false);
   const [kaTick, setKaTick] = useState(0);
   const [kaProbe, setKaProbe] = useState<string | null>(null);
+  const [play, setPlay] = useState<OfflinePlayTestResult | null>(null);
+  const [playRunning, setPlayRunning] = useState(false);
   const errCount = useImageErrors((s) => s.count);
   const firstUrl = useImageErrors((s) => s.firstUrl);
 
@@ -88,6 +91,18 @@ export default function Diagnostics() {
     }
   };
 
+  const startPlay = async () => {
+    setPlayRunning(true);
+    setPlay(null);
+    try {
+      setPlay(await runOfflinePlaybackTest());
+    } catch (e) {
+      setPlay({ item: null, steps: [], summary: `Test crashed: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setPlayRunning(false);
+    }
+  };
+
   const probeAudio = async () => {
     const r = await probeKeepAliveAudio();
     setKaProbe(r.ok ? 'Silent audio can play on this device.' : `Silent audio was blocked: ${r.error ?? 'unknown'}`);
@@ -110,6 +125,19 @@ export default function Diagnostics() {
           })(),
         ],
         ['== Background fetch test ==', ...(bg ? bgFetchLines(bg) : ['not run'])],
+        ['== Offline playback test ==', ...(play ? offlinePlayLines(play) : ['not run'])],
+        [
+          '== Downloads (offline playback facts) ==',
+          ...(() => {
+            const done = Object.values(useDownloadStore.getState().records).filter((r) => r.status === 'done');
+            return done.length
+              ? done.map(
+                  (r) =>
+                    `${(r.item.Name ?? r.itemId).slice(0, 40)} | ${r.kind ?? '?'} ${r.variant ?? 'original'} ${r.storage ?? 'cache'} ${r.size} B ${r.segCount ?? '-'}x${r.segSize ?? '-'} ${r.mimeType ?? '?'} | format: ${r.compat ? `${r.compat.verdict} (${r.compat.summary})` : 'not recorded'} | stored: ${r.verify ? (r.verify.ok ? 'ok' : `PROBLEM ${r.verify.problems.join(' ')}`) : 'not checked'} | last play: ${r.lastPlayback ? `${r.lastPlayback.ok ? 'ok' : 'FAILED'} via ${r.lastPlayback.via}: ${r.lastPlayback.message}${r.lastPlayback.warnings?.length ? ` [${r.lastPlayback.warnings.join(' ')}]` : ''}` : 'never'}`,
+                )
+              : ['no completed downloads'];
+          })(),
+        ],
         ['== Keep-alive / page lifecycle ==', ...keepAliveLines()],
       ],
     });
@@ -283,6 +311,37 @@ export default function Diagnostics() {
             </div>
           ) : null}
         </div>
+      </section>
+
+      <section className="settings__section" aria-label="Offline playback test">
+        <h2 className="settings__h2">Offline playback test</h2>
+        <div className="settings__group">
+          <button type="button" className="settings__row settings__row--button" onClick={() => void startPlay()} disabled={playRunning}>
+            <span className="settings__label">{playRunning ? 'Testing (up to a minute)...' : 'Run offline playback test'}</span>
+          </button>
+          {play ? (
+            <>
+              <div className="settings__row diag__row">
+                <span className="diag__text">
+                  <strong>{play.summary}</strong>
+                </span>
+              </div>
+              {play.steps.map((st, i) => (
+                <div key={`${st.label}-${i}`} className="settings__row diag__row">
+                  <span className={`diag__badge diag__badge--${st.status === 'info' ? 'warn' : st.status}`}>{st.status === 'info' ? 'INFO' : LABEL[st.status]}</span>
+                  <span className="diag__text">
+                    <strong>{st.label}</strong>
+                    <span className="diag__detail">{st.detail}</span>
+                  </span>
+                </div>
+              ))}
+            </>
+          ) : null}
+        </div>
+        <p className="settings__footer">
+          Takes your newest downloaded video and checks the stored data, opens it without copying, asks the browser about its format, then plays 3 seconds and
+          seeks to the middle in a hidden, muted player (local file, then the service-worker route). Works offline. Copy report includes the result.
+        </p>
       </section>
 
       <section className="settings__section" aria-label="Keep-alive">

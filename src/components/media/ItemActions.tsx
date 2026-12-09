@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { BaseItemDto, UserItemDataDto } from '@/api/types';
 import { useApi } from '@/store/auth';
 import { qk } from '@/lib/queryClient';
-import { GlassButton } from '@/components/glass';
+import { GlassButton, GlassSheet } from '@/components/glass';
 import { DownloadIcon, PlayIcon } from '@/components/icons';
 import {
   canDownloadItem,
@@ -14,7 +14,10 @@ import {
   removeDownload,
   useDownloadStore,
   type DownloadRecord,
+  type DownloadVariant,
 } from '@/offline/downloads';
+import { analyzeCompatAsync, planFor, type CompatReport } from '@/offline/compat';
+import { lastOnlineMethod, onlineDirectPlay } from '@/offline/onlineMirror';
 import { CheckIcon, HeartIcon, TrashIcon } from './icons';
 
 /**
@@ -27,6 +30,9 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
   const records = useDownloadStore((s) => s.records);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  /** Download-time warning: the original file will not (fully) play offline on this device. */
+  const [prompt, setPrompt] = useState<{ item: BaseItemDto; report: CompatReport } | null>(null);
+  const api = useApi();
 
   const recs = items.map((t) => records[t.Id]);
   const isDone = (r: DownloadRecord | undefined) => r?.status === 'done';
@@ -41,6 +47,18 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
 
   if (!items.length) return null;
 
+  const start = async (item: BaseItemDto, variant: DownloadVariant) => {
+    setPrompt(null);
+    setBusy(true);
+    try {
+      await downloadItem(item, { variant });
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') setMessage(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onClick = async () => {
     setMessage(null);
     if (active) {
@@ -52,7 +70,33 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
       if (allDone) {
         await Promise.all(items.map((t) => removeDownload(t.Id)));
       } else if (items.length === 1 && items[0]) {
-        await downloadItem(items[0]);
+        const one = items[0];
+        const prev = records[one.Id];
+        // A NEW video download: check first that the original file will play offline here (codecs / container).
+        if (!prev && one.MediaType !== 'Audio' && one.Type !== 'Audio') {
+          let full = one;
+          if (!full.MediaSources?.length) full = { ...one, ...(await api.getItem(one.Id).catch(() => one)) };
+          const source = full.MediaSources?.[0];
+          const report = await analyzeCompatAsync(source);
+          // Mirror ONLINE playback: if this device does not direct-play the file online (Jellyfin converts it while
+          // streaming), the original will not play offline either -> same prompt, plan = repackage/convert once.
+          const mirror = onlineDirectPlay(source);
+          const last = lastOnlineMethod(one.Id);
+          if (report.verdict === 'ok' && source && (mirror?.direct === false || (last && last.method === 'Transcode'))) {
+            report.verdict = 'container';
+            report.reasons.push(
+              last && last.method === 'Transcode'
+                ? `When you played it online, Jellyfin converted it (${last.reasons ?? 'transcode'}): the original file is not what this device plays.`
+                : mirror!.text,
+            );
+            report.plan = planFor(source, true, true);
+          }
+          if (report.verdict !== 'ok' && report.verdict !== 'unknown') {
+            setPrompt({ item: full, report });
+            return;
+          }
+        }
+        await downloadItem(one);
       } else {
         await downloadMany(items.filter((t) => !isDone(records[t.Id])));
       }
@@ -78,6 +122,7 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
   const shownError = message ?? (!active && !allDone ? error : undefined);
   return (
     <>
+      {prompt ? <CompatPrompt prompt={prompt} onClose={() => setPrompt(null)} onPick={(v) => void start(prompt.item, v)} /> : null}
       <GlassButton
         icon={allDone ? <TrashIcon width={18} height={18} /> : <DownloadIcon width={18} height={18} />}
         onClick={() => void onClick()}
@@ -94,6 +139,56 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
         </span>
       ) : null}
     </>
+  );
+}
+
+const formatBytes = (n: number) => (n >= 1e9 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`);
+
+function CompatPrompt({
+  prompt,
+  onClose,
+  onPick,
+}: {
+  prompt: { item: BaseItemDto; report: CompatReport };
+  onClose: () => void;
+  onPick: (variant: DownloadVariant) => void;
+}) {
+  const { item, report } = prompt;
+  const plan = report.plan;
+  const size = item.MediaSources?.[0]?.Size ?? 0;
+  const title = report.verdict === 'no-audio' ? 'No sound when offline' : report.verdict === 'no-video' ? 'No picture when offline' : 'Will not play offline';
+  return (
+    <GlassSheet open onClose={onClose} title={title} aria-label="Offline playback warning" className="dl-compat">
+      <p className="dl-compat__lead">
+        <strong>{item.Name}</strong> is {report.summary}. Downloaded as is, it will not play properly on this device:
+      </p>
+      <ul className="dl-compat__reasons">
+        {report.reasons.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      {plan ? (
+        <div className="dl-compat__choice">
+          <GlassButton variant="primary" onClick={() => onPick('compatible')}>
+            {plan.heavy ? 'Download compatible copy (slow: server re-encodes)' : 'Download compatible copy (recommended)'}
+          </GlassButton>
+          <p className="dl-compat__note">
+            {plan.what} {plan.estimatedBytes ? `About ${formatBytes(plan.estimatedBytes)}. ` : ''}It downloads over one connection and restarts from
+            the beginning if interrupted.
+          </p>
+        </div>
+      ) : null}
+      <div className="dl-compat__choice">
+        <GlassButton onClick={() => onPick('original')}>Download original anyway{size ? ` (${formatBytes(size)})` : ''}</GlassButton>
+        <p className="dl-compat__note">Keeps the exact file. Plays offline only where these formats are supported; online playback still works.</p>
+      </div>
+      {report.notes.length ? <p className="dl-compat__note jg-muted">{report.notes.join(' ')}</p> : null}
+      <div className="dl-compat__cancel">
+        <GlassButton size="sm" onClick={onClose}>
+          Cancel
+        </GlassButton>
+      </div>
+    </GlassSheet>
   );
 }
 
