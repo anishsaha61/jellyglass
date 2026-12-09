@@ -7,7 +7,9 @@ step by step: the file's format and whether this browser can decode it, whether 
 the file, a 3-second play and a seek (once from the local file, once through the service worker), with the browser's
 exact error if one fails. **Copy report** includes it, plus a line per download (format verdict, stored-data check, last
 playback attempt). The same facts are under **Downloads > (video) > Details**, with **Verify download**, **Repair
-download** and **Replace with compatible copy**.
+download** and **Replace with compatible copy**. The test also reports whether this browser can switch the audio tracks
+inside a file, lists the stored extra audio tracks / subtitles and plays one stored audio track for 3 s in sync with
+the video (drift measured): see "Other audio tracks and subtitles offline" below.
 
 The causes, most important first:
 
@@ -63,6 +65,68 @@ slow, so keep the screen on. (Saving Jellyfin's HLS fMP4 segments one by one wou
 
 Downloads that do not need it (e.g. H.264 + AAC in MP4/MKV) start directly, as before. Online, a downloaded file whose
 format does not play on this device is streamed from the server instead (the server converts it).
+
+## Other audio tracks and subtitles offline ("sidecars")
+
+**Why switching audio did nothing offline.** A downloaded film is played by a plain `<video>` from local storage.
+Chrome plays exactly ONE audio track of the file and gives the page no way to pick another:
+`HTMLMediaElement.audioTracks` is only exposed with the experimental "AudioVideoTracks" Blink feature
+(`runtime_enabled_features.json5`, status "experimental": off by default on desktop AND Android). Which track plays is
+decided by Chromium's demuxer (`media/filters/ffmpeg_demuxer.cc`): the FIRST supported audio stream in file order (in
+MP4 the first "enabled" one) - not the stream flagged default in an MKV, and not Jellyfin's DefaultAudioStreamIndex.
+Measured in the sandbox (Chrome 158 headless, 3-track MP4/MKV with 440/880/1320 Hz tones, WebAudio analyser): no
+`audioTracks`; an MKV whose 2nd track carries the default flag still plays the 1st; and before this change picking
+"Hindi" offline re-opened the same file, kept playing the 440 Hz track and the sheet ticked Hindi anyway. Online the
+server sends a new stream with the chosen `AudioStreamIndex`, which is why it works there. Embedded subtitles of an
+MKV/MP4 are not exposed by Chrome either; before this change the subtitle button was simply disabled offline.
+
+**What the app does now.** The video file stays exactly as downloaded. Other audio tracks (and text subtitles) can be
+kept as small separate files next to it:
+
+- **When downloading** a video with several audio tracks or text subtitles, a sheet lists them: the track inside the file
+  (always offline), the others with language, codec, channels and estimated size. Tracks in languages you kept before
+  (or your Jellyfin audio/subtitle language preference) are pre-ticked, otherwise none.
+- **Later, for a completed download:** Downloads > (video) > Details > **Audio & subtitles offline** lists every track
+  with its state and has **Add audio tracks** (online): only the chosen tracks are fetched, never the video again. Each
+  stored track can be deleted there. In the player (online, playing the download) a missing track has a **Download**
+  button in the Audio / Subtitles sheet.
+- **In the player, offline**, the Audio sheet lists ALL tracks: "Playing", "Available offline · in the video file",
+  "Available offline · downloaded track", or greyed "Not downloaded — add it while online". A switch never silently does
+  nothing: if a stored track cannot be opened, a message says why and the current track keeps playing. Online, a track
+  that is not stored is streamed from the server (as before downloading). The choice is remembered per film.
+- Subtitles: text subtitles (SRT/ASS/WebVTT...) are kept as WebVTT and shown offline; image subtitles (PGS, VobSub)
+  can only be burned in by the server and are listed as "need the server".
+
+**How a sidecar audio track is made (Jellyfin request).** Jellyfin ignores `AudioStreamIndex` on audio requests
+(`/Audio/{id}/stream`: `EncodingHelper` picks the audio stream with `GetMediaStream(streams, null, Audio)` and
+`GetProgressiveAudioFullCommandLine` has no `-map`), so the app asks for a VIDEO stream of the item with that audio
+track, `/Videos/{id}/stream.mp4?Static=false&Container=mp4&Context=Streaming&AudioStreamIndex=N&VideoCodec=h264&
+AllowVideoStreamCopy=false&MaxWidth=160&MaxHeight=90&MaxFramerate=1&VideoBitRate=24000&...`: `GetMapArgs` maps
+`-map 0:v -map 0:N`, the picture is made tiny, and `Context=Streaming` makes Jellyfin write fragmented MP4
+(`-movflags frag_keyframe+empty_moov+delay_moov`) which is safe to read while it grows. The audio is copied when this
+browser plays it from MP4 and it is <= 384 kbit/s (AAC, MP3, Opus, FLAC), otherwise converted to **AAC stereo 128
+kbit/s** (5.1/7.1 are downmixed by Jellyfin; AC3/E-AC3/DTS/TrueHD are always converted). While it downloads, the app
+removes the picture track from the fragmented MP4 (`src/offline/mp4AudioOnly.ts`): Chrome's `<audio>` decodes a picture
+track too, and the 1 frame/s track (one keyframe every few minutes) made it fail after a seek ("PIPELINE_ERROR_DECODE:
+Failed to send video packet") in the sandbox. A stream it does not understand is stored unchanged. Size: about 1 MB per
+minute (AAC 128 kbit/s); the server still has to DECODE the whole video once (fast for H.264, slower for 4K HEVC
+without hardware decoding). A transcode has no Content-Length and no Range: one connection, progress is estimated, an
+interruption restarts that track from the beginning (3 attempts; going offline puts it back in the queue). Tracks
+download one at a time, after the video. Each is checked when done: its duration must match the film.
+
+**How it plays.** The `<video>` keeps playing the picture (its own audio muted); a hidden `<audio>` plays the stored
+track from a Blob URL and follows the video: play, pause, seek, rate, buffering, end, back from background. Every
+250 ms the difference is measured; above 300 ms the audio jumps to the video time, between 40 and 300 ms its rate is
+nudged by up to 3 % until it is back. Volume and mute act on the audible element. Measured in the sandbox (headless
+Chrome, mock server): drift max 53 ms over 81 s including pause, 4 seeks, 1.5x and 0.75x (mean 3-37 ms per phase), and
+the audible test tone matched the VIDEO time (a tone whose pitch changes every second) after every action. Jellyfin's
+output starts at 0 like the film; a different start time could be set per track (`offsetSec`, 0 today).
+Not verified on a real phone: Android Chrome may pause a muted background video (screen off) - the audio then pauses
+with it; a second media element costs some battery (no picture is decoded for it).
+
+**Storage.** Sidecars live in IndexedDB (`tracks` store, parts of <= 8 MiB), count in the download's size and the
+storage meter, and are deleted with the download. Downloads of older builds keep working unchanged (the database
+upgrade only adds the store) and can get tracks added later.
 
 ## What the downloader does
 

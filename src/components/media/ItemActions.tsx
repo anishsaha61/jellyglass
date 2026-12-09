@@ -15,7 +15,9 @@ import {
   useDownloadStore,
   type DownloadRecord,
   type DownloadVariant,
+  type SidecarInfo,
 } from '@/offline/downloads';
+import { TrackPicker, hasOfflineTrackChoice } from '@/offline/TrackPicker';
 import { analyzeCompatAsync, planFor, type CompatReport } from '@/offline/compat';
 import { lastOnlineMethod, onlineDirectPlay } from '@/offline/onlineMirror';
 import { CheckIcon, HeartIcon, TrashIcon } from './icons';
@@ -32,6 +34,8 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
   const [message, setMessage] = useState<string | null>(null);
   /** Download-time warning: the original file will not (fully) play offline on this device. */
   const [prompt, setPrompt] = useState<{ item: BaseItemDto; report: CompatReport } | null>(null);
+  /** Download-time choice of extra audio tracks / subtitles to keep offline (multi-track videos). */
+  const [picker, setPicker] = useState<{ item: BaseItemDto; variant: DownloadVariant } | null>(null);
   const api = useApi();
 
   const recs = items.map((t) => records[t.Id]);
@@ -47,11 +51,12 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
 
   if (!items.length) return null;
 
-  const start = async (item: BaseItemDto, variant: DownloadVariant) => {
+  const start = async (item: BaseItemDto, variant: DownloadVariant, sidecars?: SidecarInfo[]) => {
     setPrompt(null);
+    setPicker(null);
     setBusy(true);
     try {
-      await downloadItem(item, { variant });
+      await downloadItem(item, { variant, ...(sidecars?.length ? { sidecars } : {}) });
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') setMessage(err instanceof Error ? err.message : 'Download failed');
     } finally {
@@ -95,6 +100,11 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
             setPrompt({ item: full, report });
             return;
           }
+          // Several audio tracks / text subtitles: choose what to keep offline (the browser plays only one embedded track).
+          if (hasOfflineTrackChoice(full)) {
+            setPicker({ item: full, variant: 'original' });
+            return;
+          }
         }
         await downloadItem(one);
       } else {
@@ -122,7 +132,28 @@ function DownloadButton({ targets }: { targets: BaseItemDto[] }) {
   const shownError = message ?? (!active && !allDone ? error : undefined);
   return (
     <>
-      {prompt ? <CompatPrompt prompt={prompt} onClose={() => setPrompt(null)} onPick={(v) => void start(prompt.item, v)} /> : null}
+      {prompt ? (
+        <CompatPrompt
+          prompt={prompt}
+          onClose={() => setPrompt(null)}
+          onPick={(v) => {
+            if (hasOfflineTrackChoice(prompt.item)) {
+              setPrompt(null);
+              setPicker({ item: prompt.item, variant: v });
+            } else void start(prompt.item, v);
+          }}
+        />
+      ) : null}
+      {picker ? (
+        <TrackPicker
+          item={picker.item}
+          mode="download"
+          variant={picker.variant}
+          videoBytes={picker.variant === 'compatible' ? undefined : picker.item.MediaSources?.[0]?.Size}
+          onClose={() => setPicker(null)}
+          onConfirm={(sidecars) => void start(picker.item, picker.variant, sidecars)}
+        />
+      ) : null}
       <GlassButton
         icon={allDone ? <TrashIcon width={18} height={18} /> : <DownloadIcon width={18} height={18} />}
         onClick={() => void onClick()}

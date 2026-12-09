@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import '@/styles/glass/tokens.css';
 import '@/styles/global.css';
 import '@/store/auth'; // initializes the API singleton from persisted session
+import '@/offline/sidecars'; // offline sidecar tracks: resumes queued extra audio / subtitle downloads
 import App from './App';
 import { registerServiceWorker } from '@/pwa/register';
 import { PwaPrompts } from '@/pwa/InstallBanner';

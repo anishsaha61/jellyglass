@@ -731,6 +731,100 @@
 .vp-sheet__empty {
   color: var(--jg-text-secondary);
 }
+/* Track states (offline audio / subtitles): a row may carry a secondary action and be non-selectable. */
+.vp-sheet__row {
+  display: flex;
+  align-items: center;
+  gap: var(--jg-space-1);
+}
+.vp-sheet__row > .vp-sheet__option {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vp-sheet__name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.vp-sheet__badge {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: var(--jg-accent);
+  background: color-mix(in srgb, var(--jg-accent) 16%, transparent);
+}
+.vp-sheet__option.is-disabled {
+  cursor: default;
+  color: var(--jg-text-tertiary);
+}
+.vp-sheet__option.is-disabled:hover {
+  background: transparent;
+}
+.vp-sheet__action {
+  flex: none;
+  min-height: 36px;
+  padding: 0 var(--jg-space-3);
+  border: 1px solid var(--jg-glass-border, rgba(255, 255, 255, 0.2));
+  border-radius: 999px;
+  background: var(--jg-glass-bg);
+  color: var(--jg-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vp-sheet__action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Toast for track switching problems (never a silent no-op). */
+.vp__toast {
+  position: absolute;
+  left: 50%;
+  /* Under the title bar: clear of the centre transport and the bottom bar in both orientations. */
+  top: calc(var(--jg-safe-top, 0px) + 80px);
+  transform: translateX(-50%);
+  z-index: 30;
+  /* max-content: with left 50% the auto width would be capped at half the player. */
+  width: max-content;
+  max-width: min(92vw, 520px);
+  padding: 10px 14px;
+  border-radius: var(--jg-radius-md, 14px);
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--jg-text);
+  display: flex;
+  gap: var(--jg-space-2);
+  align-items: flex-start;
+  animation: vp-toast-in 160ms ease-out;
+}
+.vp__toast--error {
+  border: 1px solid color-mix(in srgb, #ff6b6b 55%, transparent);
+}
+.vp__toast button {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--jg-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+@keyframes vp-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+.vp__sidecar {
+  display: none;
+}
 
 /* ---------- responsive ---------- */
 @media (max-width: 600px) {

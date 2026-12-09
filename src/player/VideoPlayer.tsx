@@ -13,6 +13,7 @@ import { qk } from '@/lib/queryClient';
 import { formatTicksClock, ticksToSeconds } from '@/lib/time';
 import { useApi } from '@/store/auth';
 import { useDownloadRecord, useDownloadStore } from '@/offline/downloads';
+import { addSidecars, buildSidecars, rememberedChoice, retrySidecar, trackOptions, type TrackOption } from '@/offline/sidecars';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import {
   AirPlayGlyph,
@@ -37,6 +38,7 @@ import { SeekBar } from './controls/SeekBar';
 import { useTrickplay } from './controls/trickplay';
 import { UpNext } from './controls/UpNext';
 import { useVideoState } from './controls/useVideoState';
+import { useAudioOutput } from './controls/useAudioOutput';
 import { usePresentation } from './presentation';
 import {
   QUALITY_OPTIONS_MBPS,
@@ -100,10 +102,16 @@ function PlayerLoader({ itemId }: { itemId: string }) {
   });
   const offlineItem = isPlayableLocalCopy(record) ? record?.item : undefined;
 
+  // Once the player runs it stays mounted: the network coming back (query refetching) must not restart the film.
+  const shownRef = useRef<BaseItemDto | null>(null);
   const ready = query.data && (query.isFetchedAfterMount || query.isError);
-  if (ready && query.data) return <PlayerCore item={query.data} />;
   // Offline or server unreachable: prefer cached item data (fresher UserData), else the snapshot saved with the download.
-  if ((!online || query.isError) && (query.data ?? offlineItem)) return <PlayerCore item={(query.data ?? offlineItem) as BaseItemDto} />;
+  const coreItem =
+    ready && query.data ? query.data : (!online || query.isError) && (query.data ?? offlineItem) ? ((query.data ?? offlineItem) as BaseItemDto) : shownRef.current;
+  if (coreItem) {
+    shownRef.current = coreItem;
+    return <PlayerCore item={coreItem} />;
+  }
   const waitingForDownloads = (!online || query.isError) && !downloadsReady;
 
   return (
@@ -135,6 +143,22 @@ function PlayerLoader({ itemId }: { itemId: string }) {
   );
 }
 
+/** Short message about a track switch (why it failed / what plays instead). Disappears after a few seconds. */
+function Toast({ notice, onClose }: { notice: { text: string; kind: 'info' | 'error' }; onClose: () => void }) {
+  useEffect(() => {
+    const t = window.setTimeout(onClose, notice.kind === 'error' ? 7000 : 5000);
+    return () => window.clearTimeout(t);
+  }, [notice, onClose]);
+  return (
+    <div className={cx('vp__toast glass-float glass-float--dark', notice.kind === 'error' && 'vp__toast--error')} role={notice.kind === 'error' ? 'alert' : 'status'}>
+      <span>{notice.text}</span>
+      <button type="button" onClick={onClose} aria-label="Dismiss">
+        OK
+      </button>
+    </div>
+  );
+}
+
 function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   return t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName);
@@ -147,15 +171,23 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLTrackElement>(null);
+  /** Hidden <audio> for a downloaded sidecar audio track (offline track switching, see sidecarSync.ts). */
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const record = useDownloadRecord(item.Id);
 
   // Initial selections are computed once per mount (the item query may refetch later).
   const [init] = useState(() => {
     const mediaSourceId = params.get('mediaSourceId') ?? undefined;
     const src = item.MediaSources?.find((s) => s.Id === mediaSourceId) ?? item.MediaSources?.[0];
+    // A downloaded item resumes with the track the user picked last time it played (offline sidecar or not).
+    const downloaded = useDownloadStore.getState().records[item.Id]?.status === 'done';
+    const remembered = downloaded ? rememberedChoice(item.Id) : {};
+    const audioParam = parseIndexParam(params.get('audio')) ?? remembered.audio;
+    const subParam = parseIndexParam(params.get('sub')) ?? remembered.sub;
     return {
       startTicks: computeStartTicks(params.get('t'), item.UserData, item.RunTimeTicks),
-      audio: initialAudioIndex(parseIndexParam(params.get('audio')), src),
-      sub: initialSubtitleIndex(parseIndexParam(params.get('sub')), src),
+      audio: initialAudioIndex(audioParam, src),
+      sub: initialSubtitleIndex(subParam, src),
       fallbackSource: src,
       mediaSourceId,
     };
@@ -170,8 +202,11 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
     initialSubtitleIndex: init.sub,
     mediaSourceId: init.mediaSourceId,
     fallbackSource: init.fallbackSource,
+    audioRef,
   });
   const vs = useVideoState(videoRef, ticksToSeconds(item.RunTimeTicks));
+  // Volume / mute act on whatever is audible: the <video>, or the sidecar <audio> while the video is muted for it.
+  const output = useAudioOutput(videoRef, audioRef, session.sidecarAudio);
   const pres = usePresentation(containerRef, videoRef);
   const online = useOnlineStatus();
   // Trickplay and episode lookups need the server: skip them offline and when playing the local copy.
@@ -290,17 +325,8 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
     [seekTo, showFlash],
   );
 
-  const setVolume = useCallback((vol: number) => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.volume = Math.min(1, Math.max(0, vol));
-    if (v.volume > 0) v.muted = false;
-  }, []);
-
-  const toggleMute = useCallback(() => {
-    const v = videoRef.current;
-    if (v) v.muted = !v.muted;
-  }, []);
+  const setVolume = output.setVolume;
+  const toggleMute = output.toggleMute;
 
   const setRate = useCallback(
     (r: number) => {
@@ -384,18 +410,18 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
           skip(SKIP_SECONDS);
           break;
         case 'ArrowUp': {
-          const v = videoRef.current;
-          if (v) {
-            setVolume(v.volume + 0.1);
-            showFlash(`Volume ${Math.round(Math.min(1, v.volume) * 100)}%`);
+          const el = output.element();
+          if (el) {
+            setVolume(el.volume + 0.1);
+            showFlash(`Volume ${Math.round(Math.min(1, el.volume) * 100)}%`);
           }
           break;
         }
         case 'ArrowDown': {
-          const v = videoRef.current;
-          if (v) {
-            setVolume(v.volume - 0.1);
-            showFlash(`Volume ${Math.round(Math.max(0, v.volume) * 100)}%`);
+          const el = output.element();
+          if (el) {
+            setVolume(el.volume - 0.1);
+            showFlash(`Volume ${Math.round(Math.max(0, el.volume) * 100)}%`);
           }
           break;
         }
@@ -427,7 +453,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menu, togglePlay, skip, setVolume, toggleMute, cycleSubtitles, stepRate, pres, poke, showFlash]);
+  }, [menu, togglePlay, skip, setVolume, toggleMute, cycleSubtitles, stepRate, pres, poke, showFlash, output]);
 
   // ----- tap / click surface ---------------------------------------------------------------
   const lastTap = useRef<{ t: number; zone: 'left' | 'center' | 'right'; skipped: boolean } | null>(null);
@@ -487,21 +513,81 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
   const methodLabel =
     session.method === 'DirectPlay' ? 'Direct play' : session.method === 'DirectStream' ? 'Direct stream' : session.method === 'Transcode' ? 'Transcoding' : '';
 
-  const subtitleOptions: Array<SheetOption<number>> = [
-    { value: -1, label: 'Off' },
-    ...subs.map((s) => ({
-      value: s.Index,
-      label: streamLabel(s),
-      detail: [s.IsExternal ? 'External' : 'Embedded', subtitleDelivery(s) === 'burn' ? 'burned in (transcodes)' : null, s.IsForced ? 'forced' : null]
-        .filter(Boolean)
-        .join(' · '),
-    })),
-  ];
-  const audioOptions: Array<SheetOption<number | undefined>> = audios.map((s) => ({
-    value: s.Index,
-    label: streamLabel(s),
-    detail: s.Channels ? `${s.Channels} ch` : undefined,
-  }));
+  // ----- offline track states (playing the download: what is in the file / downloaded / missing) -----------------
+  const offlineTracks = useMemo(() => {
+    if (!session.offline || !record) return null;
+    const t = trackOptions(record.item, { variant: record.variant, embeddedAudioIndex: session.embeddedAudioIndex ?? record.embeddedAudioIndex, sidecars: record.sidecars });
+    // Safari (audioTracks): every embedded track of the original file is switchable in place.
+    if (session.canSwitchEmbedded && record.variant !== 'compatible') t.audio = t.audio.map((o) => (o.state === 'missing' ? { ...o, state: 'embedded', note: 'In the video file' } : o));
+    return t;
+  }, [session.offline, session.embeddedAudioIndex, session.canSwitchEmbedded, record]);
+  const serverOnline = online && navigator.onLine !== false;
+  const addTrack = useCallback(
+    (o: TrackOption) => {
+      if (!record) return;
+      if (o.state === 'error') void retrySidecar(item.Id, o.sidecar!.key);
+      else void addSidecars(item.Id, buildSidecars(record.item, [{ kind: o.kind, index: o.index }]));
+    },
+    [record, item.Id],
+  );
+  const trackDetail = (o: TrackOption, extra?: string): Pick<SheetOption<number>, 'detail' | 'disabled' | 'action'> => {
+    const pct = o.sidecar && o.sidecar.estimatedBytes ? Math.round(Math.min(0.99, (o.sidecar.size || 0) / o.sidecar.estimatedBytes) * 100) : null;
+    const extraText = extra ? ` · ${extra}` : '';
+    switch (o.state) {
+      case 'embedded':
+        return { detail: `Available offline · in the video file${extraText}` };
+      case 'done':
+        return { detail: `Available offline · downloaded track${extraText}` };
+      case 'queued':
+      case 'downloading':
+        return serverOnline
+          ? { detail: `Downloading${o.state === 'downloading' && pct !== null ? ` ${pct}%` : ''} · plays from the server for now${extraText}` }
+          : { detail: `Not downloaded yet (download paused while offline)${extraText}`, disabled: true };
+      case 'error':
+        return serverOnline
+          ? { detail: `Download failed${o.sidecar?.error ? `: ${o.sidecar.error}` : ''} · plays from the server`, action: { label: 'Retry', onClick: () => addTrack(o) } }
+          : { detail: `Download failed${o.sidecar?.error ? `: ${o.sidecar.error}` : ''}. Retry while online.`, disabled: true };
+      case 'unsupported':
+        return serverOnline ? { detail: 'Image subtitles · burned in by the server (streams)' } : { detail: 'Image subtitles: need the server, not available offline', disabled: true };
+      default:
+        return serverOnline
+          ? { detail: `Not downloaded · plays from the server${extraText}`, action: { label: 'Download', onClick: () => addTrack(o) } }
+          : { detail: `Not downloaded — add it while online${extraText}`, disabled: true };
+    }
+  };
+
+  const subtitleOptions: Array<SheetOption<number>> = offlineTracks
+    ? [
+        { value: -1, label: 'Off' },
+        ...offlineTracks.subtitles.map((o) => ({
+          value: o.index,
+          label: o.label,
+          badge: session.subtitleIndex === o.index ? 'Showing' : undefined,
+          ...trackDetail(o),
+        })),
+      ]
+    : [
+        { value: -1, label: 'Off' },
+        ...subs.map((s) => ({
+          value: s.Index,
+          label: streamLabel(s),
+          detail: [s.IsExternal ? 'External' : 'Embedded', subtitleDelivery(s) === 'burn' ? 'burned in (transcodes)' : null, s.IsForced ? 'forced' : null]
+            .filter(Boolean)
+            .join(' · '),
+        })),
+      ];
+  const audioOptions: Array<SheetOption<number | undefined>> = offlineTracks
+    ? offlineTracks.audio.map((o) => ({
+        value: o.index,
+        label: o.label,
+        badge: session.audioIndex === o.index ? 'Playing' : undefined,
+        ...trackDetail(o, o.state === 'embedded' && record?.variant === 'compatible' ? 'converted copy' : o.channels ? `${o.channels} ch` : undefined),
+      }))
+    : audios.map((s) => ({
+        value: s.Index,
+        label: streamLabel(s),
+        detail: s.Channels ? `${s.Channels} ch` : undefined,
+      }));
   const sourceMbps = session.source?.Bitrate ? session.source.Bitrate / 1_000_000 : null;
   const qualityOptions: Array<SheetOption<number | null>> = QUALITY_OPTIONS_MBPS.filter(
     (m) => m === null || sourceMbps === null || m <= sourceMbps * 1.2,
@@ -549,6 +635,8 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
           />
         ) : null}
       </video>
+      {/* Sidecar audio track (downloaded separately): plays in sync with the muted <video>. */}
+      <audio ref={audioRef} className="vp__sidecar" preload="auto" aria-hidden="true" />
 
       <div className="vp__surface" onPointerUp={onSurfacePointerUp} aria-hidden="true" />
 
@@ -590,6 +678,8 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
         </div>
       ) : null}
 
+      {session.notice ? <Toast key={session.notice.id} notice={session.notice} onClose={session.dismissNotice} /> : null}
+
       {/* Center transport */}
       {session.phase === 'ready' && !busy ? (
         <GlassFloat dark active={showControls} className="vp__center">
@@ -628,8 +718,8 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
             </PlayerButton>
             {finePointer ? (
               <div className="vp__volume">
-                <PlayerButton className="vp__iconbtn" aria-label={vs.muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
-                  {vs.muted || vs.volume === 0 ? <MuteGlyph /> : <VolumeGlyph />}
+                <PlayerButton className="vp__iconbtn" aria-label={output.muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+                  {output.muted || output.volume === 0 ? <MuteGlyph /> : <VolumeGlyph />}
                 </PlayerButton>
                 <GlassSlider
                   className="vp__volume-slider"
@@ -637,7 +727,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
                   min={0}
                   max={100}
                   step={1}
-                  value={vs.muted ? 0 : Math.round(vs.volume * 100)}
+                  value={output.muted ? 0 : Math.round(output.volume * 100)}
                   onChange={(val) => setVolume(val / 100)}
                 />
               </div>

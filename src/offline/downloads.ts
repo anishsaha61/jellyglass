@@ -28,6 +28,8 @@
 //   before it is marked done; a failed check is an error (ranged downloads keep their good segments: Retry refetches the rest).
 // - Playback (./playback.ts) hands the assembled Blob to <video> WITHOUT copying it. Nothing here deletes a completed
 //   download unless the user asks.
+// - Sidecars (./sidecars.ts): extra audio tracks / text subtitles of a video download, stored in the `tracks` store and
+//   listed in `record.sidecars`. They are counted in the stored size, and removing the download removes them.
 import { create } from 'zustand';
 import { api } from '@/api/jellyfin';
 import type { BaseItemDto, MediaSourceInfo } from '@/api/types';
@@ -37,6 +39,7 @@ import {
   dbDeletePartials,
   dbDeleteSegment,
   dbDeleteSegments,
+  dbDeleteTracks,
   dbGet,
   dbGetAll,
   dbGetPartials,
@@ -50,7 +53,7 @@ import {
   type ImageRow,
 } from './db';
 import { configureKeepAlive, updateKeepAlive } from './keepAlive';
-import { analyzeCompat, normalizeContainer, type CompatVerdict } from './compat';
+import { analyzeCompat, normalizeContainer, playingAudioIndex, type CompatVerdict } from './compat';
 import { verifyStoredMedia, type SegmentLayout, type VerifyResult } from './integrity';
 import { lifecycleCounters, lifecycleLog } from './lifecycleLog';
 
@@ -132,6 +135,57 @@ export interface DownloadRecord {
   connections?: number;
   /** Live (memory only): truthful engine instrumentation for the current / last run (Downloads > details, Diagnostics). */
   stats?: DownloadStats;
+  /**
+   * Jellyfin stream index of the audio track a plain <video> plays from the stored file (the only embedded track the
+   * browser can play: see compat.playingAudioIndex). Set at completion; older records compute it from `item`.
+   */
+  embeddedAudioIndex?: number;
+  /** Extra audio tracks / subtitles kept as separate small files next to the video (./sidecars.ts). */
+  sidecars?: SidecarInfo[];
+}
+
+export type SidecarKind = 'audio' | 'subtitle';
+export type SidecarStatus = 'queued' | 'downloading' | 'done' | 'error';
+
+/** One sidecar file of a video download: an extra audio track (audio-only stream from Jellyfin) or a WebVTT subtitle. */
+export interface SidecarInfo {
+  /** 'a{streamIndex}' / 's{streamIndex}': key in the `tracks` store. */
+  key: string;
+  kind: SidecarKind;
+  /** Jellyfin stream index in the item's (original) media source. */
+  streamIndex: number;
+  status: SidecarStatus;
+  /** Bytes stored (done) or received so far. */
+  size: number;
+  estimatedBytes?: number;
+  /** Live (not persisted while downloading): 0..1 (estimated for a transcode). */
+  progress?: number;
+  error?: string;
+  /** Number of stored parts (done). */
+  parts?: number;
+  mime: string;
+  /** Output codec / channels of the stored file (e.g. 'aac', 2). */
+  codec?: string;
+  channels?: number;
+  /** What the server does for it (one line for Details). */
+  what?: string;
+  label: string;
+  language?: string;
+  /** Measured duration of the stored audio (s), for the completeness check. */
+  durationSec?: number;
+  /** Seconds to add to the video time to get the sidecar time (start-time difference; 0 for Jellyfin's output). */
+  offsetSec?: number;
+  mediaSourceId?: string;
+  addedAt: string;
+  /** Failed attempts of the current request (restarted from the beginning each time). */
+  attempts?: number;
+  /** Audio: the picture track Jellyfin adds was removed while downloading (false = stored as the server sent it). */
+  audioOnly?: boolean;
+}
+
+/** Bytes a download occupies: the file plus its sidecars. */
+export function storedSizeOf(rec: Pick<DownloadRecord, 'size' | 'sidecars'>): number {
+  return rec.size + (rec.sidecars ?? []).reduce((n, s) => n + (s.status === 'done' || s.status === 'downloading' ? s.size : 0), 0);
 }
 
 export type DownloadVariant = 'original' | 'compatible';
@@ -213,6 +267,8 @@ export interface DownloadOptions {
   signal?: AbortSignal;
   /** Default: the variant of an existing (paused / failed) record, else 'original'. */
   variant?: DownloadVariant;
+  /** Sidecars to fetch once the file is done (chosen in the download-time track picker; see ./sidecars.ts). */
+  sidecars?: SidecarInfo[];
 }
 
 export interface StorageEstimateInfo {
@@ -670,6 +726,7 @@ export async function downloadItem(item: BaseItemDto, opts: DownloadOptions = {}
     item,
     kind,
     variant,
+    ...(opts.sidecars ? { sidecars: opts.sidecars } : {}),
     status: 'queued',
     progress: resumable ? existing.progress ?? 0 : 0,
     size: resumable ? existing.size : 0,
@@ -988,6 +1045,9 @@ async function runJob(job: Job): Promise<DownloadRecord> {
       compat: o.compat,
       verify,
       ...(o.variant === 'compatible' ? { estimatedBytes: estimated || undefined } : {}),
+      embeddedAudioIndex: o.kind === 'video' ? playingAudioIndex(o.item.MediaSources?.[0], o.variant) : undefined,
+      // Sidecars chosen when the download started are fetched now that the file is complete (./sidecars.ts).
+      sidecars: useDownloadStore.getState().records[id]?.sidecars,
     };
     await dbPut('downloads', record);
     patchRecord(id, { ...record, speed: undefined, connections: undefined, stats: { ...stats } });
@@ -1935,7 +1995,8 @@ export async function removeDownload(itemId: string): Promise<void> {
   } catch {
     /* ignore */
   }
-  await Promise.allSettled([dbDelete('downloads', itemId), dbDelete('images', itemId), dbDeleteSegments(itemId)]);
+  sidecarAbort?.(itemId);
+  await Promise.allSettled([dbDelete('downloads', itemId), dbDelete('images', itemId), dbDeleteSegments(itemId), dbDeleteTracks(itemId)]);
   dropRecord(itemId);
   lastStats.delete(itemId);
   void useDownloadStore.getState().refreshStorage();
@@ -2073,6 +2134,35 @@ export async function updateDoneRecord(itemId: string, patch: Pick<Partial<Downl
 }
 
 /**
+ * Replace the sidecar list of a record (any status: a download in progress carries the tracks chosen for it).
+ * `persist` false = live UI update only (progress). Returns false when the record no longer exists (removed).
+ */
+export async function setSidecars(itemId: string, update: (prev: SidecarInfo[]) => SidecarInfo[], persist = true): Promise<boolean> {
+  const rec = useDownloadStore.getState().records[itemId];
+  if (!rec) return false;
+  patchRecord(itemId, { sidecars: update(rec.sidecars ?? []) });
+  if (persist) {
+    const live = useDownloadStore.getState().records[itemId];
+    if (!live) return false;
+    const row: DownloadRecord = { ...live, sidecars: live.sidecars?.map(({ progress: _p, ...rest }) => rest) };
+    delete row.speed;
+    delete row.connections;
+    delete row.stats;
+    // A running download persists its own row; a done one is written here.
+    if (live.status === 'done' || live.status === 'paused' || live.status === 'error' || live.status === 'queued' || live.status === 'downloading') {
+      await dbPut('downloads', row).catch(() => undefined);
+    }
+  }
+  return true;
+}
+
+/** Hook for ./sidecars.ts: stop a running sidecar download of an item that is being removed. */
+let sidecarAbort: ((itemId: string) => void) | null = null;
+export function onRemoveAbortSidecars(fn: (itemId: string) => void): void {
+  sidecarAbort = fn;
+}
+
+/**
  * Repair a completed download whose check failed: drop the damaged segments and resume it, so only the missing /
  * damaged parts are fetched again (ranged downloads only; others must be downloaded again). User action only.
  */
@@ -2143,7 +2233,7 @@ export async function getStorageEstimate(): Promise<StorageEstimateInfo> {
   }
   const downloadsBytes = Object.values(useDownloadStore.getState().records)
     .filter((r) => r.status === 'done')
-    .reduce((sum, r) => sum + r.size, 0);
+    .reduce((sum, r) => sum + storedSizeOf(r), 0);
   return { usage, quota, persisted, downloadsBytes };
 }
 

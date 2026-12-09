@@ -67,3 +67,37 @@
 .dl-file__result { color: var(--jg-text); font-weight: 600; }
 .dl-details__bad { color: var(--jg-warning, #ffb454); }
 .dl-row__warn { color: var(--jg-warning, #ffb454); }
+
+/* Offline audio & subtitle tracks picker (./TrackPicker.tsx) and the track list in Downloads > Details */
+.dl-tracks {
+  display: flex;
+  flex-direction: column;
+  max-height: min(86dvh, 720px, calc(100dvh - var(--jg-safe-top) - 16px));
+  overflow: hidden;
+}
+.dl-tracks .glass-sheet__header { flex: none; }
+.dl-tracks__scroll { overflow-y: auto; min-height: 0; }
+.dl-tracks__lead { margin: 0 0 var(--jg-space-2); font-size: 14px; line-height: 1.45; color: var(--jg-text-secondary); }
+.dl-tracks__h { margin: var(--jg-space-3) 0 var(--jg-space-1); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--jg-text-tertiary); }
+.dl-tracks__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.dl-tracks__row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-radius: var(--jg-radius-sm); }
+.dl-tracks__row input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--jg-accent); }
+.dl-tracks__row label { display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
+.dl-tracks__row.is-fixed label { cursor: default; }
+.dl-tracks__name { font-size: 15px; overflow-wrap: anywhere; }
+.dl-tracks__facts { font-size: 12px; line-height: 1.4; color: var(--jg-text-tertiary); }
+.dl-tracks__row.is-fixed .dl-tracks__name { color: var(--jg-text-secondary); }
+.dl-tracks__note { margin: var(--jg-space-3) 0 0; font-size: 12px; line-height: 1.4; color: var(--jg-text-tertiary); }
+.dl-tracks__actions { display: flex; flex-wrap: wrap; gap: var(--jg-space-2); justify-content: flex-end; margin-top: var(--jg-space-3); flex: none; }
+.dl-tracks__actions > :first-child { flex: 1 1 auto; }
+
+.dl-file__tracks { list-style: none; margin: var(--jg-space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.dl-file__tracks li { display: flex; align-items: center; gap: var(--jg-space-2); font-size: 13px; }
+.dl-file__tracks .dl-file__track-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.dl-file__tracks .dl-file__track-state { font-size: 12px; color: var(--jg-text-tertiary); }
+.dl-file__tracks .dl-file__track-state.is-bad { color: var(--jg-danger, #ff6b6b); }
+.dl-file__tracks button { flex: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .dl-tracks { max-height: calc(100dvh - 16px); }
+}
+.dl-file__trackbox { display: flex; flex-direction: column; gap: 4px; margin-top: var(--jg-space-3); padding-top: var(--jg-space-2); border-top: 1px solid var(--jg-separator); }

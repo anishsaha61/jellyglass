@@ -1,10 +1,12 @@
 // OWNER: music/offline agent. Tiny promise wrapper around IndexedDB (no dependency).
-// Stores: `downloads` (DownloadRecord metadata, keyPath itemId) and `images` (artwork blobs, keyPath itemId).
+// Stores: `downloads` (DownloadRecord metadata, keyPath itemId), `images` (artwork blobs, keyPath itemId), `segments`
+// (byte ranges of the downloaded file) and, since v3, `tracks` (SIDECAR files of a download: extra audio tracks and text
+// subtitles, see ./sidecars.ts; key [itemId, trackKey, part]).
 
 const DB_NAME = 'jellyglass-offline';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
-export type StoreName = 'downloads' | 'images' | 'segments';
+export type StoreName = 'downloads' | 'images' | 'segments' | 'tracks';
 
 /** One stored byte range of a downloaded file (v2 format). Key: [itemId, index]. */
 export interface SegmentRow {
@@ -33,6 +35,8 @@ export function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('downloads')) db.createObjectStore('downloads', { keyPath: 'itemId' });
       if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'itemId' });
       if (!db.objectStoreNames.contains('segments')) db.createObjectStore('segments', { keyPath: ['itemId', 'index'] });
+      // v3: sidecar tracks. Adding a store keeps every existing download as it is.
+      if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks', { keyPath: ['itemId', 'key', 'part'] });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -178,4 +182,43 @@ export async function dbDeleteSegments(itemId: string): Promise<void> {
 /** Delete only the partial segments of an item (after it completed). */
 export async function dbDeletePartials(itemId: string): Promise<void> {
   await run('segments', 'readwrite', (s) => s.delete(partialRange(itemId)));
+}
+
+/* ------------------------------------------------------------------ tracks (sidecar files of a download) */
+
+/** One stored part of a sidecar track (extra audio track / subtitle) of a download. Key: [itemId, key, part]. */
+export interface TrackPartRow {
+  itemId: string;
+  /** 'a{streamIndex}' (audio) or 's{streamIndex}' (subtitle). */
+  key: string;
+  part: number;
+  blob: Blob;
+}
+
+const trackRange = (itemId: string, key: string) => IDBKeyRange.bound([itemId, key, 0], [itemId, key, Number.MAX_SAFE_INTEGER]);
+const itemTrackRange = (itemId: string) => IDBKeyRange.bound([itemId, ''], [itemId, '\uffff']);
+
+export async function dbPutTrackPart(itemId: string, key: string, part: number, blob: Blob): Promise<void> {
+  await run('tracks', 'readwrite', (s) => s.put({ itemId, key, part, blob } satisfies TrackPartRow));
+}
+
+/** Parts of one sidecar in order (disk-backed Blob handles, nothing is copied). */
+export async function dbGetTrackParts(itemId: string, key: string): Promise<Blob[]> {
+  const rows = await run<TrackPartRow[]>('tracks', 'readonly', (s) => s.getAll(trackRange(itemId, key)) as IDBRequest<TrackPartRow[]>);
+  return rows.sort((a, b) => a.part - b.part).map((r) => r.blob);
+}
+
+export async function dbDeleteTrack(itemId: string, key: string): Promise<void> {
+  await run('tracks', 'readwrite', (s) => s.delete(trackRange(itemId, key)));
+}
+
+/** Delete every sidecar of a download. */
+export async function dbDeleteTracks(itemId: string): Promise<void> {
+  await run('tracks', 'readwrite', (s) => s.delete(itemTrackRange(itemId)));
+}
+
+/** [itemId, key] of every stored sidecar part (keys only, no blob data is read). */
+export async function dbTrackKeys(): Promise<Array<[string, string, number]>> {
+  const keys = await run<IDBValidKey[]>('tracks', 'readonly', (s) => s.getAllKeys());
+  return keys as Array<[string, string, number]>;
 }

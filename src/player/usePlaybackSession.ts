@@ -8,7 +8,9 @@ import type { ErrorData } from 'hls.js';
 import { api, isNetworkError } from '@/api/jellyfin';
 import type { BaseItemDto, MediaSourceInfo, PlaybackProgressInfo } from '@/api/types';
 import { qk } from '@/lib/queryClient';
-import { getDownloadBlob, getDownloadRecord, useDownloadStore } from '@/offline/downloads';
+import { getDownloadBlob, getDownloadRecord, useDownloadStore, type SidecarInfo } from '@/offline/downloads';
+import { embeddedAudioIndexOf, isTextSubtitle, openSidecar, rememberChoice, sidecarKey } from '@/offline/sidecars';
+import { SidecarSync } from './sidecarSync';
 import { onlineDirectPlay, rememberOnlineMethod } from '@/offline/onlineMirror';
 import { compatOf, describeMediaError, recordPlayback, silentProblems, swMediaUrl, swPlaybackAvailable, whyLines } from '@/offline/playback';
 import { secondsToTicks, ticksToSeconds } from '@/lib/time';
@@ -26,7 +28,6 @@ import {
   readPlaybackPrefs,
   shouldFallBackToLocal,
   shouldUseNativeHls,
-  stripSubtitleStreams,
   subtitleDelivery,
   subtitleStreams,
   type FallbackLevel,
@@ -66,6 +67,14 @@ export interface PlaybackSessionState {
   errorDetails: string[];
   /** Local playback runs but something is silently wrong (no picture / no sound). */
   localWarning: string | null;
+  /** Local playback: the audio stream inside the stored file that <video> plays (the only embedded one it can play). */
+  embeddedAudioIndex: number | undefined;
+  /** Local playback: the browser can switch embedded audio tracks itself (`audioTracks`, Safari / flag). */
+  canSwitchEmbedded: boolean;
+  /** A downloaded sidecar audio track is what is heard (the <video> is muted, the hidden <audio> plays in sync). */
+  sidecarAudio: boolean;
+  /** Short message for a toast (failed track switch, track not downloaded...). `id` changes for every message. */
+  notice: { id: number; text: string; kind: 'info' | 'error' } | null;
 }
 
 interface LoadRequest {
@@ -102,6 +111,8 @@ export interface UsePlaybackSessionOptions {
   mediaSourceId?: string;
   /** Media source from item metadata, used before PlaybackInfo has answered (track decisions). */
   fallbackSource?: MediaSourceInfo;
+  /** Hidden <audio> for downloaded sidecar audio tracks (offline track switching). */
+  audioRef?: RefObject<HTMLAudioElement>;
 }
 
 const PROGRESS_INTERVAL_MS = 10_000;
@@ -117,7 +128,7 @@ function isAppleWebKit(): boolean {
   return /Safari\//.test(ua) && !/Chrome\/|Chromium\/|Edg\/|Android/.test(ua);
 }
 
-function supportsAudioTrackSwitching(): boolean {
+export function supportsAudioTrackSwitching(): boolean {
   return typeof HTMLMediaElement !== 'undefined' && 'audioTracks' in HTMLMediaElement.prototype;
 }
 
@@ -146,6 +157,10 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
     offline: false,
     errorDetails: [],
     localWarning: null,
+    embeddedAudioIndex: undefined,
+    canSwitchEmbedded: supportsAudioTrackSwitching(),
+    sidecarAudio: false,
+    notice: null,
   }));
 
   const stateRef = useRef(state);
@@ -167,6 +182,123 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
   const unmountedRef = useRef(false);
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  /** Sidecar audio: the sync loop, the Blob URL on the <audio>, and the Blob URL of a local subtitle track. */
+  const syncRef = useRef<SidecarSync | null>(null);
+  const sidecarUrlRef = useRef<string | null>(null);
+  const subUrlRef = useRef<string | null>(null);
+  const sidecarSeqRef = useRef(0);
+
+  const notify = useCallback((text: string, kind: 'info' | 'error' = 'error') => {
+    setState((s) => ({ ...s, notice: { id: Date.now() + Math.random(), text, kind } }));
+  }, []);
+
+  /** Stop the sidecar audio. `restore`: hand the user's volume / mute back to the <video> (its own track is heard again). */
+  const stopSidecar = useCallback(
+    (restore: boolean) => {
+      sidecarSeqRef.current++;
+      const sync = syncRef.current;
+      const a = optsRef.current.audioRef?.current ?? null;
+      const v = videoRef.current;
+      if (sync) {
+        sync.stop();
+        syncRef.current = null;
+        if (restore && v && a) {
+          v.volume = a.volume;
+          v.muted = a.muted;
+        }
+      }
+      if (a && sidecarUrlRef.current) {
+        a.pause();
+        a.removeAttribute('src');
+        try {
+          a.load();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (sidecarUrlRef.current) {
+        URL.revokeObjectURL(sidecarUrlRef.current);
+        sidecarUrlRef.current = null;
+      }
+    },
+    [videoRef],
+  );
+
+  /**
+   * Make a downloaded sidecar the audible audio track: open its stored Blob in the hidden <audio>, mute the <video>
+   * (moving the user's volume / mute over) and keep both in sync. Resolves false (with a toast) when it cannot.
+   */
+  const startSidecar = useCallback(
+    async (sc: SidecarInfo): Promise<boolean> => {
+      const v = videoRef.current;
+      const a = optsRef.current.audioRef?.current ?? null;
+      if (!v || !a) return false;
+      const seq = ++sidecarSeqRef.current;
+      const opened = await openSidecar(itemId, sc.key);
+      if (seq !== sidecarSeqRef.current) return false;
+      if (!opened.ok) {
+        notify(`${sc.label}: ${opened.reason} Keeping the current audio.`);
+        return false;
+      }
+      const url = URL.createObjectURL(opened.blob);
+      const wasActive = !!syncRef.current;
+      // Previous sidecar (switching between two downloaded tracks): stop it but keep the volume state on the <audio>.
+      if (syncRef.current) {
+        syncRef.current.stop();
+        syncRef.current = null;
+      }
+      if (sidecarUrlRef.current) URL.revokeObjectURL(sidecarUrlRef.current);
+      sidecarUrlRef.current = url;
+      a.src = url;
+      a.load();
+      const ok = await new Promise<string | null>((resolve) => {
+        const done = (r: string | null) => {
+          clearTimeout(t);
+          a.removeEventListener('loadedmetadata', onMeta);
+          a.removeEventListener('error', onErr);
+          resolve(r);
+        };
+        const onMeta = () => done(null);
+        const onErr = () => done(a.error?.message || `MediaError ${a.error?.code ?? '?'}`);
+        const t = setTimeout(() => done('it did not open within 10 s'), 10000);
+        a.addEventListener('loadedmetadata', onMeta);
+        a.addEventListener('error', onErr);
+      });
+      if (seq !== sidecarSeqRef.current) return false;
+      if (ok !== null) {
+        stopSidecar(wasActive);
+        if (wasActive) {
+          // The previous downloaded track was already let go: the file's own audio plays now. Say so.
+          setState((prev) => ({ ...prev, audioIndex: prev.embeddedAudioIndex ?? prev.audioIndex, sidecarAudio: false }));
+          notify(`${sc.label} could not be played (${ok}). Back to the audio in the video file.`);
+        } else notify(`${sc.label} could not be played (${ok}). Keeping the current audio.`);
+        return false;
+      }
+      if (!wasActive) {
+        a.volume = v.volume;
+        a.muted = v.muted;
+        v.muted = true;
+      }
+      const sync = new SidecarSync(v, a, {
+        offset: sc.offsetSec ?? 0,
+        onProblem: (msg, kind) => {
+          if (kind === 'autoplay') {
+            notify(msg, 'info');
+            return;
+          }
+          // The stored track broke while playing: back to the file's own audio, and say so.
+          if (syncRef.current !== sync) return;
+          stopSidecar(true);
+          setState((prev) => ({ ...prev, audioIndex: prev.embeddedAudioIndex ?? prev.audioIndex, sidecarAudio: false }));
+          notify(`${sc.label}: ${msg} Back to the audio in the video file.`);
+        },
+      });
+      syncRef.current = sync;
+      sync.start();
+      return true;
+    },
+    [itemId, videoRef, notify, stopSidecar],
+  );
 
   // ----- reporting helpers ---------------------------------------------------
 
@@ -226,6 +358,11 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
   const detachMedia = useCallback(() => {
     cleanupMediaRef.current?.();
     cleanupMediaRef.current = null;
+    stopSidecar(true);
+    if (subUrlRef.current) {
+      URL.revokeObjectURL(subUrlRef.current);
+      subUrlRef.current = null;
+    }
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
@@ -249,7 +386,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       localUrlRef.current = null;
     }
     localRef.current = false;
-  }, [videoRef]);
+  }, [videoRef, stopSidecar]);
 
   // ----- load / reload ------------------------------------------------------------
 
@@ -299,7 +436,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       requestRef.current = req;
       lastPosTicksRef.current = req.startTicks;
       localProblemRef.current = null;
-      setState((s) => ({ ...s, phase: 'loading', error: null, errorDetails: [], localWarning: null }));
+      setState((s) => ({ ...s, phase: 'loading', error: null, errorDetails: [], localWarning: null, sidecarAudio: false, embeddedAudioIndex: undefined }));
 
       // ----- downloaded copy -------------------------------------------------------
       let record: Awaited<ReturnType<typeof getDownloadRecord>>;
@@ -449,20 +586,65 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
 
         const item: BaseItemDto = record.item;
         const src0 = item.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? item.MediaSources?.[0] ?? optsRef.current.fallbackSource;
+        // Audio: the file's own track, or a downloaded sidecar of the requested track (started once the video plays).
+        const embedded = embeddedAudioIndexOf(record);
+        const canSwitch = supportsAudioTrackSwitching() && record.variant !== 'compatible';
+        const sidecars = record.sidecars ?? [];
+        const wantAudio = req.audioIndex;
+        const audioSidecar =
+          wantAudio !== undefined && wantAudio !== embedded && !canSwitch
+            ? sidecars.find((x) => x.kind === 'audio' && x.streamIndex === wantAudio && x.status === 'done')
+            : undefined;
+        let audioIndex = wantAudio;
+        if (!canSwitch && wantAudio !== undefined && wantAudio !== embedded && !audioSidecar) {
+          // The requested track is not stored: say so instead of pretending it plays.
+          audioIndex = embedded;
+          const name = (s?: number) => src0?.MediaStreams?.find((x) => x.Index === s);
+          const want = name(wantAudio);
+          const have = name(embedded);
+          if (want && have) notify(`${want.DisplayTitle ?? want.Language ?? 'That audio track'} is not downloaded: playing ${have.DisplayTitle ?? have.Language ?? 'the audio in the video file'}.`, 'info');
+        }
+        if (audioSidecar) {
+          const startIt = () => {
+            if (gen !== genRef.current || !localRef.current) return;
+            void startSidecar(audioSidecar).then((ok) => {
+              if (gen !== genRef.current) return;
+              if (ok) setState((s) => ({ ...s, audioIndex: audioSidecar.streamIndex, sidecarAudio: true }));
+              else setState((s) => ({ ...s, audioIndex: embedded, sidecarAudio: false }));
+            });
+          };
+          if (video.readyState >= 1) startIt();
+          else video.addEventListener('loadedmetadata', startIt, { once: true });
+        }
+        // Subtitles: a downloaded WebVTT sidecar of the requested stream, else off.
+        const subSidecar = req.subtitleIndex >= 0 ? sidecars.find((x) => x.kind === 'subtitle' && x.streamIndex === req.subtitleIndex && x.status === 'done') : undefined;
+        let subtitleTrack: ExternalSubtitleTrack | null = null;
+        if (subSidecar) {
+          const opened = await openSidecar(itemId, subSidecar.key);
+          if (opened.ok && gen === genRef.current) {
+            const u = URL.createObjectURL(opened.blob);
+            subUrlRef.current = u;
+            subtitleTrack = { index: subSidecar.streamIndex, src: u, label: subSidecar.label, lang: subSidecar.language ?? 'und' };
+          }
+        }
+        if (gen !== genRef.current) return true;
         setState((s) => ({
           ...s,
           phase: 'ready',
           error: null,
           errorDetails: [],
-          source: src0 ? stripSubtitleStreams(src0) : null,
+          source: src0 ?? null,
           method: null,
           playSessionId: null,
           usingHlsJs: false,
-          audioIndex: req.audioIndex,
-          subtitleIndex: -1,
+          audioIndex: audioSidecar ? embedded : audioIndex,
+          subtitleIndex: subtitleTrack ? subtitleTrack.index : -1,
           burnedSubtitleIndex: null,
-          subtitleTrack: null,
+          subtitleTrack,
           offline: true,
+          embeddedAudioIndex: embedded,
+          canSwitchEmbedded: canSwitch,
+          sidecarAudio: false,
         }));
         return true;
       };
@@ -697,6 +879,8 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
           offline: false,
           errorDetails: [],
           localWarning: null,
+          embeddedAudioIndex: undefined,
+          sidecarAudio: false,
         }));
       } catch (err) {
         if (ac.signal.aborted || gen !== genRef.current || unmountedRef.current) return;
@@ -711,7 +895,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
         setState((s) => ({ ...s, phase: 'error', error: errorMessage(err), errorDetails: localProblemRef.current ? [`Downloaded copy: ${localProblemRef.current}`] : [] }));
       }
     },
-    [itemId, videoRef, detachMedia, reportStopped, fail],
+    [itemId, videoRef, detachMedia, reportStopped, fail, notify, startSidecar],
   );
   loadRef.current = load;
 
@@ -839,8 +1023,58 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
     (index: number) => {
       const s = stateRef.current;
       if (index === s.subtitleIndex) return;
-      if (localRef.current) return; // subtitles need the server
       const stream = index >= 0 ? subtitleStreams(s.source ?? undefined).find((x) => x.Index === index) : undefined;
+      if (localRef.current) {
+        // Playing the download: a stored WebVTT sidecar works offline; online the server can still provide the rest.
+        const setTrack = (track: ExternalSubtitleTrack | null, url: string | null) => {
+          if (subUrlRef.current && subUrlRef.current !== url) URL.revokeObjectURL(subUrlRef.current);
+          subUrlRef.current = url;
+          setState((prev) => ({ ...prev, subtitleIndex: track ? track.index : -1, subtitleTrack: track }));
+          rememberChoice(itemId, { sub: track ? track.index : -1 });
+        };
+        if (index < 0) {
+          setTrack(null, null);
+          return;
+        }
+        const rec = useDownloadStore.getState().records[itemId];
+        const sc = rec?.sidecars?.find((x) => x.key === sidecarKey('subtitle', index) && x.status === 'done');
+        const name = stream ? (stream.DisplayTitle ?? stream.Language ?? 'These subtitles') : 'These subtitles';
+        if (sc) {
+          void openSidecar(itemId, sc.key).then((opened) => {
+            if (!opened.ok) {
+              notify(`${name}: ${opened.reason}`);
+              return;
+            }
+            const u = URL.createObjectURL(opened.blob);
+            setTrack({ index, src: u, label: sc.label, lang: sc.language ?? 'und' }, u);
+          });
+          return;
+        }
+        const online = navigator.onLine !== false;
+        if (online && stream && s.source && isTextSubtitle(stream) && subtitleDelivery(stream) === 'external') {
+          setTrack(
+            {
+              index,
+              src: api.subtitleUrl(itemId, s.source.Id, stream.DeliveryUrl && /\.vtt/i.test(stream.DeliveryUrl) ? stream : stream.Index, 'vtt'),
+              label: name,
+              lang: stream.Language ?? 'und',
+            },
+            null,
+          );
+          return;
+        }
+        if (online && stream) {
+          // Image subtitles: only the server can draw them (burned into a stream).
+          reloadWith({ subtitleIndex: index, forceStream: true });
+          return;
+        }
+        notify(
+          stream && !isTextSubtitle(stream)
+            ? `${name} are image subtitles: they need the server (connect to your network).`
+            : `${name} are not downloaded. Add them in Downloads > Details while online.`,
+        );
+        return;
+      }
       const wantsBurn = stream ? subtitleDelivery(stream) === 'burn' : false;
       // Switching away from (or to) a burned-in subtitle requires a new stream from the server.
       if (wantsBurn || s.burnedSubtitleIndex !== null) {
@@ -861,7 +1095,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       setState((prev) => ({ ...prev, subtitleIndex: index, subtitleTrack: track }));
       reportProgress('subtitletrackchange');
     },
-    [itemId, reloadWith, reportProgress],
+    [itemId, reloadWith, reportProgress, notify],
   );
 
   const setAudio = useCallback(
@@ -869,6 +1103,40 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       const s = stateRef.current;
       if (index === s.audioIndex) return;
       const v = videoRef.current;
+      // Playing the download and the browser cannot switch embedded tracks (Chrome): file's own track or a sidecar.
+      if (localRef.current && !s.canSwitchEmbedded) {
+        const rec = useDownloadStore.getState().records[itemId];
+        const embedded = s.embeddedAudioIndex ?? (rec ? embeddedAudioIndexOf(rec) : undefined);
+        const stream = audioStreams(s.source ?? undefined).find((x) => x.Index === index);
+        const name = stream?.DisplayTitle ?? stream?.Language ?? 'This audio track';
+        if (index === embedded) {
+          stopSidecar(true);
+          setState((prev) => ({ ...prev, audioIndex: index, sidecarAudio: false }));
+          rememberChoice(itemId, { audio: index });
+          return;
+        }
+        const sc = rec?.sidecars?.find((x) => x.kind === 'audio' && x.streamIndex === index);
+        if (sc?.status === 'done') {
+          void startSidecar(sc).then((ok) => {
+            if (!ok) return; // toast shown, current track kept
+            setState((prev) => ({ ...prev, audioIndex: index, sidecarAudio: true }));
+            rememberChoice(itemId, { audio: index });
+          });
+          return;
+        }
+        if (navigator.onLine !== false) {
+          // Not stored, but the server is there: stream with that track (what online playback does).
+          rememberChoice(itemId, { audio: index });
+          reloadWith({ audioIndex: index, forceStream: true });
+          return;
+        }
+        notify(
+          sc?.status === 'downloading' || sc?.status === 'queued'
+            ? `${name} is still downloading. It can be used once it is complete.`
+            : `${name} is not downloaded. Add it in Downloads > Details while online.`,
+        );
+        return;
+      }
       // Direct play on Safari: switch in place.
       if ((planRef.current?.kind === 'static' || localRef.current) && v && supportsAudioTrackSwitching()) {
         const order = audioStreams(s.source ?? undefined).findIndex((x) => x.Index === index);
@@ -886,7 +1154,7 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
       }
       reloadWith({ audioIndex: index });
     },
-    [videoRef, reloadWith, reportProgress],
+    [videoRef, reloadWith, reportProgress, itemId, notify, startSidecar, stopSidecar],
   );
 
   const setQuality = useCallback(
@@ -904,6 +1172,9 @@ export function usePlaybackSession(opts: UsePlaybackSessionOptions) {
   }, [reloadWith]);
 
   const dismissLocalWarning = useCallback(() => setState((s) => ({ ...s, localWarning: null })), []);
+  const dismissNotice = useCallback(() => setState((s) => ({ ...s, notice: null })), []);
+  /** Drift statistics of the running sidecar sync (Diagnostics / tests); null when no sidecar plays. */
+  const sidecarStats = useCallback(() => syncRef.current?.getStats() ?? null, []);
 
-  return { ...state, setSubtitle, setAudio, setQuality, retry, reportStopped, currentPosTicks, dismissLocalWarning };
+  return { ...state, setSubtitle, setAudio, setQuality, retry, reportStopped, currentPosTicks, dismissLocalWarning, dismissNotice, sidecarStats };
 }

@@ -6,6 +6,8 @@ import { analyzeCompatAsync, deviceDecoderLines, videoCodecString } from '@/offl
 import { lastOnlineMethod, onlineDirectPlay, onlineFactText } from '@/offline/onlineMirror';
 import { getDownloadBlob, listDownloads, verifyDownload, type DownloadRecord } from '@/offline/downloads';
 import { describeMediaError, silentProblems, swMediaUrl, swPlaybackAvailable } from '@/offline/playback';
+import { embeddedAudioIndexOf, openSidecar, trackOptions } from '@/offline/sidecars';
+import { SidecarSync } from '@/player/sidecarSync';
 
 export type StepStatus = 'pass' | 'warn' | 'fail' | 'info';
 export interface PlayStep {
@@ -212,6 +214,9 @@ export async function runOfflinePlaybackTest(itemId?: string): Promise<OfflinePl
   if (swPlaybackAvailable()) steps.push(...(await playProbe('Service worker route', swMediaUrl(rec.itemId), rec)));
   else steps.push({ label: 'Service worker route', status: 'info', detail: 'not tested: this page is not controlled by the service worker (open the app normally, not after a hard reload)' });
 
+  // 5. Audio tracks offline: embedded switching support, stored sidecars, a short synced playback of one sidecar.
+  if (rec.kind === 'video') steps.push(...(await audioTrackSteps(rec, opened.blob)));
+
   try {
     const est = await navigator.storage?.estimate?.();
     const persisted = await navigator.storage?.persisted?.();
@@ -233,6 +238,87 @@ export async function runOfflinePlaybackTest(itemId?: string): Promise<OfflinePl
       ? `Plays, with a problem: ${firstWarn.label}: ${firstWarn.detail}`
       : `"${name}" opens, plays and seeks offline on this device.`;
   return { item: name, steps, summary };
+}
+
+/** Offline audio tracks: can the browser switch embedded tracks, what is stored, and does a sidecar play in sync? */
+async function audioTrackSteps(rec: DownloadRecord, video: Blob): Promise<PlayStep[]> {
+  const steps: PlayStep[] = [];
+  const has = typeof HTMLMediaElement !== 'undefined' && 'audioTracks' in HTMLMediaElement.prototype;
+  steps.push({
+    label: 'Embedded audio track switching (audioTracks)',
+    status: 'info',
+    detail: has
+      ? 'available: this browser can switch the audio tracks inside the file itself.'
+      : 'not available (Chrome ships HTMLMediaElement.audioTracks only behind an experimental flag): offline, only the first audio track of the file plays; other tracks need downloaded audio tracks (sidecars).',
+  });
+  const embedded = embeddedAudioIndexOf(rec);
+  const t = trackOptions(rec.item, { variant: rec.variant, embeddedAudioIndex: embedded, sidecars: rec.sidecars });
+  const lines = [...t.audio, ...t.subtitles].map((o) => `${o.kind === 'audio' ? 'audio' : 'subtitle'} #${o.index} ${o.label}: ${o.state}${o.sidecar ? ` (${o.sidecar.size} B, ${o.sidecar.codec ?? '?'}${o.sidecar.durationSec ? `, ${o.sidecar.durationSec.toFixed(1)} s` : ''}${o.sidecar.error ? `, ${o.sidecar.error}` : ''})` : ''}`);
+  steps.push({ label: 'Audio tracks / subtitles of this download', status: 'info', detail: lines.length ? lines.join('; ') : 'no stream information' });
+  const sc = (rec.sidecars ?? []).find((x) => x.kind === 'audio' && x.status === 'done');
+  if (!sc) {
+    steps.push({ label: 'Sidecar synced playback', status: 'info', detail: 'not tested: no downloaded extra audio track (Downloads > Details > Add audio tracks).' });
+    return steps;
+  }
+  const opened = await openSidecar(rec.itemId, sc.key);
+  if (!opened.ok) {
+    steps.push({ label: `Sidecar synced playback (${sc.label})`, status: 'fail', detail: opened.reason });
+    return steps;
+  }
+  const v = document.createElement('video');
+  const a = document.createElement('audio');
+  for (const el of [v, a] as HTMLMediaElement[]) {
+    el.muted = true;
+    el.preload = 'auto';
+    el.style.cssText = 'position:fixed;left:-10000px;top:0;width:160px;height:90px;opacity:0;pointer-events:none';
+    document.body.appendChild(el);
+  }
+  v.setAttribute('playsinline', '');
+  const vu = URL.createObjectURL(video);
+  const au = URL.createObjectURL(opened.blob);
+  try {
+    v.src = vu;
+    a.src = au;
+    const [mv, ma] = await Promise.all([waitEvent(v, ['loadedmetadata'], 15000), waitEvent(a, ['loadedmetadata'], 15000)]);
+    if (mv !== 'loadedmetadata' || ma !== 'loadedmetadata') {
+      steps.push({ label: `Sidecar synced playback (${sc.label})`, status: 'fail', detail: `could not open: video ${mv}${v.error ? ` ${describeMediaError(v.error)}` : ''}, audio ${ma}${a.error ? ` ${describeMediaError(a.error)}` : ''}` });
+      return steps;
+    }
+    const start = Math.min(30, Math.max(0, (v.duration || 60) / 3));
+    v.currentTime = start;
+    await waitEvent(v, ['seeked'], 8000);
+    const problems: string[] = [];
+    const sync = new SidecarSync(v, a, { offset: sc.offsetSec ?? 0, onProblem: (m) => problems.push(m) });
+    sync.start();
+    await v.play().catch((e: unknown) => problems.push(`video play(): ${e instanceof Error ? e.message : String(e)}`));
+    const t0 = v.currentTime;
+    await new Promise((r) => setTimeout(r, 3000));
+    const drift = a.currentTime - (v.currentTime + (sc.offsetSec ?? 0));
+    const st = sync.getStats();
+    const audioMoved = a.currentTime - start;
+    sync.stop();
+    v.pause();
+    const ok = !problems.length && v.currentTime > t0 + 1 && audioMoved > 1 && Math.abs(drift) < 0.25;
+    steps.push({
+      label: `Sidecar synced playback 3 s (${sc.label})`,
+      status: ok ? 'pass' : 'fail',
+      detail: `video ${t0.toFixed(2)} -> ${v.currentTime.toFixed(2)} s, audio -> ${a.currentTime.toFixed(2)} s; drift now ${(drift * 1000).toFixed(0)} ms, max ${(st.maxAbsDrift * 1000).toFixed(0)} ms, mean ${(st.meanAbsDrift * 1000).toFixed(0)} ms over ${st.samples} samples, ${st.hardSeeks} re-syncs, ${st.nudges} rate nudges${problems.length ? `; problems: ${problems.join(' ')}` : ''}`,
+    });
+  } finally {
+    for (const el of [v, a]) {
+      el.pause();
+      el.removeAttribute('src');
+      try {
+        el.load();
+      } catch {
+        /* ignore */
+      }
+      el.remove();
+    }
+    URL.revokeObjectURL(vu);
+    URL.revokeObjectURL(au);
+  }
+  return steps;
 }
 
 export function offlinePlayLines(r: OfflinePlayTestResult): string[] {

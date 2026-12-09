@@ -8,7 +8,9 @@ import { cx } from '@/lib/cx';
 import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { CloseGlyph, FilmGlyph, NoteGlyph, PauseGlyph, PlayGlyph, TrashGlyph, WifiOffGlyph } from '@/music/icons';
-import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, downloadItem, verifyDownload, repairDownload, type DownloadRecord } from './downloads';
+import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, downloadItem, verifyDownload, repairDownload, storedSizeOf, type DownloadRecord, type SidecarInfo } from './downloads';
+import { addSidecars, embeddedAudioIndexOf, removeSidecar, retrySidecar, trackOptions, type TrackOption } from './sidecars';
+import { TrackPicker } from './TrackPicker';
 import { compatOf } from './playback';
 import { lastOnlineMethod, onlineDirectPlay, onlineFactText } from './onlineMirror';
 import { useArtwork } from './useArtwork';
@@ -251,11 +253,14 @@ function FileDetails({ rec, id }: { rec: DownloadRecord; id: string }) {
     }
   };
   const replace = async () => {
-    if (!window.confirm(`Delete the downloaded original of "${rec.item.Name ?? 'this item'}" (${formatBytes(rec.size)}) and download a compatible copy instead? The server converts it; this can take a while.`)) return;
+    const extra = (rec.sidecars ?? []).length;
+    if (!window.confirm(`Delete the downloaded original of "${rec.item.Name ?? 'this item'}" (${formatBytes(storedSizeOf(rec))}) and download a compatible copy instead? The server converts it; this can take a while.${extra ? ` Its ${extra} extra track${extra === 1 ? '' : 's'} will be downloaded again with it.` : ''}`)) return;
     setBusy('replace');
     try {
+      // The extra tracks are fetched again for the copy (same streams, fresh files).
+      const again: SidecarInfo[] = (rec.sidecars ?? []).map((sc) => ({ ...sc, status: 'queued', size: 0, progress: 0, parts: undefined, error: undefined, attempts: 0, durationSec: undefined }));
       await removeDownload(rec.itemId);
-      void downloadItem(rec.item, { variant: 'compatible' }).catch(() => undefined);
+      void downloadItem(rec.item, { variant: 'compatible', ...(again.length ? { sidecars: again } : {}) }).catch(() => undefined);
     } finally {
       setBusy(null);
     }
@@ -286,6 +291,93 @@ function FileDetails({ rec, id }: { rec: DownloadRecord; id: string }) {
       </div>
       {(canReplace || (v && !v.ok)) && !online ? <span className="dl-details__note">Repair and Replace need the server: connect to your network first.</span> : null}
       {note ? <span className="dl-file__result" role="status">{note}</span> : null}
+      {rec.kind === 'video' ? <OfflineTracks rec={rec} /> : null}
+    </div>
+  );
+}
+
+const trackStateText = (o: TrackOption): string => {
+  const sc = o.sidecar;
+  switch (o.state) {
+    case 'embedded':
+      return 'In the video file (plays offline)';
+    case 'done':
+      return `Downloaded · ${formatBytes(sc?.size ?? 0)}${sc?.codec ? ` · ${sc.codec.toUpperCase()}${sc.channels ? ` ${sc.channels} ch` : ''}` : ''}`;
+    case 'queued':
+      return 'Waiting (downloads after the video, while online)';
+    case 'downloading':
+      return `Downloading ${formatBytes(sc?.size ?? 0)}${sc?.estimatedBytes ? ` of about ${formatBytes(sc.estimatedBytes)}` : ''}`;
+    case 'error':
+      return `Failed: ${sc?.error ?? 'unknown error'}`;
+    case 'unsupported':
+      return 'Image subtitles: cannot be kept offline';
+    default:
+      return 'Not downloaded (online only)';
+  }
+};
+
+/** Audio tracks / subtitles of a downloaded video: what plays offline, and "Add audio tracks" without re-downloading. */
+function OfflineTracks({ rec }: { rec: DownloadRecord }) {
+  const online = useOnlineStatus();
+  const [picking, setPicking] = useState(false);
+  const embedded = embeddedAudioIndexOf(rec);
+  const t = useMemo(() => trackOptions(rec.item, { variant: rec.variant, embeddedAudioIndex: embedded, sidecars: rec.sidecars }), [rec, embedded]);
+  const all = [...t.audio, ...t.subtitles];
+  if (!all.length) return null;
+  const canAdd = all.some((o) => o.state === 'missing' || o.state === 'error');
+  return (
+    <div className="dl-file__trackbox">
+      <span className="dl-details__verdict">Audio &amp; subtitles offline</span>
+      <ul className="dl-file__tracks">
+        {all.map((o) => (
+          <li key={`${o.kind}${o.index}`}>
+            <span className="dl-file__track-text">
+              <span>
+                {o.kind === 'audio' ? 'Audio' : 'Subtitles'}: {o.label}
+              </span>
+              <span className={`dl-file__track-state${o.state === 'error' ? ' is-bad' : ''}`}>{trackStateText(o)}</span>
+            </span>
+            {o.state === 'error' && online ? (
+              <GlassButton size="sm" onClick={() => void retrySidecar(rec.itemId, o.sidecar!.key)}>
+                Retry
+              </GlassButton>
+            ) : null}
+            {o.sidecar ? (
+              <GlassButton
+                size="sm"
+                aria-label={`Delete ${o.label}`}
+                onClick={() => {
+                  if (window.confirm(`Delete the downloaded track "${o.label}" from this device?`)) void removeSidecar(rec.itemId, o.sidecar!.key);
+                }}
+              >
+                {o.state === 'queued' || o.state === 'downloading' ? 'Cancel' : 'Delete'}
+              </GlassButton>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {canAdd ? (
+        <div className="dl-file__actions">
+          <GlassButton size="sm" onClick={() => setPicking(true)} disabled={!online}>
+            Add audio tracks
+          </GlassButton>
+        </div>
+      ) : null}
+      {canAdd && !online ? <span className="dl-details__note">Adding tracks needs the server: connect to your network first.</span> : null}
+      {picking ? (
+        <TrackPicker
+          item={rec.item}
+          mode="add"
+          variant={rec.variant}
+          embeddedAudioIndex={embedded}
+          sidecars={rec.sidecars}
+          onClose={() => setPicking(false)}
+          onConfirm={(sidecars) => {
+            setPicking(false);
+            void addSidecars(rec.itemId, sidecars);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -311,8 +403,13 @@ function DoneRow({ rec, onPlay, focus }: { rec: DownloadRecord; onPlay: () => vo
           <span className="dl-row__title">{rec.item.Name ?? 'Untitled'}</span>
           <span className="dl-row__sub">{subtitle(rec.item)}</span>
           <span className="dl-row__sub">
-            {formatBytes(rec.size)}
+            {formatBytes(storedSizeOf(rec))}
             {rec.variant === 'compatible' ? ' · compatible copy' : ''}
+            {(() => {
+              const n = (rec.sidecars ?? []).filter((x) => x.status === 'done').length;
+              const busy = (rec.sidecars ?? []).some((x) => x.status === 'queued' || x.status === 'downloading');
+              return n || busy ? ` · ${n ? `+${n} track${n === 1 ? '' : 's'}` : ''}${busy ? `${n ? ', ' : ''}adding tracks…` : ''}` : '';
+            })()}
             {bad ? <span className="dl-row__warn"> · may not play offline</span> : null}
           </span>
         </span>
@@ -363,7 +460,7 @@ export default function DownloadsPage() {
     };
   }, [records]);
 
-  const used = audio.concat(video).reduce((n, r) => n + r.size, 0);
+  const used = audio.concat(video).reduce((n, r) => n + storedSizeOf(r), 0);
   const quota = storage?.quota ?? 0;
   const deviceUsed = storage?.usage ?? 0;
   const pct = quota > 0 ? Math.min(100, (used / quota) * 100) : 0;

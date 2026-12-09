@@ -8,6 +8,12 @@ export interface SheetOption<T> {
   value: T;
   label: string;
   detail?: string;
+  /** Shown but not selectable (e.g. a track that is not downloaded while offline); `detail` says why. */
+  disabled?: boolean;
+  /** Small status chip next to the label ("Playing", "Offline"...). */
+  badge?: string;
+  /** Secondary button on the row (e.g. "Download" a track). Does not select the option or close the sheet. */
+  action?: { label: string; onClick: () => void; disabled?: boolean };
 }
 
 export interface OptionSheetProps<T> {
@@ -60,23 +66,33 @@ export function OptionSheet<T>({ open, title, options, value, onSelect, onClose,
         {options.map((o, i) => {
           const selected = Object.is(o.value, value);
           return (
-            <li key={i}>
+            <li key={i} className={o.action ? 'vp-sheet__row has-action' : 'vp-sheet__row'}>
               <button
                 type="button"
                 role="option"
                 aria-selected={selected}
-                className={`vp-sheet__option${selected ? ' is-selected' : ''}`}
+                aria-disabled={o.disabled || undefined}
+                className={`vp-sheet__option${selected ? ' is-selected' : ''}${o.disabled ? ' is-disabled' : ''}`}
                 onClick={() => {
+                  if (o.disabled) return;
                   onSelect(o.value);
                   onClose();
                 }}
               >
                 <span className="vp-sheet__check">{selected ? <CheckGlyph width={18} height={18} /> : null}</span>
                 <span className="vp-sheet__label">
-                  {o.label}
+                  <span className="vp-sheet__name">
+                    {o.label}
+                    {o.badge ? <span className="vp-sheet__badge">{o.badge}</span> : null}
+                  </span>
                   {o.detail ? <span className="vp-sheet__detail">{o.detail}</span> : null}
                 </span>
               </button>
+              {o.action ? (
+                <button type="button" className="vp-sheet__action" disabled={o.action.disabled} onClick={o.action.onClick}>
+                  {o.action.label}
+                </button>
+              ) : null}
             </li>
           );
         })}

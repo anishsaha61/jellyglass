@@ -340,7 +340,9 @@ export default function Diagnostics() {
         </div>
         <p className="settings__footer">
           Takes your newest downloaded video and checks the stored data, opens it without copying, asks the browser about its format, then plays 3 seconds and
-          seeks to the middle in a hidden, muted player (local file, then the service-worker route). Works offline. Copy report includes the result.
+          seeks to the middle in a hidden, muted player (local file, then the service-worker route). It also reports whether this browser can switch the
+          audio tracks inside a file, lists the downloaded extra audio tracks / subtitles, and plays one extra audio track for 3 seconds in sync with the
+          video (drift measured). Works offline. Copy report includes the result.
         </p>
       </section>
 

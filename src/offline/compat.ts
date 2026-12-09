@@ -243,11 +243,11 @@ export function analyzeCompat(source: MediaSourceInfo | undefined, canPlay: CanP
     else if (!audioCarried) reasons.push(`Audio: ${codecName(audio.Codec)} can be decoded here, but not inside ${container.toUpperCase()} in this browser: repackaging as MP4 fixes it.`);
     if (!audioOk) {
       const other = audios.find((a) => a !== audio && audioCodecString(a) && decodes(audioCodecString(a)!, true));
-      if (other) notes.push(`Another audio track (${other.DisplayTitle ?? codecName(other.Codec)}) would play, but the browser always starts the default track.`);
+      if (other) notes.push(`Another audio track (${other.DisplayTitle ?? codecName(other.Codec)}) would play: it can be kept offline as a separate audio track (the browser itself only plays one track of the file).`);
     }
   }
   const subs = streams.filter((s) => s.Type === 'Subtitle');
-  if (subs.length) notes.push('Subtitles are not shown when playing a download (they need the server).');
+  if (subs.length) notes.push('Subtitles inside the file are not shown by the browser: text subtitles can be kept offline as separate files (Audio & subtitles offline); image subtitles need the server.');
 
   const verdict: CompatVerdict = !containerOk
     ? 'container'
@@ -380,4 +380,27 @@ export async function deviceDecoderLines(): Promise<string[]> {
     }
   }
   return lines;
+}
+
+/** Audio codecs Chromium's demuxer turns into a valid decoder config (others, e.g. DTS / TrueHD, are skipped as tracks). */
+const CHROMIUM_KNOWN_AUDIO = new Set(['aac', 'mp3', 'ac3', 'eac3', 'opus', 'flac', 'vorbis', 'alac', 'mp2']);
+
+/**
+ * The ONE embedded audio stream a plain <video src> plays from a stored file. Chrome exposes no way to pick another
+ * (`HTMLMediaElement.audioTracks` is behind the experimental AudioVideoTracks flag), and its demuxer
+ * (media/filters/ffmpeg_demuxer.cc) enables the FIRST supported audio stream in container order - for MP4 the first one
+ * whose track is "enabled" (Jellyfin reports that as IsDefault) - NOT the stream flagged default in an MKV and NOT
+ * Jellyfin's DefaultAudioStreamIndex (which also follows the user's language preference). Measured in Chrome 158: an MKV
+ * whose 2nd audio stream carries the default flag still plays the 1st.
+ * A compatible copy (server transcode) contains only the stream it was made with (`AudioStreamIndex` of its plan).
+ */
+export function playingAudioIndex(source: MediaSourceInfo | undefined, variant: 'original' | 'compatible' | undefined): number | undefined {
+  const audios = ((source?.MediaStreams ?? []) as Stream[]).filter((s) => s.Type === 'Audio' && !s.IsExternal).sort((a, b) => a.Index - b.Index);
+  if (!source || !audios.length) return undefined;
+  if (variant === 'compatible') return defaultAudio(source, audios)?.Index;
+  const known = audios.filter((s) => !s.Codec || CHROMIUM_KNOWN_AUDIO.has(lc(s.Codec)) || lc(s.Codec).startsWith('pcm'));
+  const pool = known.length ? known : audios;
+  const mp4 = ['mp4', 'mov', 'm4v', '3gp'].includes(normalizeContainer(source.Container, source.Path));
+  const enabled = mp4 ? pool.filter((s) => s.IsDefault) : [];
+  return (enabled[0] ?? pool[0])?.Index;
 }
