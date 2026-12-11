@@ -2,6 +2,7 @@
 // Public surface of the glass design system. Names and prop contracts are STABLE:
 // other agents import from '@/components/glass'. Add optional props / new components freely.
 import '@/styles/glass/glass.css';
+import '@/styles/glass/surfaces.css';
 
 export { GlassPanel, type GlassPanelProps } from './GlassPanel';
 export { GlassButton, type GlassButtonProps } from './GlassButton';

@@ -1,0 +1,466 @@
+/* OWNER: glass design system agent. App-wide glass MATERIALS (whole-app glass pass, see GLASS-AUDIT.md).
+
+   Three tiers, one vocabulary (all values follow the tab bar / page header: same rim directions, specular, tints):
+   - Tier A  lens   : `.glass-float` (navglass.css) + a budgeted SVG refraction lens (lib/glass/navLens.ts). Floating chrome.
+   - Tier B  glass  : translucent tint + ONE backdrop blur/saturate per group container + per-side rim (inset shadows, no
+                      layout change) + specular top edge + soft shadow. No SVG refraction.
+                        .glass-group   grouped content surface (list groups, cards, panels on the page)
+                        .glass-bead    control material without blur (chips, pills, round buttons, segmented thumbs)
+                        .glass-well    recessed material (fields, selects, toggle tracks, slider rails, segmented tracks)
+                        .glass-toggle  switch: well track + glass bubble thumb
+   - Tier C  dense  : `.glass-dense` (or `.glass-group.glass-dense`): the same rim with a near-opaque fill, for long or
+                      monospaced text (code, diagnostics details, error lists).
+   Legacy page classes are aliased onto these materials in ONE place below (search "aliases") instead of per-page fills.
+
+   Rules that keep it cheap and correct:
+   - Never a backdrop-filter inside another backdrop-filter's subtree (that ancestor is a backdrop root: the inner one
+     would only see the ancestor's flat fill). Nested groups/controls use --gm-fill-inner and no filter.
+   - No animated backdrop-filter; press feedback animates transform + filter on the control only.
+   - Modes: liquid and frosted share Tier B/C (only Tier A refracts); solid and prefers-reduced-transparency use opaque
+     fills, hairlines and no blur; forced-colors falls back to system colours with real borders. */
+
+/* ====================================================================== tokens (dark = default) */
+:root,
+.glass-float--dark,
+.vp,
+.vp-sheet {
+  /* Tier B group */
+  --gm-fill: rgb(28 28 32 / 0.38);                 /* = --jg-surface-glass (header tint) */
+  --gm-fill-inner: rgb(255 255 255 / 0.055);       /* group nested in a glass surface (no blur) */
+  --gm-fill-dense: rgb(20 20 24 / 0.84);           /* Tier C */
+  --gm-filter: blur(20px) saturate(1.4) brightness(0.76);
+  --gm-rim:
+    inset 0 1px 0 rgb(255 255 255 / 0.3), inset -1px 0 0 rgb(255 255 255 / 0.09),
+    inset 0 -1px 0 rgb(255 255 255 / 0.12), inset 1px 0 0 rgb(255 255 255 / 0.2);
+  --gm-rim-inner: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 0 0 0.5px rgb(255 255 255 / 0.08);
+  --gm-spec: linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0) 64px);
+  --gm-drop: 0 1px 2px rgb(0 0 0 / 0.14), 0 8px 24px rgb(0 0 0 / 0.2);
+  /* sheets / menus / toasts / text panels (Tier A/B float with lots of text) */
+  --gm-sheet-fill: rgb(24 24 28 / 0.62);         /* = the old --lg-tint-strong */
+  --gm-panel-fill: rgb(22 22 26 / 0.5);
+  /* controls */
+  --gm-bead-fill: rgb(255 255 255 / 0.1);
+  --gm-bead-fill-hover: rgb(255 255 255 / 0.16);
+  --gm-bead-fill-media: rgb(20 20 26 / 0.3);       /* bead floating over artwork (gets a small blur) */
+  --gm-bead-rim:
+    inset 0 1px 0 rgb(255 255 255 / 0.36), inset -1px 0 0 rgb(255 255 255 / 0.12),
+    inset 0 -1px 0 rgb(255 255 255 / 0.16), inset 1px 0 0 rgb(255 255 255 / 0.26);
+  --gm-bead: inset 0 1.5px 1px rgb(255 255 255 / 0.22), inset 0 -1.5px 1.5px rgb(255 255 255 / 0.07), inset 0 -8px 12px rgb(0 0 0 / 0.12);
+  --gm-bead-drop: 0 1px 2px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.12);
+  --gm-accent-fill: rgb(var(--accent-rgb) / 0.9);
+  --gm-accent-rim:
+    inset 0 1px 0 rgb(255 255 255 / 0.5), inset -1px 0 0 rgb(255 255 255 / 0.16),
+    inset 0 -1px 0 rgb(255 255 255 / 0.2), inset 1px 0 0 rgb(255 255 255 / 0.34);
+  /* recessed */
+  --gm-well: rgb(0 0 0 / 0.24);
+  --gm-well-focus: rgb(0 0 0 / 0.34);
+  --gm-well-rim: inset 0 1px 2px rgb(0 0 0 / 0.34), inset 0 -1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 0.5px rgb(255 255 255 / 0.09);
+  /* bubble thumb (toggle / slider / segmented) */
+  --gm-thumb: radial-gradient(circle at 34% 28%, #fff 0%, #f4f6fb 52%, #dde2ec 100%);
+  --gm-thumb-rim: inset 0 1px 0 #fff, inset 0 -1px 1px rgb(0 0 0 / 0.1), 0 0 0 0.5px rgb(0 0 0 / 0.16);
+  --gm-thumb-drop: 0 2px 6px rgb(0 0 0 / 0.3), 0 1px 1px rgb(0 0 0 / 0.16);
+  --gm-thumb-seg: rgb(255 255 255 / 0.16);
+  --gm-on: color-mix(in srgb, var(--jg-success) 88%, transparent);
+  --gm-ink-on-media: #fff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --gm-fill: rgb(255 255 255 / 0.56);
+    --gm-fill-inner: rgb(255 255 255 / 0.5);
+    --gm-fill-dense: rgb(255 255 255 / 0.9);
+    --gm-filter: blur(20px) saturate(1.4) brightness(1.12);
+    --gm-rim:
+      inset 0 1px 0 #fff, inset -1px 0 0 rgb(255 255 255 / 0.55),
+      inset 0 -1px 0 rgb(255 255 255 / 0.6), inset 1px 0 0 rgb(255 255 255 / 0.85), 0 0 0 0.5px rgb(15 23 42 / 0.07);
+    --gm-rim-inner: inset 0 1px 0 #fff, inset 0 0 0 0.5px rgb(15 23 42 / 0.07);
+    --gm-spec: linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0) 64px);
+    --gm-drop: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px rgb(0 0 0 / 0.08);
+    --gm-sheet-fill: rgb(250 250 252 / 0.74);
+    --gm-panel-fill: rgb(255 255 255 / 0.6);
+    --gm-bead-fill: rgb(255 255 255 / 0.55);
+    --gm-bead-fill-hover: rgb(255 255 255 / 0.72);
+    --gm-bead-fill-media: rgb(255 255 255 / 0.2);
+    --gm-bead-rim:
+      inset 0 1px 0 #fff, inset -1px 0 0 rgb(255 255 255 / 0.65),
+      inset 0 -1px 0 rgb(255 255 255 / 0.7), inset 1px 0 0 rgb(255 255 255 / 0.9), 0 0 0 0.5px rgb(15 23 42 / 0.12);
+    --gm-bead: inset 0 1.5px 1px rgb(255 255 255 / 0.95), inset 0 -1.5px 1.5px rgb(255 255 255 / 0.45), inset 0 -6px 10px rgb(0 0 0 / 0.04);
+    --gm-bead-drop: 0 1px 2px rgb(15 23 42 / 0.08), 0 2px 8px rgb(15 23 42 / 0.07);
+    --gm-accent-fill: rgb(var(--accent-rgb) / 0.92);
+    --gm-well: rgb(118 118 128 / 0.13);
+    --gm-well-focus: rgb(255 255 255 / 0.85);
+    --gm-well-rim: inset 0 1px 2px rgb(0 0 0 / 0.1), inset 0 -1px 0 rgb(255 255 255 / 0.85), inset 0 0 0 0.5px rgb(15 23 42 / 0.08);
+    --gm-thumb-drop: 0 2px 6px rgb(0 0 0 / 0.16), 0 1px 1px rgb(0 0 0 / 0.08);
+    --gm-thumb-seg: rgb(255 255 255 / 0.92);
+  }
+}
+
+/* frosted: a quieter rim and specular (no lens to justify the bright edge) */
+:root[data-glass='frosted'],
+:root[data-glass='frosted'] :is(.glass-float--dark, .vp, .vp-sheet) {
+  --gm-rim:
+    inset 0 1px 0 rgb(255 255 255 / 0.22), inset -1px 0 0 rgb(255 255 255 / 0.06),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06), inset 1px 0 0 rgb(255 255 255 / 0.13);
+  --gm-spec: linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0) 64px);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-glass='frosted']:not([data-theme='dark']) {
+    --gm-rim:
+      inset 0 1px 0 rgb(255 255 255 / 0.95), inset -1px 0 0 rgb(255 255 255 / 0.45),
+      inset 0 -1px 0 rgb(255 255 255 / 0.4), inset 1px 0 0 rgb(255 255 255 / 0.7), 0 0 0 0.5px rgb(15 23 42 / 0.07);
+    --gm-spec: linear-gradient(180deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0) 64px);
+  }
+}
+
+/* solid (in-app setting): opaque, hairlines, no blur, no specular (re-applied on the dark-pinned roots) */
+:root[data-glass='solid'],
+:root[data-glass='solid'] :is(.glass-float--dark, .vp, .vp-sheet) {
+  --gm-fill: var(--jg-surface-solid);
+  --gm-fill-inner: var(--jg-fill);
+  --gm-fill-dense: var(--jg-surface-solid);
+  --gm-filter: none;
+  --gm-rim: inset 0 0 0 0.5px var(--jg-hairline);
+  --gm-rim-inner: inset 0 0 0 0.5px var(--jg-hairline);
+  --gm-spec: none;
+  --gm-sheet-fill: var(--jg-surface-solid);
+  --gm-panel-fill: var(--jg-surface-solid);
+  --gm-bead-fill: var(--jg-fill);
+  --gm-bead-fill-hover: var(--jg-fill-hover);
+  --gm-bead-fill-media: rgb(0 0 0 / 0.6);
+  --gm-bead-rim: inset 0 0 0 0.5px var(--jg-hairline);
+  --gm-bead: none;
+  --gm-bead-drop: none;
+  --gm-accent-fill: rgb(var(--accent-rgb));
+  --gm-accent-rim: none;
+  --gm-well: var(--jg-field-bg);
+  --gm-well-focus: var(--jg-field-bg);
+  --gm-well-rim: inset 0 0 0 0.5px var(--jg-hairline);
+}
+
+/* ====================================================================== Tier B: group (+ aliases) */
+.glass-group,
+:root :is(
+  .glass-card:not(.glass-card--glass), .settings__group, .dl-storage, .dl-list, .dl-banner, .music-banner, .song-list,
+  .arr-test, .arr-rel
+) {
+  background: var(--gm-spec), linear-gradient(var(--gm-fill), var(--gm-fill));
+  border: 0;
+  box-shadow: var(--gm-rim), var(--gm-drop);
+  -webkit-backdrop-filter: var(--gm-filter);
+  backdrop-filter: var(--gm-filter);
+}
+/* Nested in a glass surface (sheet, panel, float, another group): no second blur, inner fill + inner rim. */
+:root :is(.glass-float, .glass-sheet, .glass-menu, .glass-panel, .glass, .glass-group, .settings__group, .dl-list, .song-list)
+  :is(.glass-group, .glass-card:not(.glass-card--glass), .settings__group, .dl-storage, .dl-list, .dl-banner, .song-list, .arr-test, .arr-rel) {
+  background: linear-gradient(var(--gm-fill-inner), var(--gm-fill-inner));
+  box-shadow: var(--gm-rim-inner);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* no backdrop-filter support: nothing to blur, so raise the fill */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-glass='solid']) { --gm-fill: var(--jg-surface-glass-fallback); }
+}
+
+/* ====================================================================== Tier C: dense */
+:root :is(.glass-dense, .arr-code, .vp__error-details) {
+  background: linear-gradient(var(--gm-fill-dense), var(--gm-fill-dense));
+  box-shadow: var(--gm-rim-inner);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.glass-group.glass-dense {
+  background: var(--gm-spec), linear-gradient(var(--gm-fill-dense), var(--gm-fill-dense));
+  box-shadow: var(--gm-rim), var(--gm-drop);
+}
+
+/* ====================================================================== controls: bead (+ aliases)
+   A control is a small bead of glass: translucent fill + per-side rim + inner bead light + tiny shadow. No blur (it sits on
+   a group, a sheet, a header or the already-blurred wallpaper). `.glass-bead--media` adds a small blur for controls that
+   float directly over artwork (hero, posters). */
+.glass-bead,
+:root :is(
+  .glass.glass--control:not(select), .glass.glass-button--default:not([data-lens]), .glass.glass-chip:not([data-lens]), .chip.glass, .music-chip,
+  .np__dl, .arr-action, .arr-icon-button, .arr-isearch__iconbtn, .dl-row__play, .vp-sheet__action, .row__arrow,
+  .vp__local-warning-actions button
+) {
+  background: linear-gradient(var(--gm-bead-fill), var(--gm-bead-fill));
+  border: 1px solid transparent;
+  box-shadow: var(--gm-bead-rim), var(--gm-bead), var(--gm-bead-drop);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--gm-bead-ink, var(--jg-text));
+  transition: transform 260ms var(--lg-spring), filter 180ms ease-out, background-color 180ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+/* ink per control: set --gm-bead-ink (the alias list above has high specificity, a variable does not need it) */
+.arr-action, .arr-icon-button--44 { --gm-bead-ink: var(--jg-accent); }
+.glass-button--danger { --gm-bead-ink: var(--jg-danger); }
+.arr-icon-button:not(.arr-icon-button--44) { --gm-bead-ink: var(--jg-text-secondary); }
+/* pop-up buttons (sort / genre): a glass bead with its chevron drawn on top of the fill */
+:root :is(select.glass-bead, .library__select select.glass) {
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 15px) 55% / 5px 5px no-repeat,
+    linear-gradient(135deg, currentColor 50%, transparent 50%) calc(100% - 10px) 55% / 5px 5px no-repeat,
+    linear-gradient(var(--gm-bead-fill), var(--gm-bead-fill));
+  border: 1px solid transparent;
+  box-shadow: var(--gm-bead-rim), var(--gm-bead), var(--gm-bead-drop);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* press gel (tab bar): squeeze + brighten with the spring */
+:root :is(
+  .glass-bead, .glass.glass--control, .glass.glass-button, .glass.glass-chip, .chip.glass, .music-chip, .np__dl, .arr-action,
+  .arr-icon-button, .arr-isearch__iconbtn, .dl-row__play, .vp-sheet__action, .row__arrow, .music-card__play
+):is(button, a, label):active:not(:disabled):not([aria-disabled='true']) {
+  transform: scale(0.97);
+  filter: brightness(1.14) saturate(1.1);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  :root :is(.glass-bead, .glass.glass--control, .glass.glass-button--default, .glass.glass-chip, .chip.glass, .music-chip, .np__dl, .arr-action, .arr-icon-button, .arr-isearch__iconbtn, .dl-row__play, .vp-sheet__action):is(a, button):hover:not(:disabled):not(.is-active):not(.glass-chip--selected):not([aria-pressed='true']) {
+    background: linear-gradient(var(--gm-bead-fill-hover), var(--gm-bead-fill-hover));
+  }
+}
+/* over artwork: small blur + darker clear fill, white ink (hero is always dark) */
+:root :is(.glass-bead--media, .hero .glass.glass-button--default, .hero .glass.hero__more, .home--hero .home__settings, .row__arrow) {
+  background: linear-gradient(var(--gm-bead-fill-media), var(--gm-bead-fill-media));
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+}
+:root :is(.hero .glass.glass-button--default, .hero .glass.hero__more, .home--hero .home__settings) {
+  --gm-bead-ink: var(--gm-ink-on-media);
+  --gm-bead-fill-media: rgb(20 20 26 / 0.3);
+  --gm-bead-rim:
+    inset 0 1px 0 rgb(255 255 255 / 0.5), inset -1px 0 0 rgb(255 255 255 / 0.16),
+    inset 0 -1px 0 rgb(255 255 255 / 0.2), inset 1px 0 0 rgb(255 255 255 / 0.34);
+  --gm-bead: inset 0 1.5px 1px rgb(255 255 255 / 0.3), inset 0 -1.5px 1.5px rgb(255 255 255 / 0.1), inset 0 -8px 12px rgb(0 0 0 / 0.14);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* selected / primary: accent glass (accent tint + bright rim + bead), contrast ink */
+:root :is(
+  .glass.glass-button--primary, .glass.glass-chip.glass-chip--selected, .chip.glass.is-active, .music-chip.is-active, .music-card__play, .arr-badge
+) {
+  background: linear-gradient(var(--gm-accent-fill), var(--gm-accent-fill));
+  border: 1px solid transparent;
+  box-shadow: var(--gm-accent-rim), var(--gm-bead), 0 1px 2px rgb(0 0 0 / 0.18), 0 4px 14px rgb(var(--accent-rgb) / 0.26);
+  color: var(--jg-accent-contrast);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root .arr-badge { box-shadow: var(--gm-accent-rim); }
+:root[data-glass='solid'] :is(.glass.glass-button--primary, .glass.glass-chip.glass-chip--selected, .chip.glass.is-active, .music-chip.is-active, .music-card__play) {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+}
+/* toggled-on secondary buttons (Played / Favorited) */
+:root .item-actions .glass.glass-button--default.is-on { color: rgb(var(--accent-rgb)); background: linear-gradient(rgb(var(--accent-rgb) / 0.16), rgb(var(--accent-rgb) / 0.16)); }
+:root .item-actions .glass.glass-button--default.is-fav { color: #ff7a93; background: linear-gradient(rgb(255 122 147 / 0.16), rgb(255 122 147 / 0.16)); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .item-actions .glass.glass-button--default.is-fav { color: #d6335a; }
+}
+
+/* ====================================================================== recessed well (+ aliases): fields, selects */
+.glass-well,
+:root :is(.glass.glass-input__field, .arr-select) {
+  background-color: var(--gm-well);
+  border: 1px solid transparent;
+  box-shadow: var(--gm-well-rim);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--jg-text);
+  transition: box-shadow 160ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out;
+}
+/* typing stays legible: the well darkens (dark) / turns near-white (light) on focus */
+:root :is(.glass-well, .glass.glass-input__field, .arr-select):focus,
+:root :is(.glass-well, .glass.glass-input__field):focus-within {
+  background-color: var(--gm-well-focus);
+  border-color: rgb(var(--accent-rgb) / 0.75);
+  box-shadow: var(--gm-well-rim), 0 0 0 3px rgb(var(--accent-rgb) / 0.25);
+  outline: none;
+}
+:root .glass-input--error .glass.glass-input__field { border-color: var(--jg-danger); }
+
+/* ====================================================================== toggle (+ alias .settings__switch) */
+.glass-toggle,
+.settings__switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 51px;
+  height: 31px;
+  margin: 0;
+  border: 0;
+  border-radius: 16px;
+  cursor: pointer;
+  background-color: var(--gm-well);
+  box-shadow: var(--gm-well-rim);
+  transition: background-color 220ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.glass-toggle, .settings__switch)::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 999px;
+  background: var(--gm-thumb);
+  box-shadow: var(--gm-thumb-rim), var(--gm-thumb-drop);
+  transition: transform 380ms var(--lg-spring), width 260ms var(--lg-spring), background 160ms ease-out;
+}
+:is(.glass-toggle, .settings__switch):checked {
+  background-color: var(--gm-on);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.18), inset 0 0 0 0.5px rgb(255 255 255 / 0.18);
+}
+:is(.glass-toggle, .settings__switch):checked::after { transform: translateX(20px); }
+/* gel: the bubble stretches while pressed (iOS 26 behaviour) and turns clear glass */
+:is(.glass-toggle, .settings__switch):active:not(:disabled)::after {
+  width: 33px;
+  background: radial-gradient(circle at 34% 28%, rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.62) 62%, rgb(255 255 255 / 0.42));
+}
+:is(.glass-toggle, .settings__switch):checked:active:not(:disabled)::after { transform: translateX(14px); }
+:is(.glass-toggle, .settings__switch):disabled { opacity: 0.45; cursor: default; }
+:is(.glass-toggle, .settings__switch):focus-visible { outline: 2px solid var(--jg-accent); outline-offset: 2px; }
+
+/* ====================================================================== segmented (GlassSegmented + media Segmented + music tabs)
+   Recessed glass groove with a sliding bubble thumb (spring). The thumb is not a lens (it sits on the groove). */
+:root :is(.glass.glass-segmented:not([data-lens]), .segmented.glass.glass--control, .music-tabs) {
+  background: var(--gm-well);
+  border: 0;
+  box-shadow: var(--gm-well-rim);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root :is(.glass-segmented__indicator, .segmented__thumb, .music-tabs__thumb) {
+  background: linear-gradient(var(--gm-thumb-seg), var(--gm-thumb-seg));
+  border: 0;
+  box-shadow: var(--gm-bead-rim), var(--gm-bead), 0 1px 2px rgb(0 0 0 / 0.16), 0 3px 8px rgb(0 0 0 / 0.12);
+}
+:root[data-glass='solid'] :is(.glass-segmented__indicator, .segmented__thumb, .music-tabs__thumb) {
+  background: var(--jg-surface-2);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16), inset 0 0 0 0.5px var(--jg-hairline);
+}
+
+/* ====================================================================== slider rail + bubble thumb */
+.glass-slider {
+  --lg-slider-rest: var(--gm-well);
+}
+.glass-slider::-webkit-slider-runnable-track { box-shadow: var(--gm-well-rim); }
+.glass-slider::-moz-range-track { box-shadow: var(--gm-well-rim); }
+.glass-slider::-webkit-slider-thumb { background: var(--gm-thumb); box-shadow: var(--gm-thumb-rim), var(--gm-thumb-drop); }
+.glass-slider::-moz-range-thumb { background: var(--gm-thumb); box-shadow: var(--gm-thumb-rim), var(--gm-thumb-drop); }
+
+/* ====================================================================== progress rails (cards, downloads, requests, storage) */
+:root :is(.dl-bar, .dl-storage__meter, .arr-progress, .miniplayer__progress) {
+  background: var(--gm-well);
+  box-shadow: var(--gm-well-rim);
+}
+:root :is(.dl-bar > span, .dl-storage__downloads, .arr-progress__fill, .progress-bar__fill) {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.35), rgb(255 255 255 / 0) 60%);
+}
+/* poster progress: a dark glass rail so the accent reads over bright art */
+.media-card .progress-bar { background: rgb(10 10 14 / 0.5); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18); }
+
+/* ====================================================================== badges on artwork */
+.cast__avatar { box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); }
+/* glass ring over the portrait (rim + specular), drawn above the image */
+.cast__avatar::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: var(--gm-bead-rim), inset 0 1.5px 1px rgb(255 255 255 / 0.2);
+}
+:root .media-card__badge {
+  box-shadow: var(--gm-accent-rim), 0 1px 3px rgb(0 0 0 / 0.35);
+}
+:root .media-card__badge--played {
+  background: rgb(14 14 18 / 0.62);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.32), inset 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 3px rgb(0 0 0 / 0.35);
+}
+
+/* ====================================================================== floats: sheets, menus, toasts, panels
+   The .glass-float material (navglass.css) with text-surface tints. The light override needs the extra :not() to outrank
+   navglass's light token rule. Ink shadows are for clear chrome only: text surfaces drop them. */
+.glass-float:is(.glass-sheet, .glass-menu, .glass-toast, .glass-panel--thick) {
+  --nav-fill: var(--gm-sheet-fill);
+  --fr-fill: var(--gm-sheet-fill);
+  --gf-ink-shadow: none;
+}
+.glass-float:is(.glass-panel--regular, .glass-panel--thin) {
+  --nav-fill: var(--gm-panel-fill);
+  --fr-fill: var(--gm-panel-fill);
+  --gf-ink-shadow: none;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .glass-float:is(.glass-sheet, .glass-menu, .glass-toast, .glass-panel--thick):not(.glass-float--dark) {
+    --nav-fill: var(--gm-sheet-fill);
+    --fr-fill: var(--gm-sheet-fill);
+  }
+  :root:not([data-theme='dark']) .glass-float:is(.glass-panel--regular, .glass-panel--thin):not(.glass-float--dark) {
+    --nav-fill: var(--gm-panel-fill);
+    --fr-fill: var(--gm-panel-fill);
+  }
+}
+.glass-float:is(.glass-sheet, .glass-menu, .glass-toast, .glass-panel) svg { filter: none; }
+.glass-float.glass-panel { border-radius: var(--jg-radius-xl); padding: var(--jg-space-5); }
+
+/* menus inside a glass group cannot blur (nested backdrop root): dense glass instead */
+:root .song__menu {
+  background: linear-gradient(var(--gm-fill-dense), var(--gm-fill-dense));
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--gm-rim), 0 12px 32px rgb(0 0 0 / 0.4);
+}
+:root .queue__row.is-dragging { background: var(--gm-fill-dense); box-shadow: var(--gm-rim), 0 8px 24px rgb(0 0 0 / 0.4); }
+
+/* ====================================================================== accessibility fallbacks */
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root :is(.glass-float--dark, .vp, .vp-sheet) {
+    --gm-fill: var(--jg-surface-solid);
+    --gm-fill-inner: var(--jg-fill);
+    --gm-fill-dense: var(--jg-surface-solid);
+    --gm-filter: none;
+    --gm-spec: none;
+    --gm-sheet-fill: var(--jg-surface-solid);
+    --gm-panel-fill: var(--jg-surface-solid);
+    --gm-bead-fill-media: rgb(0 0 0 / 0.66);
+  }
+  :root :is(.glass-bead--media, .hero .glass.glass-button--default, .hero .glass.hero__more, .home--hero .home__settings, .row__arrow) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root :is(.glass-bead, .glass.glass--control, .glass.glass-button, .glass.glass-chip, .chip.glass, .music-chip, .np__dl, .arr-action,
+    .arr-icon-button, .arr-isearch__iconbtn, .dl-row__play, .vp-sheet__action, .row__arrow, .music-card__play):active:not(:disabled) {
+    transform: none;
+  }
+  :is(.glass-toggle, .settings__switch),
+  :is(.glass-toggle, .settings__switch)::after { transition: none; }
+}
+@media (forced-colors: active) {
+  :root :is(
+    .glass-group, .glass-card, .settings__group, .dl-storage, .dl-list, .dl-banner, .music-banner, .song-list, .arr-test, .arr-rel,
+    .glass-bead, .glass.glass--control, .glass.glass-button, .glass.glass-chip, .chip.glass, .music-chip, .np__dl, .arr-action,
+    .arr-icon-button, .dl-row__play, .glass-well, .glass.glass-input__field, .arr-select, .glass-dense, .arr-code,
+    .glass-segmented, .segmented, .music-tabs, .glass-float
+  ) {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    forced-color-adjust: none;
+  }
+  :root :is(.glass.glass-button--primary, .chip.glass.is-active, .glass-chip--selected, .music-chip.is-active, .segmented__thumb, .glass-segmented__indicator, .music-tabs__thumb) {
+    background: Highlight;
+    color: HighlightText;
+  }
+  :is(.glass-toggle, .settings__switch) { border: 1px solid CanvasText; background: Canvas; }
+  :is(.glass-toggle, .settings__switch):checked { background: Highlight; }
+  :is(.glass-toggle, .settings__switch)::after { background: CanvasText; box-shadow: none; }
+}

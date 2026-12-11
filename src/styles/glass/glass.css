@@ -33,18 +33,7 @@
 .glass--regular { --lg-fill: var(--lg-tint); }
 .glass--thick { --lg-fill: var(--lg-tint-strong); }
 
-/* Flat control material: a translucent fill + 1px hairline. No blur (the wallpaper behind is already
-   blurred, so it reads as glass for free), no gradients. Used by chips, selects, small round buttons. */
-.glass.glass--control {
-  background: var(--jg-fill);
-  border: 1px solid var(--jg-hairline);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-@media (hover: hover) and (pointer: fine) {
-  .glass.glass--control:is(a, button, select):hover { background: var(--jg-fill-hover); }
-}
+/* Control material (.glass--control): the glass bead in surfaces.css (fill + per-side rim + bead light, no blur). */
 
 /* Liquid: bend first, then only a whisper of frost. --lg-refract (url(#lg-N)) and data-lg-lens are
    written together by the engine, so this never applies with an undefined filter. */
@@ -126,31 +115,13 @@ html:root[data-glass='solid'] {
 }
 
 /* ====================================================================== grouped surfaces
-   Light translucent glass for grouped CONTENT (Settings / Diagnostics groups, Downloads cards, song lists).
-   Fill = --jg-surface (token), ONE backdrop-filter per group container (never per row; cheap on mid-range
-   Android), thin inner rim + soft shadow. Blur only: no SVG displacement on big surfaces.
-   Solid mode keeps the opaque --jg-surface-solid fill with no filter or rim. */
-:root:not([data-glass='solid']) :is(
-  .glass-card:not(.glass-card--glass), .settings__group, .dl-storage, .dl-list, .dl-banner, .music-banner, .song-list
-) {
-  -webkit-backdrop-filter: var(--jg-surface-glass-filter);
-  backdrop-filter: var(--jg-surface-glass-filter);
-  box-shadow: var(--jg-surface-glass-rim), var(--jg-surface-glass-drop);
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root:not([data-glass='solid']) { --jg-surface: var(--jg-surface-glass-fallback); }
-}
+   Tier B group material: surfaces.css (.glass-group and its aliases: one backdrop-filter per group, never per row). */
 
 /* ====================================================================== card
-   Default: grouped surface (translucent glass via the token above; opaque in solid mode), no border.
-   `glass` prop opts in to the full floating material. */
+   Default: a Tier B glass group (surfaces.css). `glass` prop opts in to the full floating material. */
 .glass-card {
   border-radius: var(--jg-radius-group);
   overflow: hidden;
-}
-.glass-card:not(.glass-card--glass) {
-  background: var(--jg-surface);
-  border: 0;
 }
 .glass-card--glass { --lg-drop: var(--lg-drop-control); }
 .glass-card--interactive {
@@ -158,12 +129,11 @@ html:root[data-glass='solid'] {
   --lg-press-scale: 0.98;
 }
 @media (hover: hover) and (pointer: fine) {
-  .glass-card--interactive:not(.glass-card--glass):hover { background: var(--jg-surface-hover); }
+  .glass-card--interactive:not(.glass-card--glass):hover { filter: brightness(1.08); }
 }
 
 /* ====================================================================== button
-   default: flat translucent fill + hairline (no blur, no rim gradient).
-   primary: solid accent.  ghost: transparent.
+   default: glass bead (surfaces.css).  primary: accent glass (surfaces.css).  ghost: transparent.
    With `lens` (GlassButton lens / data-lens) it becomes a real floating glass button. */
 .glass-button {
   display: inline-flex;
@@ -183,13 +153,6 @@ html:root[data-glass='solid'] {
   white-space: nowrap;
   text-decoration: none;
 }
-.glass.glass-button:not([data-lens]) {
-  background: var(--jg-fill);
-  border: 1px solid var(--jg-hairline);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
 .glass.glass-button[data-lens] {
   --lg-fill: var(--lg-tint-button);
   --lg-drop: var(--lg-drop-control);
@@ -199,19 +162,9 @@ html:root[data-glass='solid'] {
 .glass-button__icon { display: inline-flex; line-height: 0; }
 .glass-button__icon > svg { width: 1.25em; height: 1.25em; }
 @media (hover: hover) and (pointer: fine) {
-  .glass.glass-button--default:not([data-lens]):hover:not(:disabled) { background: var(--jg-fill-hover); }
   .glass.glass-button--default[data-lens]:hover:not(:disabled) { --lg-fill: var(--lg-tint-control-hover); }
 }
 
-.glass.glass-button.glass-button--primary,
-.glass.glass-button.glass-button--primary[data-lens] {
-  background: rgb(var(--accent-rgb));
-  border: 1px solid transparent;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 4px 14px rgb(var(--accent-rgb) / 0.22);
-  color: var(--jg-accent-contrast);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
 @media (hover: hover) and (pointer: fine) {
   .glass.glass-button--primary:hover:not(:disabled) { filter: brightness(1.06); }
 }
@@ -271,13 +224,11 @@ html:root[data-glass='solid'] {
   height: 6px;
   border-radius: 999px;
   background: var(--lg-slider-track);
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.28);
 }
 .glass-slider::-moz-range-track {
   height: 6px;
   border-radius: 999px;
   background: var(--lg-slider-track);
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.28);
 }
 .glass-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -287,8 +238,6 @@ html:root[data-glass='solid'] {
   margin-top: -8px;
   border: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #eef1f8 55%, #d3d9e6 100%);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.18), inset 0 -1px 1px rgba(0, 0, 0, 0.1);
   transition: transform 260ms var(--lg-spring), background 160ms ease-out;
 }
 .glass-slider::-moz-range-thumb {
@@ -296,8 +245,6 @@ html:root[data-glass='solid'] {
   height: 22px;
   border: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #eef1f8 55%, #d3d9e6 100%);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.18);
   transition: transform 260ms var(--lg-spring);
 }
 /* Gel thumb: swells and turns clear while dragging (iOS 26 behaviour). */
@@ -305,6 +252,9 @@ html:root[data-glass='solid'] {
   transform: scale(1.35, 1.2);
   background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.55) 60%, rgba(255, 255, 255, 0.35));
   transition-duration: 120ms;
+}
+.glass-slider:active:not(:disabled)::-moz-range-thumb {
+  background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.55) 60%, rgba(255, 255, 255, 0.35));
 }
 .glass-slider:active:not(:disabled)::-moz-range-thumb { transform: scale(1.35, 1.2); }
 .glass-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.55), 0 2px 6px rgba(0, 0, 0, 0.35); }
@@ -323,7 +273,7 @@ html:root[data-glass='solid'] {
   animation: lg-fade 200ms ease-out backwards;
 }
 .glass-sheet {
-  --lg-fill: var(--lg-tint-strong);
+  /* material: .glass-float (navglass.css) with the sheet tint (surfaces.css) */
   --lg-pour-origin: bottom center;
   position: relative;
   width: min(640px, 100%);
@@ -333,6 +283,7 @@ html:root[data-glass='solid'] {
   border-radius: var(--jg-radius-xl);
   padding: var(--jg-space-3) var(--jg-space-5) var(--jg-space-5);
   outline: none;
+  color: var(--jg-text);
 }
 .glass-sheet__grabber {
   width: 36px;
@@ -360,33 +311,22 @@ html:root[data-glass='solid'] {
 .glass-input { display: flex; flex-direction: column; gap: 6px; }
 .glass-input__label { font-size: 13px; font-weight: 550; color: var(--jg-text-secondary); padding-left: 2px; }
 .glass.glass-input__field {
+  /* material: recessed glass well (surfaces.css) */
   width: 100%;
   min-height: 44px;
   padding: 11px 14px;
   border-radius: 14px;
-  border: 1px solid transparent;
-  background: var(--jg-field-bg);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  color: var(--jg-text);
   font: inherit;
   outline: none;
-  transition: box-shadow 160ms ease-out, border-color 160ms ease-out;
 }
 .glass.glass-input__field::placeholder { color: var(--jg-text-tertiary); }
-.glass.glass-input__field:focus {
-  border-color: rgb(var(--accent-rgb) / 0.75);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.25);
-}
-.glass-input--error .glass.glass-input__field { border-color: var(--jg-danger); }
 .glass-input__hint { font-size: 12px; color: var(--jg-text-tertiary); padding-left: 2px; }
 .glass-input__error { font-size: 12px; color: var(--jg-danger); padding-left: 2px; }
 .glass.glass-input__field[type='search']::-webkit-search-cancel-button { filter: grayscale(1); }
 
 /* ====================================================================== menu */
 .glass-menu {
-  --lg-fill: var(--lg-tint-strong);
+  /* material: .glass-float + sheet tint (surfaces.css) */
   --lg-pour-origin: top left;
   z-index: 1200;
   display: flex;
@@ -439,7 +379,7 @@ html:root[data-glass='solid'] {
 
 /* ====================================================================== toast */
 .glass-toast {
-  --lg-fill: var(--lg-tint-strong);
+  /* material: .glass-float + sheet tint (surfaces.css) */
   --lg-pour-origin: bottom center;
   display: flex;
   align-items: center;
@@ -471,7 +411,7 @@ html:root[data-glass='solid'] {
   .glass-toast--bottom { bottom: calc(var(--jg-space-5) + var(--jg-miniplayer-height, 0px)); }
 }
 
-/* ====================================================================== chip (flat) */
+/* ====================================================================== chip (glass bead / accent glass when selected: surfaces.css) */
 .glass-chip {
   display: inline-flex;
   align-items: center;
@@ -487,29 +427,13 @@ html:root[data-glass='solid'] {
   user-select: none;
   -webkit-user-select: none;
 }
-.glass.glass-chip:not([data-lens]) {
-  background: var(--jg-fill);
-  border: 1px solid var(--jg-hairline);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
 .glass.glass-chip[data-lens] { --lg-fill: var(--lg-tint-button); --lg-drop: var(--lg-drop-control); }
 .glass-chip:disabled { opacity: 0.45; cursor: default; }
 .glass-chip__icon { display: inline-flex; line-height: 0; }
 .glass-chip__icon > svg { width: 16px; height: 16px; }
-.glass.glass-chip.glass-chip--selected,
-.glass.glass-chip.glass-chip--selected[data-lens] {
-  background: rgb(var(--accent-rgb));
-  border-color: transparent;
-  color: var(--jg-accent-contrast);
-}
-@media (hover: hover) and (pointer: fine) {
-  .glass.glass-chip:not(.glass-chip--selected):hover:not(:disabled) { background: var(--jg-fill-hover); }
-}
 
 /* ====================================================================== segmented control
-   iOS: a flat track with a sliding clear-glass thumb. The track is NOT a glass surface. */
+   Recessed glass groove + sliding bubble thumb (materials in surfaces.css; geometry + motion here). */
 .glass-segmented {
   position: relative;
   display: grid;
@@ -517,13 +441,6 @@ html:root[data-glass='solid'] {
   grid-auto-columns: minmax(0, 1fr);
   padding: 2px;
   border-radius: var(--jg-radius-pill);
-}
-.glass.glass-segmented:not([data-lens]) {
-  background: var(--jg-fill);
-  border: 0;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 .glass-segmented__indicator {
   position: absolute;
@@ -533,19 +450,9 @@ html:root[data-glass='solid'] {
   width: calc((100% - 4px) / var(--seg-count, 1));
   transform: translateX(calc(100% * var(--seg-index, 0)));
   border-radius: var(--jg-radius-pill);
-  border: 0;
-  background: var(--lg-thumb-tint);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 3px 8px rgba(0, 0, 0, 0.1), inset 1px 1px 0 -0.5px rgba(255, 255, 255, 0.45), inset -1px -1px 0 -0.5px rgba(255, 255, 255, 0.16);
-  transition: transform 380ms var(--lg-spring-soft);
+  transition: transform 420ms var(--lg-spring);
   pointer-events: none;
 }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) .glass-segmented__indicator {
-    background: var(--lg-thumb-tint);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 3px 8px rgba(0, 0, 0, 0.08), inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
-  }
-}
-:root[data-glass='solid'] .glass-segmented__indicator { background: var(--jg-surface-2); border-color: var(--jg-hairline); }
 .glass-segmented__indicator[hidden] { display: none; }
 .glass-segmented__option {
   position: relative;
