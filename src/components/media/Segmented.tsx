@@ -1,4 +1,5 @@
 // OWNER: pages agent. Glass chrome: segmented control + filter chips (chrome only, never on content cards).
+// Materials: styles/glass/surfaces.css (recessed groove + sliding bubble thumb; chips are glass beads).
 import type { ReactNode } from 'react';
 import { cx } from '@/lib/cx';
 
@@ -20,8 +21,15 @@ export function Segmented<T extends string>({
   label: string;
   className?: string;
 }) {
+  const index = options.findIndex((o) => o.value === value);
   return (
-    <div className={cx('segmented', 'glass', 'glass--control', className)} role="radiogroup" aria-label={label}>
+    <div
+      className={cx('segmented', 'glass', 'glass--control', className)}
+      role="radiogroup"
+      aria-label={label}
+      style={{ ['--seg-count' as string]: String(Math.max(1, options.length)), ['--seg-index' as string]: String(Math.max(0, index)) }}
+    >
+      <span className="segmented__thumb" aria-hidden="true" hidden={index < 0} />
       {options.map((o) => (
         <button
           key={o.value}

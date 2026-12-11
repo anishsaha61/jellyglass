@@ -6,18 +6,19 @@
 .dl-banner {
   display: flex; align-items: center; gap: var(--jg-space-2); margin-bottom: var(--jg-space-3);
   padding: var(--jg-space-3) var(--jg-space-4); border-radius: var(--jg-radius-md);
-  background: var(--jg-surface); color: var(--jg-warning);
+  color: var(--jg-warning);
 }
 
-.dl-storage { display: flex; flex-direction: column; gap: var(--jg-space-2); padding: var(--jg-space-4); border-radius: var(--jg-radius-group); background: var(--jg-surface); }
+/* .dl-banner / .dl-storage / .dl-list are Tier B glass groups (styles/glass/surfaces.css aliases). */
+.dl-storage { display: flex; flex-direction: column; gap: var(--jg-space-2); padding: var(--jg-space-4); border-radius: var(--jg-radius-group); }
 .dl-storage__head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--jg-space-2); font-weight: 600; }
 .dl-storage__head .jg-muted { font-weight: 400; font-size: 13px; }
-.dl-storage__meter { display: flex; height: 8px; border-radius: 8px; overflow: hidden; background: var(--jg-fill); }
+.dl-storage__meter { display: flex; height: 8px; border-radius: 8px; overflow: hidden; }
 .dl-storage__downloads { background: var(--jg-accent); min-width: 2px; }
-.dl-storage__other { background: rgba(255, 255, 255, 0.28); }
+.dl-storage__other { background: color-mix(in srgb, var(--jg-text) 28%, transparent); }
 .dl-storage__note { font-size: 12px; }
 
-.dl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--jg-surface); border-radius: var(--jg-radius-group); overflow: hidden; }
+.dl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-radius: var(--jg-radius-group); overflow: hidden; }
 .dl-row {
   display: flex; align-items: center; gap: var(--jg-space-2); padding: var(--jg-space-2) var(--jg-space-2) var(--jg-space-2) var(--jg-space-2);
   min-width: 0; position: relative; padding: 10px var(--jg-space-3);
@@ -31,7 +32,7 @@
 .dl-row__body { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .dl-row__title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dl-row__sub { font-size: 12px; color: var(--jg-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dl-row__play { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--jg-fill); }
+.dl-row__play { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; } /* glass bead: surfaces.css */
 
 .dl-poster {
   display: grid; place-items: center; flex: none; width: 56px; height: 56px; overflow: hidden;
@@ -40,7 +41,7 @@
 .dl-poster--video { width: 42px; height: 63px; }
 .dl-poster img { width: 100%; height: 100%; object-fit: cover; }
 
-.dl-bar { display: block; height: 6px; border-radius: 6px; background: var(--jg-fill); overflow: hidden; }
+.dl-bar { display: block; height: 6px; border-radius: 6px; overflow: hidden; } /* recessed rail: surfaces.css */
 .dl-bar > span { display: block; height: 100%; background: var(--jg-accent); transition: width 200ms linear; }
 @media (prefers-reduced-motion: reduce) { .dl-bar > span { transition: none; } }
 
@@ -52,7 +53,9 @@
 }
 .dl-details__list {
   flex: 1 0 100%; list-style: none; margin: 2px 0 4px; padding: var(--jg-space-2) var(--jg-space-3); box-sizing: border-box;
-  display: flex; flex-direction: column; gap: 4px; border-radius: var(--jg-radius-sm); background: var(--jg-fill);
+  display: flex; flex-direction: column; gap: 4px; border-radius: var(--jg-radius-sm);
+  /* recessed glass well inside the list group (no second blur) */
+  background: var(--gm-well); box-shadow: var(--gm-well-rim);
   font-size: 11.5px; line-height: 1.35; color: var(--jg-text-secondary); overflow-wrap: anywhere;
 }
 .dl-details__note { padding-left: var(--jg-space-3); color: var(--jg-text-tertiary); }

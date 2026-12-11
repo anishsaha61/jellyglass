@@ -1,5 +1,6 @@
 /* OWNER: music/offline agent. Styles for MiniPlayer, NowPlaying, QueueSheet and MusicPage.
-   Content cards are opaque; glass is used only for chrome (mini player, sheets). */
+   Album art stays image-first; glass materials (styles/glass/surfaces.css): .song-list / .music-banner = Tier B groups,
+   .music-chip / .np__dl = glass beads, .music-tabs = recessed groove + sliding bubble, chrome = .glass-float. */
 
 /* ---------- shared ---------- */
 .music-iconbtn {
@@ -91,7 +92,7 @@
 @media (hover: none) and (pointer: coarse) { .np__volume { display: none; } .np__footer { justify-content: flex-end; } }
 .np__dl {
   display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: var(--jg-radius-pill);
-  border: 1px solid var(--jg-hairline); background: var(--jg-fill); color: var(--jg-text); font: inherit; font-size: 13px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .np__dl.is-on { color: var(--jg-success); }
 
@@ -108,7 +109,7 @@
   transition: transform 160ms var(--jg-ease);
 }
 .queue__row.is-current { background: var(--jg-fill); }
-.queue__row.is-dragging { z-index: 2; background: var(--jg-bg-elevated); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.queue__row.is-dragging { z-index: 2; } /* dense glass: surfaces.css */
 .queue__main {
   display: flex; align-items: center; gap: var(--jg-space-3); flex: 1; min-width: 0; height: 100%;
   background: none; border: 0; padding: 0 var(--jg-space-2); color: inherit; font: inherit; text-align: left; cursor: pointer;
@@ -128,24 +129,32 @@
 .music-page__head h1 { margin: 0; }
 .music-banner {
   margin: var(--jg-space-3) 0; padding: var(--jg-space-3) var(--jg-space-4); border-radius: var(--jg-radius-md);
-  background: var(--jg-surface); color: var(--jg-text-secondary);
+  color: var(--jg-text-secondary);
 }
 .music-banner a { color: var(--jg-accent); }
 .music-libs { display: flex; gap: var(--jg-space-2); flex-wrap: wrap; margin: var(--jg-space-3) 0 0; }
 .music-chip {
-  padding: 6px 14px; border-radius: var(--jg-radius-pill); border: 1px solid var(--jg-hairline);
-  background: var(--jg-fill); color: var(--jg-text-secondary); font: inherit; cursor: pointer;
+  padding: 6px 14px; border-radius: var(--jg-radius-pill); font: inherit; font-weight: 600; font-size: 13.5px; cursor: pointer;
 }
-.music-chip.is-active { color: var(--jg-accent-contrast); background: var(--jg-accent); border-color: transparent; }
+/* Recessed groove with a sliding bubble thumb (.music-tabs__thumb; --seg-count / --seg-index from MusicPage). */
 .music-tabs {
-  display: flex; gap: 2px; margin: var(--jg-space-4) 0; padding: 3px; width: fit-content; max-width: 100%; overflow-x: auto;
-  border-radius: var(--jg-radius-pill); background: var(--jg-fill); border: 0;
+  position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  margin: var(--jg-space-4) 0; padding: 2px; width: min(100%, 420px);
+  border-radius: var(--jg-radius-pill);
+}
+.music-tabs__thumb {
+  position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--seg-count, 1));
+  transform: translateX(calc(100% * var(--seg-index, 0))); border-radius: var(--jg-radius-pill); pointer-events: none;
+  transition: transform 420ms var(--lg-spring);
 }
 .music-tab {
-  padding: 7px 16px; border: 0; border-radius: var(--jg-radius-pill); background: transparent;
-  color: var(--jg-text-secondary); font: inherit; cursor: pointer; white-space: nowrap;
+  position: relative; z-index: 1; min-width: 0; padding: 7px 10px; border: 0; border-radius: var(--jg-radius-pill); background: transparent;
+  color: var(--lg-seg-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color 180ms ease-out, transform 260ms var(--lg-spring); -webkit-tap-highlight-color: transparent;
 }
-.music-tab.is-active { background: var(--lg-thumb-tint); color: var(--jg-text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 3px 8px rgba(0, 0, 0, 0.1), inset 0 0 0 0.5px var(--jg-hairline); }
+.music-tab:active { transform: scale(0.94); transition-duration: 90ms; }
+.music-tab.is-active { color: var(--lg-seg-ink-active); }
+@media (prefers-reduced-motion: reduce) { .music-tabs__thumb { transition: none; } .music-tab:active { transform: none; } }
 
 .music-row { margin: var(--jg-space-4) 0 var(--jg-space-5); }
 .music-row__title { font-size: 18px; margin: 0 0 var(--jg-space-3); }
@@ -159,10 +168,10 @@
 .music-card__title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .music-card__sub { font-size: 12px; color: var(--jg-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .music-card__play {
+  /* accent glass orb (surfaces.css) */
   position: absolute; right: 14px; bottom: 62px; width: 38px; height: 38px;
-  display: grid; place-items: center; border: 0; border-radius: 50%; cursor: pointer;
-  background: var(--jg-accent); color: var(--jg-accent-contrast); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-  opacity: 0.95;
+  display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+  transition: transform 260ms var(--lg-spring), filter 180ms ease-out, opacity var(--jg-duration) var(--jg-ease);
 }
 .music-card__play:disabled { opacity: 0.5; }
 @media (hover: hover) {
@@ -173,7 +182,7 @@
 
 /* One glass group (blur lives on .song-list, see glass.css "grouped surfaces"); rows are transparent with inset hairlines.
    No overflow:hidden here: the row menu pops out of the list. */
-.song-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--jg-surface); border-radius: var(--jg-radius-group); }
+.song-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-radius: var(--jg-radius-group); }
 .song { display: flex; align-items: center; position: relative; }
 .song + .song::before { content: ''; position: absolute; top: 0; right: 0; left: 64px; height: 1px; transform: scaleY(0.5); transform-origin: top; background: var(--jg-separator); pointer-events: none; }
 .song.is-current .song__title { color: var(--jg-accent); }
@@ -185,8 +194,8 @@
 .song__time { font-size: 12px; color: var(--jg-text-secondary); font-variant-numeric: tabular-nums; }
 .song__menu-wrap { position: relative; }
 .song__menu {
+  /* dense glass (inside the song-list group, which is a backdrop root: no blur here), surfaces.css */
   position: absolute; right: 8px; top: 100%; z-index: 5; min-width: 170px; padding: 4px; display: flex; flex-direction: column;
-  background: var(--jg-bg-elevated); border: 1px solid var(--jg-glass-border); border-radius: var(--jg-radius-sm); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 .song__menu button { padding: 10px 12px; text-align: left; background: none; border: 0; border-radius: 8px; color: var(--jg-text); font: inherit; cursor: pointer; }
 .song__menu button:hover:not(:disabled) { background: var(--jg-fill); }
@@ -196,5 +205,3 @@
   .music-iconbtn, .np__play, .queue__row, .music-card__play { transition: none; }
 }
 .music-grid__title { margin: var(--jg-space-4) 0 var(--jg-space-3); }
-/* Mini player = floating chrome: clearer than a sheet, but enough tint for two lines of text. */
-.miniplayer.glass { --lg-fill: color-mix(in srgb, var(--lg-tint-strong) 72%, transparent); }

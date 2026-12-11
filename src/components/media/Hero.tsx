@@ -57,7 +57,7 @@ function HeroSlide({ item, active }: { item: BaseItemDto; active: boolean }) {
               {resumeTicks > 0 ? 'Resume' : 'Play'}
             </GlassButton>
           ) : null}
-          <Link to={`/item/${item.Id}`} tabIndex={active ? 0 : -1} className="glass glass-button glass-button--md hero__more" data-lens="button">
+          <Link to={`/item/${item.Id}`} tabIndex={active ? 0 : -1} className="glass glass-button glass-button--default glass-button--md lg-press hero__more">
             <span className="glass-button__icon">
               <InfoIcon width={18} height={18} />
             </span>

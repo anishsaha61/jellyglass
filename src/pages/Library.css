@@ -21,8 +21,7 @@
 .library__select select {
   appearance: none; -webkit-appearance: none; color: var(--jg-text); font: inherit; font-size: 13px;
   padding: 6px 28px 6px 14px; border-radius: var(--jg-radius-pill); cursor: pointer; max-width: 180px; height: 34px;
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
+  font-weight: 600; /* glass bead + chevron: styles/glass/surfaces.css */
 }
 .library__select select option { color: #000; }
 .library__body { min-height: 40vh; }

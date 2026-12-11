@@ -1,4 +1,5 @@
-/* OWNER: pages agent. Media components: cards (opaque), rows, grids, hero, lists, chips, skeletons. */
+/* OWNER: pages agent. Media components: cards (image-first, no glass on posters), rows, grids, hero, lists, chips,
+   skeletons. Glass materials for chips / segmented / badges / buttons over art: styles/glass/surfaces.css. */
 
 /* ---------- shared ---------- */
 .link-button { background: none; border: 0; padding: 0; color: var(--jg-accent); cursor: pointer; font: inherit; text-decoration: underline; }
@@ -7,7 +8,8 @@
 
 /* ---------- skeleton ---------- */
 .skeleton {
-  background: linear-gradient(100deg, var(--jg-bg-elevated) 30%, rgba(255, 255, 255, 0.08) 50%, var(--jg-bg-elevated) 70%);
+  /* translucent glass placeholder (no blur): reads on the wallpaper in dark and light, shimmer = specular sweep */
+  background: linear-gradient(100deg, color-mix(in srgb, var(--jg-text) 6%, transparent) 30%, color-mix(in srgb, var(--jg-text) 12%, transparent) 50%, color-mix(in srgb, var(--jg-text) 6%, transparent) 70%);
   background-size: 200% 100%;
   animation: jg-shimmer 1.4s linear infinite;
   border-radius: var(--jg-radius-sm);
@@ -73,11 +75,9 @@
 .row__track::-webkit-scrollbar { display: none; }
 .row__track--skeleton { overflow: hidden; }
 .row__arrow {
-  position: absolute; top: 40%; transform: translateY(-50%); z-index: 2;
-  width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(20, 20, 26, 0.32); color: #fff; cursor: pointer; display: none; place-items: center;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  -webkit-backdrop-filter: blur(10px) saturate(180%); backdrop-filter: blur(10px) saturate(180%);
+  /* glass bead over artwork (surfaces.css .glass-bead--media) */
+  position: absolute; top: 40%; translate: 0 -50%; z-index: 2;
+  width: 40px; height: 40px; border-radius: 50%; color: #fff; cursor: pointer; display: none; place-items: center;
 }
 .row__arrow--prev { left: 8px; }
 .row__arrow--next { right: 8px; }
@@ -95,23 +95,29 @@
 .poster-grid .media-card { --card-w: auto; }
 .poster-grid__sentinel { height: 1px; }
 
-/* ---------- segmented + chips (glass chrome) ---------- */
-.segmented { display: inline-flex; padding: 3px; border-radius: var(--jg-radius-pill); gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+/* ---------- segmented + chips (glass chrome; materials in surfaces.css) ---------- */
+/* Recessed groove, equal columns, sliding bubble thumb (.segmented__thumb, --seg-count / --seg-index). */
+.segmented {
+  position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  padding: 2px; border-radius: var(--jg-radius-pill); max-width: 100%;
+}
+.segmented__thumb {
+  position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--seg-count, 1));
+  transform: translateX(calc(100% * var(--seg-index, 0))); border-radius: var(--jg-radius-pill); pointer-events: none;
+  transition: transform 420ms var(--lg-spring);
+}
 .segmented__item {
-  border: 0; background: transparent; color: var(--jg-text-secondary); cursor: pointer;
+  position: relative; z-index: 1; min-width: 0; border: 0; background: transparent; color: var(--lg-seg-ink); cursor: pointer;
   padding: 6px 14px; border-radius: var(--jg-radius-pill); font-size: 13px; font-weight: 600; white-space: nowrap;
-  transition: background var(--jg-duration) var(--jg-ease), color var(--jg-duration) var(--jg-ease);
+  overflow: hidden; text-overflow: ellipsis;
+  transition: color 180ms ease-out, transform 260ms var(--lg-spring); -webkit-tap-highlight-color: transparent;
 }
-.segmented.glass.glass--control { padding: 2px; border: 0; }
-.segmented__item.is-active {
-  color: var(--jg-text); background: var(--lg-thumb-tint);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 3px 8px rgba(0, 0, 0, 0.1), inset 0 0 0 0.5px var(--jg-hairline);
-}
+.segmented__item:active { transform: scale(0.94); transition-duration: 90ms; }
+.segmented__item.is-active { color: var(--lg-seg-ink-active); }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: var(--jg-radius-pill);
-  color: var(--jg-text); font-size: 13px; cursor: pointer; text-decoration: none; white-space: nowrap; flex: 0 0 auto;
+  color: var(--jg-text); font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; flex: 0 0 auto;
 }
-.chip.glass.is-active { background: rgb(var(--accent-rgb)); color: var(--jg-accent-contrast); border-color: transparent; }
 
 /* ---------- hero ---------- */
 .hero { position: relative; margin: 0 calc(var(--jg-space-4) * -1); }
@@ -154,11 +160,7 @@
 .hero__overview { margin: 0; font-size: 14px; color: rgba(255, 255, 255, 0.78); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .hero__actions { display: flex; gap: var(--jg-space-2); margin-top: var(--jg-space-2); flex-wrap: wrap; }
 .hero__more { text-decoration: none; }
-/* Floating glass button on artwork: always light ink (the hero is always dark). */
-.hero .glass.glass-button--default, .hero .glass.hero__more {
-  --lg-fill: rgba(255, 255, 255, 0.14); --lg-rim-hi: rgba(255, 255, 255, 0.6); --lg-rim-mid: rgba(255, 255, 255, 0.24); --lg-rim-lo: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
+/* Floating glass buttons on artwork (Details, Settings): glass beads with a small blur and white ink (surfaces.css). */
 .hero__progress { position: relative; left: auto; right: auto; bottom: auto; width: min(160px, 52%); height: 4px; margin-top: 2px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.28); }
 .hero__progress .progress-bar__fill { border-radius: 999px; }
 .hero__dots { position: absolute; left: 0; right: 0; bottom: var(--jg-space-3); display: flex; justify-content: center; gap: 4px; }
@@ -203,13 +205,13 @@
 
 /* ---------- item actions ---------- */
 .item-actions { display: flex; flex-wrap: wrap; gap: var(--jg-space-2); align-items: center; }
-.item-actions .glass.is-on { background: var(--jg-fill-hover); color: rgb(var(--accent-rgb)); }
-.item-actions .is-fav { color: #ff7a93; }
+/* Played / Favorited states: tinted glass beads (surfaces.css). */
 .item-actions__msg { font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; }
-  .media-card__frame, .media-card__img, .hero__dot::after, .segmented__item { transition: none; }
+  .media-card__frame, .media-card__img, .hero__dot::after, .segmented__item, .segmented__thumb { transition: none; }
+  .segmented__item:active { transform: none; }
   .media-card:hover .media-card__frame { transform: none; }
   .row__track, .hero__track { scroll-behavior: auto; }
 }

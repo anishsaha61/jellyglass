@@ -1,5 +1,7 @@
 /* OWNER: arr integration. Builds on the Settings grouped-list styles (settings__group / settings__row) so Radarr/Sonarr
-   screens read as part of the same iOS inset-grouped language; only arr-specific bits live here. Tokens only. */
+   screens read as part of the same iOS inset-grouped language; only arr-specific bits live here. Tokens only.
+   Glass materials come from styles/glass/surfaces.css: .arr-test / .arr-rel = Tier B groups (inner fill inside sheets),
+   .arr-code = Tier C dense, .arr-select = recessed well, .arr-action / .arr-icon-button / .arr-isearch__iconbtn = beads. */
 
 /* ---- poster thumb with letter placeholder ---- */
 .arr-poster {
@@ -65,7 +67,7 @@
 .arr-form__error { color: var(--jg-danger); font-size: 14px; margin: var(--jg-space-3) 0 0; }
 .arr-select {
   flex: 0 1 auto; min-width: 0; max-width: 58%; height: 34px; padding: 0 28px 0 12px; border-radius: 10px;
-  border: 1px solid var(--jg-hairline); background-color: var(--jg-fill); color: var(--jg-text); font-size: 15px;
+  font-size: 15px;
   appearance: none; -webkit-appearance: none; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
   background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat;
@@ -82,7 +84,7 @@
 .arr-conn__key .glass-input__field { padding-right: 76px; }
 .arr-conn__remove { display: flex; align-items: center; gap: var(--jg-space-2); flex-wrap: wrap; font-size: 14px; }
 .arr-conn__remove-link { align-self: center; color: var(--jg-danger); text-decoration: none; font-size: 14px; margin-top: var(--jg-space-2); }
-.arr-test { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding: var(--jg-space-3) var(--jg-space-4); border-radius: var(--jg-radius-group); background: var(--jg-surface); font-size: 14px; line-height: 1.4; }
+.arr-test { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding: var(--jg-space-3) var(--jg-space-4); border-radius: var(--jg-radius-group); font-size: 14px; line-height: 1.4; }
 .arr-test strong { font-size: 15px; }
 .arr-test--ok strong { color: var(--jg-success); }
 .arr-test--warn strong { color: var(--jg-warning); }
@@ -96,7 +98,7 @@
 .arr-cors code, .arr-cors__steps code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all; }
 .arr-code {
   margin: var(--jg-space-3) 0 0; padding: var(--jg-space-3); border-radius: 12px; max-height: 38vh; overflow: auto;
-  background: var(--jg-surface); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5;
   white-space: pre; tab-size: 4; user-select: text; -webkit-user-select: text;
 }
 .arr-cors__copied { margin-right: auto; font-size: 13px; }
@@ -112,7 +114,7 @@
 .arr-section-head .glass-button { margin: 0 var(--jg-space-2) 6px 0; }
 .arr-queue__status { display: flex; align-items: center; gap: var(--jg-space-2); flex-wrap: wrap; font-size: 13px; }
 .arr-queue__pct { font-variant-numeric: tabular-nums; font-weight: 600; }
-.arr-progress { display: block; width: 100%; height: 4px; border-radius: 2px; background: var(--jg-fill); overflow: hidden; margin: 2px 0; }
+.arr-progress { display: block; width: 100%; height: 4px; border-radius: 2px; overflow: hidden; margin: 2px 0; }
 .arr-progress__fill { display: block; height: 100%; border-radius: inherit; background: var(--jg-accent); transition: width 600ms var(--jg-ease); }
 .arr-progress__fill--warn { background: var(--jg-warning); }
 .arr-progress__fill--bad { background: var(--jg-danger); }
@@ -121,10 +123,8 @@
 .arr-notes--bad { color: var(--jg-danger); }
 @media (prefers-color-scheme: light) { .arr-notes { color: color-mix(in srgb, var(--jg-warning) 55%, #000); } .arr-notes--bad { color: var(--jg-danger); } }
 .arr-icon-button {
-  flex: 0 0 auto; align-self: center; width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center;
-  background: var(--jg-fill); color: var(--jg-text-secondary); cursor: pointer;
+  flex: 0 0 auto; align-self: center; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
 }
-.arr-icon-button:active { background: var(--jg-fill-hover); }
 .arr-cal__heading { font-size: 20px; margin: var(--jg-space-5) var(--jg-space-1) 0; }
 .arr-cal__empty { margin: var(--jg-space-2) var(--jg-space-1) 0; font-size: 14px; }
 .arr-day { margin-top: var(--jg-space-3); }
@@ -137,7 +137,7 @@
 .arr-chip { display: inline-flex; align-items: center; gap: 6px; }
 .arr-badge {
   min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center;
-  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; background: rgb(var(--accent-rgb)); color: var(--jg-accent-contrast);
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) { .arr-progress__fill { transition: none; } }
@@ -156,15 +156,12 @@
 .arr-isearch__kicker { font-size: 12px; font-weight: 500; letter-spacing: 0.02em; text-transform: uppercase; }
 .arr-isearch__name { font-size: 18px; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .arr-isearch__iconbtn {
-  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer;
-  background: var(--jg-fill); color: var(--jg-text); -webkit-tap-highlight-color: transparent;
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
 }
-.arr-isearch__iconbtn:active { background: var(--jg-fill-hover); }
 .arr-isearch__body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   margin: 0 calc(-1 * var(--jg-space-5)); padding: 0 var(--jg-space-5) calc(var(--jg-space-5) + var(--jg-safe-bottom));
 }
-.arr-isearch .settings__group { border: 0.5px solid var(--jg-hairline); }
 .arr-isearch__intro { font-size: 14px; line-height: 1.4; margin: 0 0 var(--jg-space-3); }
 .arr-isearch__state { display: flex; flex-direction: column; align-items: center; gap: var(--jg-space-2); text-align: center; padding: var(--jg-space-6) var(--jg-space-3); }
 .arr-isearch__state--wide { align-items: stretch; text-align: center; padding-top: var(--jg-space-4); }
@@ -229,7 +226,7 @@
 .arr-rel-list { list-style: none; margin: var(--jg-space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--jg-space-3); }
 .arr-rel {
   display: flex; flex-direction: column; gap: var(--jg-space-2); padding: var(--jg-space-3) var(--jg-space-3) var(--jg-space-3);
-  border-radius: var(--jg-radius-group); background: var(--jg-surface); border: 0.5px solid var(--jg-hairline); min-width: 0;
+  border-radius: var(--jg-radius-group); min-width: 0;
 }
 .arr-rel--skeleton { gap: 10px; padding: var(--jg-space-4); }
 .arr-rel-list--skeleton { margin-top: var(--jg-space-3); text-align: left; }
@@ -281,10 +278,9 @@
 .arr-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--jg-space-2); padding: var(--jg-space-2) var(--jg-space-3); min-height: 0; }
 .arr-actions::before { display: none; }
 .arr-action {
-  min-height: 48px; padding: 6px 8px; border: 0; border-radius: 12px; background: var(--jg-fill); color: var(--jg-accent); font: inherit; font-size: 15px; font-weight: 550;
-  display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; line-height: 1.2; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  min-height: 48px; padding: 6px 8px; border-radius: 14px; font: inherit; font-size: 15px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; line-height: 1.2; cursor: pointer;
 }
-.arr-action:active:not(:disabled) { background: var(--jg-fill-hover); }
 .arr-action:disabled { opacity: 0.6; cursor: default; }
 .arr-action svg { flex: 0 0 auto; }
 .arr-season-search { flex: 0 0 auto; width: 44px; height: 44px; margin: -6px 0; border-radius: 50%; border: 0; display: grid; place-items: center; background: none; color: var(--jg-accent); cursor: pointer; }

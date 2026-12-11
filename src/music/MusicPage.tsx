@@ -291,7 +291,13 @@ export default function MusicPage() {
         </div>
       ) : null}
 
-      <div className="music-tabs" role="tablist" aria-label="Music sections">
+      <div
+        className="music-tabs"
+        role="tablist"
+        aria-label="Music sections"
+        style={{ ['--seg-count' as string]: String(TABS.length), ['--seg-index' as string]: String(Math.max(0, TABS.findIndex((t) => t.id === tab))) }}
+      >
+        <span className="music-tabs__thumb" aria-hidden="true" />
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={cx('music-tab', tab === t.id && 'is-active')} onClick={() => setParam('tab', t.id)}>
             {t.label}
