@@ -1,9 +1,14 @@
 // OWNER: glass design system agent. Modal bottom sheet (mobile, floating with inset margins) /
 // centered dialog (desktop). Renders nothing when closed. Pours open; Escape and scrim click close it.
+// Material: the tab bar's `.glass-float` (rim, sheen, shadow, frosted/solid modes from navglass.css) with a strong sheet
+// tint (glass.css). Small sheets (confirm dialogs, <= SHEET_LENS maxArea) get a budgeted refraction lens (priority 90);
+// bigger ones keep the frosted float material (Tier B). Content inside never uses backdrop-filter (the sheet is a
+// backdrop root): nested groups get the inner glass fill instead.
 import { forwardRef, useEffect, useId, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '@/lib/cx';
-import { lensAttr, useMergedRef } from './useMergedRef';
+import { useGlassFloat } from '@/lib/glass/useGlassFloat';
+import { useMergedRef } from './useMergedRef';
 import { usePortalContainer } from './usePortalContainer';
 
 export interface GlassSheetProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
@@ -15,18 +20,24 @@ export interface GlassSheetProps extends Omit<HTMLAttributes<HTMLDivElement>, 't
   /** Render into document.body (default true) so the sheet escapes transformed / glass ancestors. While an
    *  element is fullscreen the sheet portals into that element instead (it would be invisible otherwise). */
   portal?: boolean;
-  /** Refraction in liquid mode (default 'sheet'; big desktop sheets fall back to frosted automatically). */
+  /** Refraction in liquid mode for small sheets (default true). A string is a lens config "bezel/scale/blur/maxArea". */
   lens?: boolean | string;
+  /** Pin the dark material (sheets over the video player). */
+  dark?: boolean;
 }
 
+/** bezel/scale/blur/maxArea: only dialog-sized sheets (<= 150k px², e.g. 374x400) are lensed. */
+export const SHEET_LENS = '18/28/10/150000';
+
 export const GlassSheet = forwardRef<HTMLDivElement, GlassSheetProps>(function GlassSheet(
-  { className, open, onClose, title, headerAction, portal = true, lens, children, ...rest },
+  { className, open, onClose, title, headerAction, portal = true, lens, dark, children, ...rest },
   ref,
 ) {
   const localRef = useRef<HTMLDivElement | null>(null);
   const setRef = useMergedRef(ref, localRef);
   const titleId = useId();
   const container = usePortalContainer();
+  useGlassFloat(localRef, open && lens !== false);
 
   useEffect(() => {
     if (!open || !onClose) return;
@@ -54,8 +65,9 @@ export const GlassSheet = forwardRef<HTMLDivElement, GlassSheetProps>(function G
         aria-modal="true"
         aria-labelledby={title && !rest['aria-label'] ? titleId : undefined}
         tabIndex={-1}
-        data-lens={lensAttr(lens ?? true, 'sheet')}
-        className={cx('glass', 'glass--thick', 'glass-sheet', 'lg-pour', className)}
+        data-nav-lens={typeof lens === 'string' ? lens : SHEET_LENS}
+        data-lens-priority="90"
+        className={cx('glass-float', dark && 'glass-float--dark', 'glass-sheet', 'lg-pour', className)}
         onClick={(e) => e.stopPropagation()}
         {...rest}
       >

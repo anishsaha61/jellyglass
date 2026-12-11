@@ -1,30 +1,32 @@
-// OWNER: glass design system agent. Glass panel (real backdrop glass).
-// Use for floating / hero surfaces (sticky bars, the login card, overlays). For content groups use GlassCard.
-import { forwardRef, type HTMLAttributes } from 'react';
+// OWNER: glass design system agent. Glass panel: a floating surface in the tab bar's material (.glass-float).
+// Use for floating / hero surfaces (the login card, install / update banners, the player error card). For content groups
+// use GlassCard / `.glass-group`. No lens by default (panels are big or long-lived): pass `lens` to request a budgeted one.
+import { forwardRef, useRef, type HTMLAttributes } from 'react';
 import { cx } from '@/lib/cx';
-import { lensAttr } from './useMergedRef';
+import { useGlassFloat } from '@/lib/glass/useGlassFloat';
+import { useMergedRef } from './useMergedRef';
 
 export interface GlassPanelProps extends HTMLAttributes<HTMLDivElement> {
-  /** Tint strength: thin = clearest (floating chrome), regular, thick = most legible. */
+  /** Tint strength: thin = clearest (floating chrome), regular, thick = most legible (text-heavy). */
   variant?: 'thin' | 'regular' | 'thick';
-  /**
-   * Refraction in liquid mode. true = 'panel' preset, or a preset name / "bezel/scale/blur".
-   * Defaults to true for `thick` panels (hero surfaces), false otherwise. Large panels (> ~260k px^2)
-   * are skipped automatically and stay frosted.
-   */
+  /** Refraction in liquid mode (budgeted). true = float defaults, or a lens config "bezel/scale/blur/maxArea". */
   lens?: boolean | string;
+  /** Pin the dark material (video player). */
+  dark?: boolean;
 }
 
 export const GlassPanel = forwardRef<HTMLDivElement, GlassPanelProps>(function GlassPanel(
-  { className, variant = 'regular', lens, ...rest },
+  { className, variant = 'regular', lens, dark, ...rest },
   ref,
 ) {
-  const lensValue = lensAttr(lens ?? variant === 'thick', 'panel');
+  const local = useRef<HTMLDivElement | null>(null);
+  const setRef = useMergedRef(ref, local);
+  useGlassFloat(local, !!lens);
   return (
     <div
-      ref={ref}
-      data-lens={lensValue}
-      className={cx('glass', `glass--${variant}`, 'glass-panel', className)}
+      ref={setRef}
+      data-nav-lens={typeof lens === 'string' ? lens : undefined}
+      className={cx('glass-float', dark && 'glass-float--dark', `glass-panel--${variant}`, 'glass-panel', className)}
       {...rest}
     />
   );

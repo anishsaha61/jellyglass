@@ -60,7 +60,7 @@ function useCloseOnHistoryBack(open: boolean, onClose: () => void) {
 export function OptionSheet<T>({ open, title, options, value, onSelect, onClose, emptyText }: OptionSheetProps<T>) {
   useCloseOnHistoryBack(open, onClose);
   return (
-    <GlassSheet open={open} onClose={onClose} title={title} className="vp-sheet" aria-label={title}>
+    <GlassSheet open={open} onClose={onClose} title={title} dark className="vp-sheet" aria-label={title}>
       {options.length === 0 ? <p className="vp-sheet__empty">{emptyText ?? 'Nothing to choose.'}</p> : null}
       <ul className="vp-sheet__list" role="listbox" aria-label={title}>
         {options.map((o, i) => {

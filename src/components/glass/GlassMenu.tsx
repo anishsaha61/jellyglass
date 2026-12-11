@@ -27,7 +27,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '@/lib/cx';
-import { lensAttr, useMergedRef } from './useMergedRef';
+import { useGlassFloat } from '@/lib/glass/useGlassFloat';
+import { useMergedRef } from './useMergedRef';
 import { usePortalContainer } from './usePortalContainer';
 
 export interface GlassMenuProps extends HTMLAttributes<HTMLDivElement> {
@@ -37,7 +38,7 @@ export interface GlassMenuProps extends HTMLAttributes<HTMLDivElement> {
   anchorRef?: RefObject<HTMLElement | null>;
   side?: 'bottom' | 'top';
   align?: 'start' | 'end';
-  /** Refraction in liquid mode (default 'menu'). */
+  /** Refraction in liquid mode (default true, budgeted, priority 90). A string is a lens config "bezel/scale/blur/maxArea". */
   lens?: boolean | string;
 }
 
@@ -53,6 +54,7 @@ export const GlassMenu = forwardRef<HTMLDivElement, GlassMenuProps>(function Gla
   const [pos, setPos] = useState<{ left: number; top: number; side: 'bottom' | 'top' } | null>(null);
   const portaled = Boolean(anchorRef);
   const container = usePortalContainer();
+  useGlassFloat(localRef, open && lens !== false);
 
   // Position next to the anchor (portal mode). Flip to the other side if it doesn't fit.
   useLayoutEffect(() => {
@@ -136,10 +138,10 @@ export const GlassMenu = forwardRef<HTMLDivElement, GlassMenuProps>(function Gla
     <div
       ref={setRef}
       role="menu"
-      data-lens={lensAttr(lens ?? true, 'menu')}
+      data-nav-lens={typeof lens === 'string' ? lens : '16/24/10/120000'}
+      data-lens-priority="90"
       className={cx(
-        'glass',
-        'glass--thick',
+        'glass-float',
         'glass-menu',
         portaled ? 'glass-menu--portal' : 'glass-menu--inline',
         `glass-menu--${effSide}`,

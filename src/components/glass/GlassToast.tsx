@@ -2,10 +2,11 @@
 // Controlled: render <GlassToast open={!!msg} onClose={() => setMsg(null)}>{msg}</GlassToast>.
 // placement 'bottom' (default) floats above the tab bar + mini player; 'top' under the status bar;
 // 'inline' leaves positioning to you.
-import { forwardRef, useEffect, type HTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useGlassFloat } from '@/lib/glass/useGlassFloat';
 import { createPortal } from 'react-dom';
 import { cx } from '@/lib/cx';
-import { lensAttr } from './useMergedRef';
+import { useMergedRef } from './useMergedRef';
 import { usePortalContainer } from './usePortalContainer';
 
 export interface GlassToastProps extends HTMLAttributes<HTMLDivElement> {
@@ -27,6 +28,9 @@ export const GlassToast = forwardRef<HTMLDivElement, GlassToastProps>(function G
   ref,
 ) {
   const container = usePortalContainer();
+  const local = useRef<HTMLDivElement | null>(null);
+  const setRef = useMergedRef(ref, local);
+  useGlassFloat(local, open && lens !== false);
   useEffect(() => {
     if (!open || !onClose || duration <= 0) return;
     const t = window.setTimeout(onClose, duration);
@@ -36,11 +40,12 @@ export const GlassToast = forwardRef<HTMLDivElement, GlassToastProps>(function G
   if (!open) return null;
   const node = (
     <div
-      ref={ref}
+      ref={setRef}
       role={tone === 'assertive' ? 'alert' : 'status'}
       aria-live={tone}
-      data-lens={lensAttr(lens ?? true, 'toast')}
-      className={cx('glass', 'glass--thick', 'glass-toast', `glass-toast--${placement}`, 'lg-pour', className)}
+      data-nav-lens={typeof lens === 'string' ? lens : '14/22/8/'}
+      data-lens-priority="90"
+      className={cx('glass-float', 'glass-toast', `glass-toast--${placement}`, 'lg-pour', className)}
       {...rest}
     >
       {icon ? <span className="glass-toast__icon">{icon}</span> : null}

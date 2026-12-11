@@ -354,7 +354,7 @@
   height: 4px;
   border-radius: var(--jg-radius-pill);
   background: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.25);
   overflow: hidden;
   transition: height var(--jg-duration) var(--jg-ease);
 }
@@ -377,6 +377,7 @@
   background: var(--jg-text);
 }
 .vp-seek__thumb {
+  /* glass bubble thumb: swells (spring) and turns clear while scrubbing, like the tab bar bubble */
   position: absolute;
   top: 50%;
   width: 14px;
@@ -384,15 +385,18 @@
   margin-left: -7px;
   margin-top: -7px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+  background: var(--gm-thumb, #fff);
+  box-shadow: var(--gm-thumb-rim, none), 0 1px 6px rgba(0, 0, 0, 0.4);
   transform: scale(0.8);
-  transition: transform var(--jg-duration) var(--jg-ease);
+  transition: transform 300ms var(--lg-spring), background 160ms ease-out;
   pointer-events: none;
 }
-.vp-seek__track:hover .vp-seek__thumb,
-.vp-seek__track.is-scrubbing .vp-seek__thumb {
+.vp-seek__track:hover .vp-seek__thumb {
   transform: scale(1.1);
+}
+.vp-seek__track.is-scrubbing .vp-seek__thumb {
+  transform: scale(1.6, 1.4);
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.6) 62%, rgba(255, 255, 255, 0.4));
 }
 .vp-seek__track:focus-visible .vp-seek__thumb {
   outline: 2px solid var(--jg-accent);
@@ -556,11 +560,9 @@
   gap: 8px;
 }
 .vp__local-warning-actions button {
+  /* glass bead (surfaces.css) */
   font: inherit;
   font-weight: 600;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 999px;
   padding: 4px 12px;
   cursor: pointer;
@@ -765,13 +767,11 @@
   background: transparent;
 }
 .vp-sheet__action {
+  /* glass bead (surfaces.css) */
   flex: none;
   min-height: 36px;
   padding: 0 var(--jg-space-3);
-  border: 1px solid var(--jg-glass-border, rgba(255, 255, 255, 0.2));
   border-radius: 999px;
-  background: var(--jg-glass-bg);
-  color: var(--jg-text);
   font: inherit;
   font-size: 13px;
   font-weight: 600;

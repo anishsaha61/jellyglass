@@ -123,7 +123,7 @@ function PlayerLoader({ itemId }: { itemId: string }) {
       </div>
       {(query.isError || !online) && !query.data && !waitingForDownloads ? (
         <div className="vp__overlay">
-          <GlassPanel variant="thick" className="vp__error" role="alert">
+          <GlassPanel variant="thick" dark className="vp__error" role="alert">
             <p className="vp__error-title">Could not load this video</p>
             <p className="vp__error-msg">
               {!online ? 'You are offline and this video is not downloaded.' : query.error instanceof Error ? query.error.message : 'Unknown error'}
@@ -782,7 +782,7 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
 
       {session.phase === 'error' ? (
         <div className="vp__overlay">
-          <GlassPanel variant="thick" className="vp__error" role="alert">
+          <GlassPanel variant="thick" dark className="vp__error" role="alert">
             <p className="vp__error-title">Playback failed</p>
             <p className="vp__error-msg">{session.error}</p>
             {session.errorDetails.length ? (
