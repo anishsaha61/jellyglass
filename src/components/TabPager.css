@@ -1,0 +1,50 @@
+/* OWNER: foundation (core). Swipe pager panes (components/TabPager.tsx).
+   flow   = current tab, in document flow (the window scrolls it, as before the pager);
+   peek   = neighbour during a drag, fixed over the viewport, content shifted up by its saved scroll offset;
+   hidden = kept-alive tab: fixed, no rendering work (content-visibility), no hit testing, animations paused.
+   The fixed panes repeat .shell__main's padding (--jg-main-pad-*) so their content has exactly the width and offset it
+   has in flow: the cached layout is reused and the swap at the end of a swipe is pixel-identical. */
+.tab-pager {
+  /* The flow pane moves sideways during a drag: never let that widen the document (no horizontal scrollbar).
+     clip (not hidden) keeps this from becoming a scroll container. */
+  overflow-x: clip;
+}
+
+.tab-pane[data-mode='peek'],
+.tab-pane[data-mode='hidden'] {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+.tab-pane[data-mode='peek'] > .tab-pane__inner,
+.tab-pane[data-mode='hidden'] > .tab-pane__inner {
+  padding: var(--jg-main-pad-top) var(--jg-main-pad-right) 0 var(--jg-main-pad-left);
+  transform: translate3d(0, calc(-1 * var(--pane-scroll, 0px)), 0);
+}
+.tab-pane[data-mode='peek'] {
+  pointer-events: none;
+}
+.tab-pane[data-mode='hidden'] {
+  content-visibility: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.tab-pane[data-mode='hidden'] * {
+  animation-play-state: paused !important;
+}
+
+/* Reduced motion: a committed swipe switches instantly, the new tab fades in. */
+.tab-pane--fade {
+  animation: jg-tab-fade 160ms ease-out;
+}
+@keyframes jg-tab-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.tab-skeleton__title {
+  width: 42%;
+  height: 34px;
+  border-radius: 10px;
+  margin-bottom: var(--jg-space-4);
+}

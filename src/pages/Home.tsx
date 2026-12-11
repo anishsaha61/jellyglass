@@ -1,5 +1,5 @@
 // OWNER: pages agent. Home: hero carousel, continue watching, library chips, per-library "Latest" rows.
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import type { BaseItemDto } from '@/api/types';
@@ -21,6 +21,7 @@ import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { useBoxSets } from '@/hooks/useCollections';
 import { RequestsChip } from '@/arr/RequestsChip';
+import { useSwipeHandoff } from '@/lib/gestures/handoff';
 import './Home.css';
 
 const LATEST_TYPES = new Set(['movies', 'tvshows', 'music', 'homevideos', 'musicvideos']);
@@ -100,6 +101,8 @@ export default function Home() {
   useAmbientFromItem(heroItems.length ? (heroActive ?? heroItems[0]) : resume.isLoading || latest.some((q) => q.isLoading) ? undefined : null);
 
   const online = useOnlineStatus();
+  const chipsRef = useRef<HTMLElement | null>(null);
+  useSwipeHandoff(chipsRef, views.data?.Items.length ?? -1);
   const initialLoading = views.isLoading;
   const heroLoading = resume.isLoading || latest.some((q) => q.isLoading);
 
@@ -147,7 +150,7 @@ export default function Home() {
           <Skeleton style={{ width: 90, height: 32, borderRadius: 999 }} />
         </div>
       ) : views.data?.Items.length ? (
-        <nav className="home__chips" aria-label="Libraries">
+        <nav ref={chipsRef} className="home__chips" aria-label="Libraries">
           {views.data.Items.map((v) => (
             <Link key={v.Id} to={`/library/${v.Id}`} className="chip glass glass--control">
               {v.Name}

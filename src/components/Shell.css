@@ -4,15 +4,29 @@
    bottom = max(16px, safe-area-inset-bottom) + 14px (tokens --jg-nav-*). Material: styles/glass/navglass.css. */
 .shell {
   min-height: 100%;
+  /* Page insets, shared with the swipe pager's fixed panes (TabPager.css) so a tab looks identical in and out of flow. */
+  --jg-main-pad-top: var(--jg-safe-top);
+  --jg-main-pad-left: var(--jg-safe-left);
+  --jg-main-pad-right: var(--jg-safe-right);
 }
 .shell__main {
   min-height: 100%;
-  padding-top: var(--jg-safe-top);
-  padding-left: var(--jg-safe-left);
-  padding-right: var(--jg-safe-right);
+  padding-top: var(--jg-main-pad-top);
+  padding-left: var(--jg-main-pad-left);
+  padding-right: var(--jg-main-pad-right);
   /* like the reference's scroller: nav height + gap + safe bottom + 24px, plus the mini player and install pill,
      so the last items scroll fully clear of the floating chrome */
   padding-bottom: calc(var(--jg-tabbar-height) + var(--jg-nav-gap) + var(--jg-nav-safe-bottom) + 24px + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
+}
+
+/* Swipe pager surface (tab screens only): the browser keeps vertical panning and pinch zoom, horizontal drags come to
+   the pager (src/lib/gestures/horizontalSwipe.ts). Pages outside the tabs keep the default touch-action. */
+.shell__main--pager {
+  touch-action: pan-y pinch-zoom;
+  /* Cover the whole viewport even when the tab's content is short (empty Search): a touch below the content must still
+     land on the pager surface, not on <body> (default touch-action, which would let the browser pan / overscroll). */
+  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* Top scroll edge (status bar area). The bottom scroll-edge layer was removed: the reference bar has no scrim, and a
@@ -60,8 +74,10 @@
 .shell__overlay:empty { display: none; }
 
 @media (min-width: 900px) {
+  .shell {
+    --jg-main-pad-left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));
+  }
   .shell__main {
-    padding-left: calc(var(--jg-rail-width) + var(--jg-space-4) + var(--jg-safe-left));
     padding-bottom: calc(var(--jg-space-5) + var(--jg-miniplayer-height, 0px) + var(--jg-banner-height, 0px));
   }
   .shell__tabbar {

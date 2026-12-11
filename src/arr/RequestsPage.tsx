@@ -1,11 +1,12 @@
 // OWNER: arr integration. /requests: Radarr + Sonarr activity with three tabs (Queue | Missing | Calendar).
 // Queue polls every 5 s while the page is visible (react-query pauses refetchInterval in background tabs).
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { GlassButton, GlassSegmented, GlassSheet, GlassToast } from '@/components/glass';
 import { Skeleton, StateMessage } from '@/components/media';
 import { cx } from '@/lib/cx';
+import { useSwipeSwitch } from '@/lib/gestures/useSwipeSwitch';
 import { explainArrError, formatBytes, formatTimeLeft, removeFromQueue } from './client';
 import { invalidateArr, useArrAvailable, useCalendar, useMissing, useQueues, useSearchCommand } from './hooks';
 import { getArrConfig } from './store';
@@ -29,6 +30,25 @@ export default function RequestsPage() {
   const raw = sp.get('tab');
   const tab: Tab = raw === 'missing' || raw === 'calendar' ? raw : 'queue';
   const [toast, setToast] = useState<string | null>(null);
+  const setTab = (v: Tab) =>
+    setSp(
+      (prev) => {
+        const n = new URLSearchParams(prev);
+        if (v === 'queue') n.delete('tab');
+        else n.set('tab', v);
+        return n;
+      },
+      { replace: true },
+    );
+  // Swipe the list left/right to move between Queue | Missing | Calendar (same as the segmented control).
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  useSwipeSwitch(bodyRef, {
+    surface: 'section:requests',
+    index: TABS.findIndex((t) => t.value === tab),
+    count: TABS.length,
+    onSwitch: (i) => setTab(TABS[i]!.value),
+    disabled: !avail.online || (!avail.radarr && !avail.sonarr),
+  });
 
   if (!avail.online) {
     return (
@@ -59,19 +79,11 @@ export default function RequestsPage() {
         aria-label="Requests view"
         options={TABS}
         value={tab}
-        onChange={(v) =>
-          setSp(
-            (prev) => {
-              const n = new URLSearchParams(prev);
-              if (v === 'queue') n.delete('tab');
-              else n.set('tab', v);
-              return n;
-            },
-            { replace: true },
-          )
-        }
+        onChange={setTab}
       />
-      {tab === 'queue' ? <QueueTab onMessage={setToast} /> : tab === 'missing' ? <MissingTab onMessage={setToast} /> : <CalendarTab />}
+      <div ref={bodyRef} className="arr-page__body">
+        {tab === 'queue' ? <QueueTab onMessage={setToast} /> : tab === 'missing' ? <MissingTab onMessage={setToast} /> : <CalendarTab />}
+      </div>
       <GlassToast open={!!toast} onClose={() => setToast(null)}>
         {toast}
       </GlassToast>

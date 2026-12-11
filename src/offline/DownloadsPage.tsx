@@ -2,6 +2,7 @@
 import { JellyImg } from '@/components/media/JellyImg';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useTabActive } from '@/components/tabActivity';
 import type { BaseItemDto } from '@/api/types';
 import { GlassButton } from '@/components/glass';
 import { cx } from '@/lib/cx';
@@ -445,9 +446,11 @@ export default function DownloadsPage() {
   const [params] = useSearchParams();
   const focusId = params.get('item');
 
+  // Kept alive by the swipe pager: refresh the storage estimate each time Downloads becomes the tab on screen.
+  const tabActive = useTabActive();
   useEffect(() => {
-    void refreshStorage();
-  }, [refreshStorage]);
+    if (tabActive) void refreshStorage();
+  }, [refreshStorage, tabActive]);
 
   const { active, audio, video } = useMemo(() => {
     const all = Object.values(records);

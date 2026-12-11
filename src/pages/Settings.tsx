@@ -10,6 +10,7 @@ import { usePlaybackPrefs } from '@/hooks/usePlaybackPrefs';
 import { MAX_CONNECTIONS, MIN_CONNECTIONS, useDownloadPrefs } from '@/hooks/useDownloadPrefs';
 import { cx } from '@/lib/cx';
 import { IntegrationsSection } from '@/arr/IntegrationsSection';
+import { useGesturePrefs } from '@/lib/gestures/prefs';
 import './Settings.css';
 
 // Appearance (glass mode + wallpaper) uses GlassSettingsPicker from the glass system. The list picker below
@@ -116,6 +117,7 @@ export default function Settings() {
   const logout = useAuth((s) => s.logout);
   const [prefs, setPrefs] = usePlaybackPrefs();
   const [dlPrefs, setDlPrefs] = useDownloadPrefs();
+  const [gestures, setGestures] = useGesturePrefs();
   const [confirm, setConfirm] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -160,6 +162,25 @@ export default function Settings() {
         <div className="settings__row settings__row--stack">
           <GlassSettingsPicker className="settings__appearance" />
         </div>
+      </Section>
+
+      <Section
+        title="Gestures"
+        footer="Swipe left or right on Home, Search, Music and Downloads to move to the next tab, like WhatsApp. Also switches sections in Library and Requests. The tab bar always works."
+      >
+        <label className="settings__row settings__row--toggle">
+          <span className="settings__label">
+            Swipe between tabs
+            <small className="jg-muted settings__hint">Turn off if swipes get in the way of scrolling rows.</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="settings__switch"
+            checked={gestures.swipeTabs}
+            onChange={(e) => setGestures((p) => ({ ...p, swipeTabs: e.target.checked }))}
+          />
+        </label>
       </Section>
 
       <Section title="Playback">

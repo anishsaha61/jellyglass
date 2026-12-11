@@ -14,6 +14,21 @@ npm run preview
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for structure, ownership and conventions.
 
+## Swipe between tabs
+
+On a phone you can swipe left or right on Home, Search, Music and Downloads to move to the next tab, like WhatsApp: the page
+follows your finger, the next tab slides in, and the tab bar bubble follows along. Let go past about a third of the screen (or
+flick) to switch, anything shorter springs back. Library (Movies | Collections) and Requests (Queue | Missing | Calendar) switch
+sections the same way, and every segmented control can be dragged along to pick an option.
+
+- Swipes that start within 24 px of the screen edge are left to Android's back gesture.
+- Rows of posters, the Home slider and chip rows scroll first; once a row is at its end, a further swipe changes tab.
+- Each tab keeps its scroll position and state (search term, Music section) while you move between tabs.
+- Turn it off in **Settings > Gestures > Swipe between tabs** (on by default). The tab bar always works.
+- With "reduce motion" enabled in the system, a swipe switches instantly with a short fade.
+- Troubleshooting: Settings > Diagnostics > Gestures shows the last swipes (direction decision, distance, speed, outcome);
+  Copy report includes them.
+
 ## Connecting to your Jellyfin server
 
 Jellyglass talks to Jellyfin directly from the browser, and your server is (almost always) a

@@ -2,6 +2,7 @@
 // URL, so changing the connection refetches and `invalidateArr()` refreshes everything.
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useTabActive } from '@/components/tabActivity';
 import type { BaseItemDto } from '@/api/types';
 import { useApi } from '@/store/auth';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
@@ -126,9 +127,9 @@ export function useQueues(intervalMs: number | false = 5000) {
   return cfgs.map(([service, cfg], i) => ({ service, cfg, query: results[i]! }));
 }
 
-/** Number of items in both queues (Home chip badge). Polls every 30 s while visible. */
+/** Number of items in both queues (Home chip badge). Polls every 30 s while visible (and while Home is the tab on screen). */
 export function useQueueCount(): number {
-  const queues = useQueues(30_000);
+  const queues = useQueues(useTabActive() ? 30_000 : false);
   return queues.reduce((n, q) => n + (q.query.data?.total ?? 0), 0);
 }
 

@@ -16,6 +16,8 @@ import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { MoreGlyph, NoteGlyph, PlayGlyph, ShuffleGlyph } from './icons';
 import { useMusicPlayer } from './useMusicPlayer';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
+import { useSwipeHandoff } from '@/lib/gestures/handoff';
+import { useSegmentScrub } from '@/lib/gestures/useSegmentScrub';
 import './music.css';
 
 type Tab = 'albums' | 'artists' | 'playlists' | 'songs';
@@ -96,11 +98,14 @@ function Card({ item, round }: { item: BaseItemDto; round?: boolean }) {
 }
 
 function Row({ title, items }: { title: string; items: BaseItemDto[] | undefined }) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // Swipe pager edge hand-off (lib/gestures/handoff.ts).
+  useSwipeHandoff(scrollerRef, items?.length ?? 0);
   if (!items?.length) return null;
   return (
     <section className="music-row" aria-label={title}>
       <h2 className="music-row__title">{title}</h2>
-      <div className="music-row__scroller">
+      <div ref={scrollerRef} className="music-row__scroller">
         {items.map((it) => (
           <Card key={it.Id} item={it} />
         ))}
@@ -208,6 +213,15 @@ export default function MusicPage() {
   const libId = libs.find((l) => l.Id === params.get('lib'))?.Id ?? libs[0]?.Id;
   const ready = !!libId;
 
+  // Music sections are switched by tapping or by dragging along the section control (thumb follows the finger). A
+  // swipe on the content itself changes the main tab (pager), so the sections never trap the user inside Music.
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  useSegmentScrub(tabsRef, {
+    count: TABS.length,
+    index: Math.max(0, TABS.findIndex((t) => t.id === tab)),
+    onSelect: (i) => setParam('tab', TABS[i]!.id),
+  });
+
   const setParam = (key: string, value: string) =>
     setParams(
       (prev) => {
@@ -292,6 +306,7 @@ export default function MusicPage() {
       ) : null}
 
       <div
+        ref={tabsRef}
         className="music-tabs"
         role="tablist"
         aria-label="Music sections"

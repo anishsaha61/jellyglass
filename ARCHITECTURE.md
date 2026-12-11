@@ -28,11 +28,14 @@ jellyglass/
     │   ├── device.ts       # persisted DeviceId, device name
     │   ├── queryClient.ts  # shared QueryClient + `qk` query-key factory
     │   ├── cx.ts           # className joiner
-    │   └── glass/          # liquid-glass engine: modes, lenses (SVG refraction), lighting, prefs
+    │   ├── glass/          # liquid-glass engine: modes, lenses (SVG refraction), lighting, prefs
+    │   └── gestures/       # swipe recogniser, edge hand-off, section swipe, segmented drag, prefs, gesture log
     ├── store/
     │   └── auth.ts         # useAuth (persisted), useApi(), useIsAuthenticated()
     ├── components/
-    │   ├── Shell.tsx/.css  # app chrome: outlet + overlay slot + floating tab bar
+    │   ├── Shell.tsx/.css  # app chrome: outlet + swipe pager + overlay slot + floating tab bar
+    │   ├── TabPager.tsx/.css # kept-alive, swipeable tab screens (see "Swipe navigation")
+    │   ├── tabs.ts         # TABS (tab bar order) + TAB_SCREENS; tabActivity.ts: useTabActive()
     │   ├── RequireAuth.tsx # RequireAuth / RedirectIfAuthed guards
     │   ├── icons.tsx       # inline SVG icons
     │   ├── glass/          # glass design system (see contracts below)
@@ -75,19 +78,22 @@ strictly additive and note it in your report.
 | Path | Component | Shell | Auth |
 |---|---|---|---|
 | `/login` | `pages/Login` | no | redirects to `/` if signed in |
-| `/` | `pages/Home` | yes | required |
+| `/` | `pages/Home` (tab screen, see "Swipe navigation") | yes | required |
 | `/library/:id` | `pages/Library` (lazy) | yes | required |
 | `/item/:id` | `pages/ItemDetail` (lazy; a BoxSet redirects to `/collection/:id`) | yes | required |
 | `/collection/:id` | `pages/ItemDetail` (BoxSet view: release-ordered members, Play first / first unwatched) | yes | required |
 | `/collections` | `pages/Collections` (lazy; all BoxSets, linked from the Home "Collections" chip) | yes | required |
-| `/search` | `pages/Search` (lazy) | yes | required |
+| `/search` | `pages/Search` (lazy, tab screen) | yes | required |
 | `/settings` | `pages/Settings` (lazy; linked from the Home header gear, not a tab) | yes | required |
 | `/watch/:id` | `player/VideoPlayer` (lazy) | **no** (full-screen) | required |
-| `/music/*` | `music/MusicPage` (lazy, may nest routes) | yes | required |
-| `/downloads` | `offline/DownloadsPage` (lazy) | yes | required |
+| `/music/*` | `music/MusicPage` (lazy, tab screen; sections in `?tab=`) | yes | required |
+| `/downloads` | `offline/DownloadsPage` (lazy, tab screen) | yes | required |
 | `/requests` | `arr/RequestsPage` (lazy; Radarr/Sonarr Queue \| Missing \| Calendar, `?tab=`), linked from the Home "Requests" chip | yes | required |
 | `*` | redirect to `/` | | |
 
+The four **tab screens** are not rendered by the route table: their routes render `<TabRoute/>` (nothing) and the Shell's
+`TabPager` renders the screens from `TAB_SCREENS` in `src/components/tabs.ts` (kept alive, swipeable). To add or reorder a
+main tab, edit `TABS` / `TAB_SCREENS` there and the route table together.
 Route components are **default exports** (they are `React.lazy`-loaded). Unauthenticated access redirects
 to `/login` with `state.from` = original path; Login navigates back there after sign-in.
 Production hosting must fall back to `index.html` for unknown paths (BrowserRouter).
@@ -212,7 +218,8 @@ ProductionYear, then SortName.
 from highlighted (default Home) so the pill never disappears. `GlassTabBar` (port of the reference liquid-glass tab bar) reads tab
 geometry once per nav size (ResizeObserver), places the `.nav-pill-indicator` on class change (MutationObserver, pre-paint), places
 it without a slide the first time and after any hide, then springs (.48s cubic-bezier(.34,1.56,.64,1)); it forgets its geometry
-cache whenever the pill hides.
+cache whenever the pill hides. While the swipe pager drags, the bubble follows the drag progress between two tabs
+(`tabBarDrag.ts`, see "Swipe navigation").
 
 ### Liquid-glass tab bar
 Markup: `nav.glass-tabbar.bottom-nav` > `div.nav-pill-indicator` + `a.glass-tab.nav-item` > `span.nav-icon` (20px icon) + `span.nav-label`.
@@ -222,6 +229,85 @@ blur 10, maxArea 320000 -> at 364x62: r31 bezel 21 scale 34/33/32), its own `<sv
 no `data-lens`, so the app-wide engine (`lenses.ts`, ids `lg-N`) never touches it. The bubble is not a lens. Diagnostics reports mode,
 lens state, computed backdrop-filter and lens params (group "Glass tab bar"). Geometry tokens: `--jg-nav-safe-bottom`
 (max(16px, safe-area)), `--jg-nav-gap` (14px), `--jg-nav-bottom`, `--jg-nav-width` (min(480px,100vw) - 48px), `--jg-tabbar-height` (62px).
+
+## Swipe navigation (`src/components/TabPager.tsx`, `src/lib/gestures/`)
+
+WhatsApp-style horizontal paging between the main tabs, plus section swipes inside pages. Setting: Settings > Gestures >
+"Swipe between tabs" (`jellyglass.gesturePrefs` `{ swipeTabs }`, default on; off = no pager, no section swipes, no segmented
+drag, no touch-action overrides). The tab bar stays the primary, keyboard-operable control; every swipe has a tap equivalent.
+
+**Pager and keep-alive.** `TabPager` keeps every tab screen that has been shown mounted (max 4) and puts each in one mode
+(`.tab-pane[data-mode]`, CSS in `TabPager.css`):
+- `flow`: the current tab, in normal document flow. The **window** still scrolls it, exactly as before (sticky, IntersectionObserver,
+  `window.scrollY` users unchanged).
+- `peek`: the neighbour during a drag. `position: fixed` over the viewport; its content is shifted up by its saved scroll offset
+  (`--pane-scroll`) so it appears where it was left. Inner padding = `--jg-main-pad-*` (same insets as `.shell__main`) so the
+  layout is identical in and out of flow.
+- `hidden`: `position: fixed` + `content-visibility: hidden` + `visibility: hidden` + `inert` + animations paused: no layout,
+  paint, hit testing or focus; React state, query observers and DOM are kept.
+Pages outside the tabs (item, library, settings, requests, ...) come through `<Outlet/>`; meanwhile all panes are hidden, so
+Back returns to the live tab at its scroll position. The player route (`/watch/:id`) is outside the Shell (everything unmounts,
+as before). A tab not yet visited is mounted when it first peeks (lazy chunk prefetched on idle for the current tab's
+neighbours; `TabSkeleton` if the chunk is still loading). Window scroll is saved per tab by a scroll listener (only while that
+tab is both the URL's tab and the flow pane) and restored in a layout effect when the tab becomes the flow pane again.
+
+**Router contexts.** Each pane renders with frozen `UNSAFE_LocationContext` / `UNSAFE_RouteContext` values (the last location at
+which that tab was the current route, `useTabEntries` in TabPager.tsx). A hidden screen therefore never sees another tab's URL
+(Search / Music use `useSearchParams` and would otherwise rewrite it) and does not re-render on every navigation.
+
+**`useTabActive()`** (`src/components/tabActivity.ts`): false inside hidden and peeking panes, true everywhere else. Use it to pause
+background work of tab screens. Current users: Home hero autoplay (`Hero`), the Requests chip queue polling (`useQueueCount`),
+the ambient wallpaper (`useAmbientFromItem`, re-applied on activation), Search autofocus (only when mounted as the current tab,
+never when mounted to peek), Downloads storage estimate (refreshed on activation). Global engines (music `audioEngine`, downloads,
+keep-alive) are not tied to panes and keep running.
+
+**Navigation semantics.** A committed swipe calls `navigate(tabDestination(tab))`: a history **push**, exactly what tapping that tab
+does; a snap-back or rubber band changes nothing. Back/forward, reload and deep links go through the router as before.
+
+**Gesture engine** (`src/lib/gestures/horizontalSwipe.ts`, shared by the pager and section swipes):
+- touch and pen only; passive pointer listeners; surface `touch-action: pan-y pinch-zoom` (`.shell__main--pager`, which also gets
+  `min-height: 100dvh` so a touch below short content still lands on it). Chrome itself keeps a mostly-vertical drag as native
+  scroll (and sends `pointercancel`, which drops our gesture); our lock mirrors it: after 10 px, horizontal iff |dx| > |dy|.
+  `setPointerCapture` only after the horizontal lock; the click after a recognised drag is swallowed once.
+- release: commit if |dx| > 35% of the width, or a flick > 0.5 px/ms in the drag direction (and > 12 px); a clear flick back cancels.
+  Settle = CSS transition on `transform` only (both panes), duration from the remaining distance and velocity, curve starting at
+  the finger's speed, no overshoot for whole pages. Rubber band (iOS formula, c = 0.55) at the first/last tab.
+- reduced motion: pages do not follow the finger; a committed swipe switches instantly with a 160 ms cross-fade.
+- ignored starts: within **24 px of the left/right screen edge** (Android system back gesture); on `input` (not checkbox/radio/
+  buttons), `textarea`, `select`, `[contenteditable]`, `[role=slider]`, **`[data-no-swipe]`**; while a sheet / menu / modal
+  (`.glass-sheet__backdrop`, `.glass-menu--portal`, `[aria-modal=true]`, `[data-swipe-block]`) or fullscreen element is open;
+  with a text selection.
+- **`data-no-swipe`**: put it on any element whose horizontal drags must never move pages (custom sliders, drawing surfaces,
+  carousels without the hand-off hook). Segmented controls get it automatically (see below). `data-swipe-block` anywhere in the
+  document disables swipes globally while present.
+- horizontal scrollers win while they can scroll in the swipe direction (`scrollerOwning`, checked at lock time). **Edge hand-off**
+  (`handoff.ts`, `useSwipeHandoff(ref)`): poster rows (`Row`), the Home hero slider, Home library chips and Music rows keep their
+  `touch-action` in step with their scroll position (`pan-right pan-y` at the start, `pan-left pan-y` at the end, default in
+  between), so at its start/end a further outward swipe goes to the pager, like nested scrolling on Android. Use the hook on new
+  horizontal scrollers inside tab screens.
+- the pager is off on pages outside the tabs (the class and listeners are only attached on tab routes) and in the player.
+- No pull-to-refresh exists (`body { overscroll-behavior-y: none }`).
+
+**Tab bar.** During a drag `TabPager` publishes `{ from, to, t }` through `src/components/glass/tabBarDrag.ts`; `GlassTabBar` places
+the bubble between the two tabs (no transition) and, on release (`settle: true`), springs it to the target with its usual transition.
+Lenses: the drag creates none (the panes carry no lens surfaces; the tab bar / mini player lenses keep refracting whatever is under
+them); budget unchanged (max 3).
+
+**Section swipes and segmented drag.**
+- `useSwipeSwitch(ref, { index, count, onSwitch })` (`src/lib/gestures/useSwipeSwitch.ts`): content swipe between sections of a page
+  outside the pager: Library (`.library__body`, view Movies | Collections ...) and Requests (`.arr-page__body`, Queue | Missing |
+  Calendar). Content follows the finger (rubber band at the ends), commit slides it out and the next section in from the other side.
+- `useSegmentScrub(ref, { count, index, onSelect })` (`useSegmentScrub.ts`): drag along a segmented control, the thumb follows the
+  finger, release selects (iOS). Used by `GlassSegmented` (Requests, Settings > Appearance, CORS help), media `Segmented` (Library)
+  and the Music section control. Music sections are deliberately **not** content-swipeable: a swipe on Music's content changes the
+  main tab, so the sections never trap the user inside Music.
+
+**Diagnostics.** Settings > Diagnostics > "Gestures": setting, current tab, kept-alive tabs, last 5 gestures (surface, lock result,
+dx/dy, release velocity, outcome, from/to). Copy report adds "== Gestures (swipe pager) ==" with the last 10. In memory only
+(`src/lib/gestures/diag.ts`).
+
+**Tests.** `/home/claude/e2e/swipe.mjs` (60 checks, emulated touch), `swipe-shots.mjs` (mid-drag screenshots), `swipe-perf.mjs`
+(rAF frame times under CPU throttling).
 
 ## Stores
 
@@ -381,9 +467,11 @@ Direct browser calls to `/api/v3` with the `X-Api-Key` header (see INTEGRATIONS.
 
 ## Shell and integration slots
 
-`Shell` renders: `<main class="shell__main">` (routed `<Outlet/>` in Suspense), an overlay slot
+`Shell` renders: `<main class="shell__main">` (routed `<Outlet/>` in Suspense for pages outside the tabs, then the
+`TabPager` with the kept-alive tab screens, see "Swipe navigation"), an overlay slot
 `<div class="shell__overlay">` containing `<MiniPlayer/>` from `src/music/MiniPlayer.tsx`, and a
-`<GlassTabBar class="shell__tabbar">` with `NavLink.glass-tab` children (Home, Search, Music, Downloads).
+`<GlassTabBar class="shell__tabbar">` with `Link.glass-tab` children (Home, Search, Music, Downloads). A tab link points at the
+tab's last location (Music section, search term), the current tab's link at its root (as before).
 Tab bar floats at the bottom on mobile and becomes a left rail at `min-width: 900px`.
 Layout variables published on `:root` at runtime (both default to 0 when absent):
 - `--jg-miniplayer-height`: set by `MiniPlayer` while visible (its height + gap). Shell pads `.shell__main` by it.
@@ -460,6 +548,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.lastOnlinePlay` | `offline/onlineMirror` | last online PlayMethod / TranscodeReasons per item (max 200) |
 | `jellyglass.music.volume` | `music/useMusicPlayer` | volume |
 | `jellyglass.installDismissedAt` | `pwa/useInstallPrompt` | install pill snoozed for 14 days |
+| `jellyglass.gesturePrefs` | `lib/gestures/prefs` | `{ swipeTabs }` Settings > Gestures > Swipe between tabs (default on) |
 | `jellyglass.arr` (localStorage) | `arr/store` | Radarr/Sonarr `{ url, apiKey, enabled }` + last request-sheet choices; kept on logout, removable in Settings |
 | IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs + media segments (`segments`) + sidecar tracks (`tracks`, v3) |
 | `jellyglass.offlineTrackPrefs` | `offline/sidecars` | languages kept offline before (pre-ticks the download-time track picker) |

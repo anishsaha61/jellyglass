@@ -24,6 +24,7 @@ import { getDownloadStatsSnapshot, useDownloadStore } from '@/offline/downloads'
 import { offlinePlayLines, runOfflinePlaybackTest, type OfflinePlayTestResult } from '@/diagnostics/offlinePlayTest';
 import { statsLines } from '@/offline/downloadStats';
 import { useImageErrors } from '@/store/imageErrors';
+import { describeGesture, gestureLines, gestureLog, gestureVersion, getPagerState, subscribeGestures } from '@/lib/gestures/diag';
 import './Settings.css';
 import './Diagnostics.css';
 
@@ -73,6 +74,41 @@ function GlassSection() {
         </div>
       </div>
       <p className="settings__footer">At most {budget.max} refraction lenses run at once; the rest fall back to frosted glass. Updates live.</p>
+    </section>
+  );
+}
+
+/** Swipe pager state + the last gestures (lib/gestures/diag.ts), live. */
+function GesturesSection() {
+  useSyncExternalStore(subscribeGestures, gestureVersion, gestureVersion);
+  const p = getPagerState();
+  const last = gestureLog().slice(-5).reverse();
+  return (
+    <section className="settings__section" aria-label="Gestures">
+      <h2 className="settings__h2">Gestures</h2>
+      <div className="settings__group">
+        <div className="settings__row">
+          <span className="settings__label">Swipe between tabs</span>
+          <span className="settings__value" data-testid="gesture-pager-enabled">
+            {p.enabled ? 'On' : 'Off'}
+          </span>
+        </div>
+        <div className="settings__row">
+          <span className="settings__label">Current tab</span>
+          <span className="settings__value">{p.tab ?? 'none (not a tab page)'}</span>
+        </div>
+        <div className="settings__row settings__row--wrap">
+          <span className="settings__label">Kept in memory</span>
+          <span className="settings__value">{p.mounted.length ? p.mounted.join(', ') : 'none'}</span>
+        </div>
+        <div className="settings__row settings__row--wrap">
+          <span className="settings__label">Last gestures</span>
+          <span className="settings__value settings__break" data-testid="gesture-last">
+            {last.length ? last.map((g, i) => <span key={i} className="diag__gesture">{describeGesture(g)}</span>) : 'none yet'}
+          </span>
+        </div>
+      </div>
+      <p className="settings__footer">Swipe on a tab screen, then come back here. Copy report includes the last 10 gestures.</p>
     </section>
   );
 }
@@ -188,6 +224,7 @@ export default function Diagnostics() {
           })(),
         ],
         ['== Keep-alive / page lifecycle ==', ...keepAliveLines()],
+        ['== Gestures (swipe pager) ==', ...gestureLines()],
       ],
     });
     try {
@@ -233,6 +270,8 @@ export default function Diagnostics() {
       </section>
 
       <GlassSection />
+
+      <GesturesSection />
 
       <section className="settings__section">
         <h2 className="settings__h2">Image failures seen by the app</h2>

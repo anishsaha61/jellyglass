@@ -10,6 +10,7 @@ import { MediaCard, Row, StateMessage, type CardShape } from '@/components/media
 import { useDebounced } from '@/hooks/useDebounced';
 import { useLocalStorageState } from '@/hooks/useLocalStorageState';
 import { RequestSection } from '@/arr/RequestSection';
+import { useTabActive } from '@/components/tabActivity';
 import './Search.css';
 
 const RECENT_KEY = 'jellyglass.recentSearches';
@@ -34,6 +35,10 @@ export default function Search() {
   const [term, setTerm] = useState(sp.get('q') ?? '');
   const debounced = useDebounced(term.trim(), 300);
   const [recent, setRecent] = useLocalStorageState<string[]>(RECENT_KEY, [], isStringArray);
+  // Focus the field when Search opens as the current tab (tap, deep link), not when it is mounted to peek in during a
+  // swipe from a neighbour (that would pop the keyboard mid-gesture).
+  const tabActive = useTabActive();
+  const [focusOnMount] = useState(tabActive);
 
   // Keep the URL in sync (replace) so back/forward and shared links work.
   useEffect(() => {
@@ -89,7 +94,7 @@ export default function Search() {
           placeholder="Movies, shows, music..."
           value={term}
           onChange={(e) => setTerm(e.target.value)}
-          autoFocus
+          autoFocus={focusOnMount}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}

@@ -1,0 +1,13 @@
+/* OWNER: foundation (core). Gesture states (src/lib/gestures/*). */
+
+/* Segmented scrub: the thumb tracks the finger 1:1 (no spring lag) until release. */
+[data-scrubbing] > :is(.glass-segmented__indicator, .segmented__thumb, .music-tabs__thumb) {
+  transition: none !important;
+}
+
+/* In-page section swipe surface (useSwipeSwitch): vertical panning and pinch zoom stay with the browser. */
+[data-swipe-sections] {
+  touch-action: pan-y pinch-zoom;
+  /* A short section (two collections) still offers a swipe surface down to the lower part of the screen. */
+  min-height: 55vh;
+}

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { cx } from '@/lib/cx';
+import { useSwipeHandoff } from '@/lib/gestures/handoff';
 import { ChevronLeftIcon, ChevronRightIcon } from './icons';
 import { SkeletonRow } from './Skeleton';
 import type { CardShape } from './utils';
@@ -23,6 +24,9 @@ export function Row({ title, to, loading, skeletonShape = 'poster', error, onRet
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(false);
+
+  // Swipe pager edge hand-off: at the row's start/end a further outward swipe changes tab (lib/gestures/handoff.ts).
+  useSwipeHandoff(trackRef, error ? 'error' : loading ? 'loading' : 'ready');
 
   const update = useCallback(() => {
     const el = trackRef.current;

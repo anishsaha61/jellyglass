@@ -16,3 +16,7 @@
 .diag__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .diag__text strong { font-weight: 600; font-size: 15px; }
 .diag__detail { font-size: 13px; line-height: 1.4; color: var(--jg-text-secondary); word-break: break-word; }
+
+/* Gestures section: one recorded gesture per line. */
+.diag__gesture { display: block; font-size: 12px; line-height: 1.35; }
+.diag__gesture + .diag__gesture { margin-top: 4px; }

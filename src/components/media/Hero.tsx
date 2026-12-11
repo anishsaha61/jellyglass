@@ -7,6 +7,8 @@ import { api } from '@/api/jellyfin';
 import { GlassButton } from '@/components/glass';
 import { PlayIcon } from '@/components/icons';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useTabActive } from '@/components/tabActivity';
+import { useSwipeHandoff } from '@/lib/gestures/handoff';
 import { cx } from '@/lib/cx';
 import { formatRemaining, formatRuntime } from '@/lib/time';
 import { InfoIcon } from './icons';
@@ -74,7 +76,10 @@ export function Hero({ items, onActiveChange }: { items: BaseItemDto[]; onActive
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const reduced = useReducedMotion();
+  // Kept-alive Home in the background (another tab on screen, or peeking in during a swipe): no autoplay.
+  const tabActive = useTabActive();
   const count = items.length;
+  useSwipeHandoff(trackRef, count);
 
   const goTo = useCallback(
     (i: number) => {
@@ -94,13 +99,13 @@ export function Hero({ items, onActiveChange }: { items: BaseItemDto[]; onActive
   };
 
   useEffect(() => {
-    if (reduced || paused || count < 2) return;
+    if (reduced || paused || !tabActive || count < 2) return;
     const t = setInterval(() => {
       if (document.hidden) return;
       goTo(index + 1);
     }, ADVANCE_MS);
     return () => clearInterval(t);
-  }, [reduced, paused, count, index, goTo]);
+  }, [reduced, paused, tabActive, count, index, goTo]);
 
   const active = items[Math.min(index, Math.max(0, count - 1))] ?? null;
   useEffect(() => {

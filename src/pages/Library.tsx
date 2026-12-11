@@ -1,5 +1,5 @@
 // OWNER: pages agent. Library grid: infinite scroll, sort, filters (unplayed/favorites/genre), view-type control.
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useParams, useSearchParams } from 'react-router-dom';
 import type { BaseItemDto, GetItemsParams, ItemSortBy, ItemType, QueryResult, SortOrder } from '@/api/types';
@@ -8,6 +8,7 @@ import { qk } from '@/lib/queryClient';
 import { Chip, PosterGrid, Segmented, SkeletonGrid, StateMessage, type CardShape } from '@/components/media';
 import { GlassHeaderSurface } from '@/components/glass/GlassHeaderSurface';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
+import { useSwipeSwitch } from '@/lib/gestures/useSwipeSwitch';
 import './Library.css';
 
 const PAGE_SIZE = 60;
@@ -124,6 +125,19 @@ export default function Library() {
       }),
   });
 
+  // Swipe the grid left/right to switch view (Movies | Collections ...), same as tapping the segmented control.
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const kindIndex = Math.max(0, kinds.findIndex((k) => k.value === kind?.value));
+  useSwipeSwitch(bodyRef, {
+    surface: 'section:library',
+    index: kindIndex,
+    count: kinds.length,
+    onSwitch: (i) => {
+      const k = kinds[i];
+      if (k) update({ view: k.value, genre: null });
+    },
+  });
+
   const flat = useMemo(() => items.data?.pages.flatMap((p) => p.Items) ?? [], [items.data]);
   useAmbientFromItem(items.isLoading ? undefined : (flat[0] ?? null));
   const total = items.data?.pages[0]?.TotalRecordCount;
@@ -214,7 +228,7 @@ export default function Library() {
         </div>
       </div>
 
-      <div className="library__body">
+      <div ref={bodyRef} className="library__body">
         {items.isError ? (
           <StateMessage
             tone="error"

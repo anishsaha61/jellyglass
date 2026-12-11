@@ -6,11 +6,14 @@
 // Bubble logic = the reference's updateNavPillIndicator + watchNavSize: geometry read once per nav size, first placement
 // without transition, then a spring slide. Extra (Jellyglass): the geometry cache is dropped whenever the pill is hidden
 // (commit 627ec77: "Home -> movie -> Home" must show the pill again), and a re-show is placed without a slide.
+// Swipe pager: while ./tabBarDrag.ts holds a drag the bubble is placed between two tabs at the drag progress (no
+// transition, follows the finger); the release sets `settle` and the bubble springs to its tab with the usual transition.
 import { forwardRef, useEffect, useRef, type HTMLAttributes } from 'react';
 import { cx } from '@/lib/cx';
 import { useGlass } from '@/lib/glass/react';
 import { useNavLens } from '@/lib/glass/navLens';
 import { useMergedRef } from './useMergedRef';
+import { getTabBarDrag, subscribeTabBarDrag, type TabBarDrag } from './tabBarDrag';
 import '@/styles/glass/navglass.css';
 
 export interface GlassTabBarProps extends HTMLAttributes<HTMLElement> {
@@ -50,7 +53,57 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
     let raf1 = 0;
     let raf2 = 0;
 
+    const geomOf = (item: HTMLElement): Geom | null => {
+      let g = navGeom.get(item);
+      if (!g) {
+        g = {
+          x: item.offsetLeft,
+          y: item.offsetTop,
+          w: item.offsetWidth,
+          h: item.offsetHeight,
+          column: getComputedStyle(nav).flexDirection === 'column',
+        };
+        if (g.w) navGeom.set(item, g);
+      }
+      return g.w ? g : null;
+    };
+
+    const place = (g: Geom) => {
+      indicator.style.opacity = '1';
+      indicator.style.width = `${g.w}px`;
+      if (g.column) {
+        // Desktop rail: the bubble follows the tab vertically.
+        indicator.style.height = `${g.h}px`;
+        indicator.style.transform = `translateX(${g.x}px) translateY(${g.y}px)`;
+      } else {
+        indicator.style.removeProperty('height');
+        indicator.style.transform = `translateY(-50%) translateX(${g.x}px)`;
+      }
+    };
+
+    /** Swipe pager drag: bubble between two tabs (see ./tabBarDrag.ts). Returns false if it could not be placed. */
+    const applyDrag = (d: TabBarDrag): boolean => {
+      const items = nav.querySelectorAll<HTMLElement>('.nav-item');
+      const a = items[d.from];
+      const b = items[d.to];
+      if (!a || !b) return false;
+      // Runs every drag frame: only touch layout (offsetParent / offsets) when the geometry is not cached yet.
+      if ((!navGeom.has(a) || !navGeom.has(b)) && a.offsetParent !== nav) return false;
+      const ga = geomOf(a);
+      const gb = geomOf(b);
+      if (!ga || !gb) return false;
+      const t = Math.max(0, Math.min(1, d.t));
+      const mix = (p: number, q: number) => p + (q - p) * t;
+      // While the finger drives the bubble it must not lag behind a transition; the release uses the CSS spring.
+      indicator.style.transition = d.settle ? '' : 'none';
+      place({ x: mix(ga.x, gb.x), y: mix(ga.y, gb.y), w: mix(ga.w, gb.w), h: mix(ga.h, gb.h), column: ga.column });
+      placed = true;
+      return true;
+    };
+
     const update = () => {
+      const drag = getTabBarDrag();
+      if (drag && applyDrag(drag)) return;
       const activeItem = nav.querySelector<HTMLElement>('.nav-item.active');
       if (!activeItem || activeItem.offsetParent !== nav) {
         indicator.style.opacity = '0';
@@ -64,33 +117,16 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
         cancelAnimationFrame(raf1);
         cancelAnimationFrame(raf2);
         indicator.style.transition = 'none'; // first placement: no slide from x=0
+      } else if (indicator.style.transition === 'none') {
+        indicator.style.transition = ''; // after a drag: spring to the tab
       }
-      let g = navGeom.get(activeItem);
+      const g = geomOf(activeItem);
       if (!g) {
-        g = {
-          x: activeItem.offsetLeft,
-          y: activeItem.offsetTop,
-          w: activeItem.offsetWidth,
-          h: activeItem.offsetHeight,
-          column: getComputedStyle(nav).flexDirection === 'column',
-        };
-        if (g.w) navGeom.set(activeItem, g);
-      }
-      if (!g.w) {
         indicator.style.opacity = '0';
         placed = false;
         return;
       }
-      indicator.style.opacity = '1';
-      indicator.style.width = `${g.w}px`;
-      if (g.column) {
-        // Desktop rail: the bubble follows the tab vertically.
-        indicator.style.height = `${g.h}px`;
-        indicator.style.transform = `translateX(${g.x}px) translateY(${g.y}px)`;
-      } else {
-        indicator.style.removeProperty('height');
-        indicator.style.transform = `translateY(-50%) translateX(${g.x}px)`;
-      }
+      place(g);
       placed = true;
       if (isFirstRender) {
         raf1 = requestAnimationFrame(() => {
@@ -127,12 +163,14 @@ export const GlassTabBar = forwardRef<HTMLElement, GlassTabBarProps>(function Gl
       update();
     };
     window.addEventListener('pageshow', remeasure);
+    const unsubDrag = subscribeTabBarDrag(update);
     const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
     void fonts?.ready.then(remeasure);
     return () => {
       mo.disconnect();
       ro?.disconnect();
       window.removeEventListener('pageshow', remeasure);
+      unsubDrag();
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };

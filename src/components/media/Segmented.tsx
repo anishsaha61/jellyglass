@@ -1,7 +1,8 @@
 // OWNER: pages agent. Glass chrome: segmented control + filter chips (chrome only, never on content cards).
 // Materials: styles/glass/surfaces.css (recessed groove + sliding bubble thumb; chips are glass beads).
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { cx } from '@/lib/cx';
+import { useSegmentScrub } from '@/lib/gestures/useSegmentScrub';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -22,8 +23,19 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   const index = options.findIndex((o) => o.value === value);
+  // Drag along the control: the thumb follows the finger, release selects (lib/gestures/useSegmentScrub.ts).
+  const ref = useRef<HTMLDivElement | null>(null);
+  useSegmentScrub(ref, {
+    count: options.length,
+    index: Math.max(0, index),
+    onSelect: (i) => {
+      const o = options[i];
+      if (o) onChange(o.value);
+    },
+  });
   return (
     <div
+      ref={ref}
       className={cx('segmented', 'glass', 'glass--control', className)}
       role="radiogroup"
       aria-label={label}

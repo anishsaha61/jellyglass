@@ -9,7 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 import { cx } from '@/lib/cx';
-import { lensAttr } from './useMergedRef';
+import { lensAttr, useMergedRef } from './useMergedRef';
+import { useSegmentScrub } from '@/lib/gestures/useSegmentScrub';
 
 export interface GlassSegmentedOption<T extends string> {
   value: T;
@@ -36,6 +37,19 @@ function SegmentedInner<T extends string>(
 ) {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const index = options.findIndex((o) => o.value === value);
+  // Drag along the control: the indicator follows the finger, release selects (lib/gestures/useSegmentScrub.ts).
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const setRef = useMergedRef(ref, rootRef);
+  useSegmentScrub(rootRef, {
+    count: options.length,
+    index: Math.max(0, index),
+    disabled,
+    isDisabled: (i) => !!options[i]?.disabled,
+    onSelect: (i) => {
+      const o = options[i];
+      if (o && !o.disabled) onChange(o.value);
+    },
+  });
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
@@ -55,7 +69,7 @@ function SegmentedInner<T extends string>(
 
   return (
     <div
-      ref={ref}
+      ref={setRef}
       role="radiogroup"
       aria-disabled={disabled || undefined}
       data-lens={lensAttr(lens, 'pill')}

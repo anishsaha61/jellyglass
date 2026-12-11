@@ -4,19 +4,16 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import { Shell, PageFallback } from '@/components/Shell';
+import { TabRoute } from '@/components/tabs';
 import { RequireAuth, RedirectIfAuthed } from '@/components/RequireAuth';
 import Login from '@/pages/Login';
-import Home from '@/pages/Home';
 
 const Library = lazy(() => import('@/pages/Library'));
 const ItemDetail = lazy(() => import('@/pages/ItemDetail'));
 const Collections = lazy(() => import('@/pages/Collections'));
-const Search = lazy(() => import('@/pages/Search'));
 const Settings = lazy(() => import('@/pages/Settings'));
 const Diagnostics = lazy(() => import('@/pages/Diagnostics'));
 const VideoPlayer = lazy(() => import('@/player/VideoPlayer'));
-const MusicPage = lazy(() => import('@/music/MusicPage'));
-const DownloadsPage = lazy(() => import('@/offline/DownloadsPage'));
 const RequestsPage = lazy(() => import('@/arr/RequestsPage'));
 
 export default function App() {
@@ -39,14 +36,15 @@ export default function App() {
               }
             />
 
-            {/* Routes inside the app shell */}
+            {/* Routes inside the app shell. The four tab paths (/, /search, /music/*, /downloads) render <TabRoute/>
+                (nothing): their screens live in the Shell's swipe pager (components/tabs.ts TAB_SCREENS), kept alive. */}
             <Route element={<Shell />}>
-              <Route index element={<Home />} />
+              <Route index element={<TabRoute />} />
               <Route path="/library/:id" element={<Library />} />
               <Route path="/item/:id" element={<ItemDetail />} />
               <Route path="/collection/:id" element={<ItemDetail />} />
               <Route path="/collections" element={<Collections />} />
-              <Route path="/search" element={<Search />} />
+              <Route path="/search" element={<TabRoute />} />
               <Route path="/settings" element={<Settings />} />
               <Route
                 path="/settings/diagnostics"
@@ -56,8 +54,8 @@ export default function App() {
                   </Suspense>
                 }
               />
-              <Route path="/music/*" element={<MusicPage />} />
-              <Route path="/downloads" element={<DownloadsPage />} />
+              <Route path="/music/*" element={<TabRoute />} />
+              <Route path="/downloads" element={<TabRoute />} />
               <Route path="/requests" element={<RequestsPage />} />
             </Route>
           </Route>
