@@ -54,7 +54,7 @@ export function MiniPlayer() {
 
   return (
     <>
-      <GlassFloat ref={ref} className="miniplayer" role="region" aria-label="Mini player">
+      <GlassFloat ref={ref} className="miniplayer" data-lens-priority="70" role="region" aria-label="Mini player">
         <button type="button" className="miniplayer__main" onClick={openSheet} aria-label={`Open now playing: ${current.Name ?? 'track'}`}>
           <span className="miniplayer__art">
             {art.src ? <JellyImg src={art.src} alt="" onFail={art.onError} draggable={false} /> : <NoteGlyph width={20} height={20} />}

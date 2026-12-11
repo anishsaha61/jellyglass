@@ -20,6 +20,8 @@ interface LensConfig {
   scale: number;
   blur: number;
   maxArea?: number;
+  /** Budget priority (higher wins a lens slot first). Per element: data-lens-priority="N". */
+  priority?: number;
 }
 
 /**
@@ -32,16 +34,29 @@ interface LensConfig {
  * scale min(36, round(21x1.6)=34) = 34 (G 33, B 32), blur 10.
  */
 export const NAV_LENSES: readonly LensConfig[] = [
-  { sel: '.bottom-nav', bezel: 22, scale: 36, blur: 10, maxArea: 320000 },
+  { sel: '.bottom-nav', bezel: 22, scale: 36, blur: 10, maxArea: 320000, priority: 100 },
   // Floating control groups that share the tab bar material (player chrome, mini player, up-next card). One engine, same
   // maths; sizes follow the same rules (bezel <= 34% of the short side, scale <= 1.6 x bezel, skip < 24px or > maxArea).
   // Per-surface override: data-nav-lens="bezel/scale/blur/maxArea" (any part may be left empty).
-  { sel: '.glass-float', bezel: 20, scale: 30, blur: 10, maxArea: 200000 },
+  { sel: '.glass-float', bezel: 20, scale: 30, blur: 10, maxArea: 200000, priority: 50 },
   // Not lensed on purpose: .nav-pill-indicator sits inside the tab bar's backdrop-filter (a backdrop root),
   // so its backdrop is only the bar's flat fill.
 ];
 const MAX_AREA = 260000; // px², skip very large surfaces
 const FILTER_ID_PREFIX = 'lg-nav-';
+
+/**
+ * LENS BUDGET. A refraction lens is a full-surface SVG filter evaluated inside backdrop-filter every frame the backdrop
+ * changes (scrolling): the dominant GPU cost of the glass. At most MAX_ACTIVE_LENSES lenses are live at once. Candidates
+ * (every surface bound with useNavLens) that are on screen (IntersectionObserver) and inside the size limits compete by
+ * priority (tab bar 100 > sheets/menus/toasts 90 > Back 80 > mini player 70 > page header 60 > default 50; ties: first
+ * registered). Losers keep the pre-lens material (.glass-float without [data-lg-lens] = frosted blur, the Tier B look)
+ * and carry [data-lg-over] for inspection. Lenses built by the app-wide [data-lens] engine (./lenses.ts) count against the
+ * same budget. Off-screen or unbound surfaces release their slot immediately.
+ */
+export const MAX_ACTIVE_LENSES = 3;
+/** Modal layers (GlassSheet scrim): while one is open, lenses outside it are released. */
+const MODAL_LAYER = '.glass-sheet__backdrop';
 
 export interface NavLensParams {
   w: number;
@@ -59,6 +74,22 @@ const lensState = new WeakMap<Element, string>(); // element -> current key
 const lensParams = new WeakMap<Element, NavLensParams>();
 let resizeObserver: ResizeObserver | null = null;
 const observed = new Set<HTMLElement>();
+
+interface Candidate {
+  seq: number;
+  box: { inlineSize: number; blockSize: number } | null;
+  visible: boolean;
+}
+const candidates = new Map<HTMLElement, Candidate>();
+let candidateSeq = 0;
+let intersection: IntersectionObserver | null = null;
+let allocQueued = false;
+const budgetListeners = new Set<() => void>();
+let externalActive: () => number = () => 0;
+/** Lenses owned by another engine that count against MAX_ACTIVE_LENSES (wired by ./index.ts). */
+export function setExternalLensCounter(fn: () => number): void {
+  externalActive = fn;
+}
 
 interface NavigatorExtras {
   userAgentData?: { brands?: Array<{ brand: string }> };
@@ -279,7 +310,7 @@ function configFor(el: Element): LensConfig | undefined {
 }
 
 // Sizes come from the ResizeObserver entry (measured after layout): no forced layout.
-function updateLens(el: HTMLElement, box?: ResizeObserverSize): void {
+function updateLens(el: HTMLElement, box?: { inlineSize: number; blockSize: number } | null): void {
   if (!el.isConnected) return;
   const cfg = configFor(el);
   if (!cfg) {
@@ -320,26 +351,139 @@ function clearLens(el: HTMLElement): void {
   lensParams.delete(el);
 }
 
+function priorityOf(el: HTMLElement): number {
+  const own = Number(el.dataset.lensPriority);
+  if (el.dataset.lensPriority && Number.isFinite(own)) return own;
+  return configFor(el)?.priority ?? 50;
+}
+
+/** Same size rules as updateLens (quantised, min 24px, maxArea). */
+function sizeEligible(el: HTMLElement, box: { inlineSize: number; blockSize: number }): boolean {
+  const cfg = configFor(el);
+  if (!cfg) return false;
+  const w = Math.round(Math.round(box.inlineSize) / 2) * 2;
+  const h = Math.round(Math.round(box.blockSize) / 2) * 2;
+  return !(w < 24 || h < 24 || w * h > (cfg.maxArea || MAX_AREA));
+}
+
+function scheduleAllocate(): void {
+  if (allocQueued) return;
+  allocQueued = true;
+  queueMicrotask(() => {
+    allocQueued = false;
+    allocate();
+  });
+}
+
+/** Grant lens slots to the highest-priority visible candidates; everyone else keeps the frosted material. */
+function allocate(): void {
+  const cap = Math.max(0, MAX_ACTIVE_LENSES - externalActive());
+  // While a modal sheet is open the page under its scrim is dimmed and inert: only surfaces inside the top-most modal
+  // layer compete (the tab bar / header / mini player underneath keep the cheaper frosted material).
+  const modals = document.querySelectorAll(MODAL_LAYER);
+  const modal = modals.length ? modals[modals.length - 1] : null;
+  const eligible: HTMLElement[] = [];
+  for (const [el, c] of candidates) {
+    if (!el.isConnected || !c.visible || !c.box || !sizeEligible(el, c.box)) continue;
+    if (modal && !modal.contains(el)) continue;
+    eligible.push(el);
+  }
+  eligible.sort((a, b) => priorityOf(b) - priorityOf(a) || candidates.get(a)!.seq - candidates.get(b)!.seq);
+  const granted = new Set(eligible.slice(0, cap));
+  for (const [el, c] of candidates) {
+    if (granted.has(el)) {
+      el.removeAttribute('data-lg-over');
+      updateLens(el, c.box);
+    } else {
+      clearLens(el);
+      if (eligible.includes(el)) el.setAttribute('data-lg-over', '');
+      else el.removeAttribute('data-lg-over');
+    }
+  }
+  budgetListeners.forEach((fn) => fn());
+}
+
 /** Observe one lens element (the reference observes document.querySelectorAll(LENS_SELECTOR)). */
 function startLenses(el: HTMLElement): void {
   if (typeof ResizeObserver === 'undefined') return;
   if (!resizeObserver) {
     resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) updateLens(entry.target as HTMLElement, entry.borderBoxSize?.[0]);
+      for (const entry of entries) {
+        const c = candidates.get(entry.target as HTMLElement);
+        const b = entry.borderBoxSize?.[0];
+        if (c) c.box = b ? { inlineSize: b.inlineSize, blockSize: b.blockSize } : { inlineSize: entry.contentRect.width, blockSize: entry.contentRect.height };
+      }
+      scheduleAllocate();
+    });
+  }
+  if (!intersection && typeof IntersectionObserver !== 'undefined') {
+    intersection = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const c = candidates.get(entry.target as HTMLElement);
+        if (c) c.visible = entry.isIntersecting;
+      }
+      scheduleAllocate();
     });
   }
   if (observed.has(el)) return;
   observed.add(el);
+  candidates.set(el, { seq: candidateSeq++, box: null, visible: !intersection });
   resizeObserver.observe(el, { box: 'border-box' });
+  intersection?.observe(el);
 }
 
 function stopLenses(el: HTMLElement): void {
-  if (observed.delete(el)) resizeObserver?.unobserve(el);
-  clearLens(el);
-  if (!observed.size && resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
+  if (observed.delete(el)) {
+    resizeObserver?.unobserve(el);
+    intersection?.unobserve(el);
   }
+  candidates.delete(el);
+  clearLens(el);
+  el.removeAttribute('data-lg-over');
+  if (!observed.size) {
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    intersection?.disconnect();
+    intersection = null;
+  }
+  scheduleAllocate();
+}
+
+export interface NavLensBudget {
+  max: number;
+  /** Lenses built by this engine right now. */
+  active: number;
+  /** Lenses built by the app-wide [data-lens] engine (count against max). */
+  external: number;
+  /** Bound, on-screen surfaces that wanted a lens but were over the budget (frosted fallback). */
+  over: number;
+  /** Bound surfaces (on or off screen). */
+  candidates: number;
+  /** Short names of the lensed surfaces. */
+  surfaces: string[];
+}
+
+function surfaceName(el: Element): string {
+  const cls = [...el.classList].filter((c) => !/^(glass-float|glass-float--dark|glass-press|lg-pour|glass|active)$/.test(c));
+  return cls[0] ?? el.tagName.toLowerCase();
+}
+
+export function navLensBudget(): NavLensBudget {
+  let active = 0;
+  let over = 0;
+  const surfaces: string[] = [];
+  for (const el of candidates.keys()) {
+    if (lensState.has(el)) {
+      active++;
+      surfaces.push(surfaceName(el));
+    } else if (el.hasAttribute('data-lg-over')) over++;
+  }
+  return { max: MAX_ACTIVE_LENSES, active, external: externalActive(), over, candidates: candidates.size, surfaces };
+}
+
+export function subscribeNavLensBudget(fn: () => void): () => void {
+  budgetListeners.add(fn);
+  return () => budgetListeners.delete(fn);
 }
 
 /** Lens params of a tab bar (null when no lens is built). */

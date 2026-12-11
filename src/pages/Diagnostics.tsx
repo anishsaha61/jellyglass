@@ -1,6 +1,7 @@
 // Diagnostics: probes why artwork fails to load (stale build, mixed content, Local Network Access, token rejected,
 // service worker). Plain flat list in the same grouped style as Settings.
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
+import { navLensBudget, subscribeNavLensBudget, useGlass } from '@/lib/glass';
 import { runDiagnostics, reportText, resetApp, maskUrl, type DiagnosticsReport, type Status } from '@/diagnostics/checks';
 import { keepAliveLines } from '@/diagnostics/keepAliveDiag';
 import {
@@ -27,6 +28,54 @@ import './Settings.css';
 import './Diagnostics.css';
 
 const LABEL: Record<Status, string> = { pass: 'PASS', warn: 'WARN', fail: 'FAIL' };
+
+const budgetSnapshot = () => JSON.stringify(navLensBudget());
+
+/** Live glass state: applied mode, why, and the refraction lens budget (lib/glass/navLens.ts). */
+function GlassSection() {
+  const g = useGlass();
+  const budget = JSON.parse(useSyncExternalStore(subscribeNavLensBudget, budgetSnapshot, budgetSnapshot)) as ReturnType<typeof navLensBudget>;
+  const used = budget.active + budget.external;
+  const mode = g.mode === 'liquid' ? 'Liquid (refraction)' : g.mode === 'frosted' ? 'Frosted (blur)' : 'Solid (opaque)';
+  return (
+    <section className="settings__section" aria-label="Glass">
+      <h2 className="settings__h2">Glass</h2>
+      <div className="settings__group">
+        <div className="settings__row">
+          <span className="settings__label">Mode</span>
+          <span className="settings__value">
+            {mode}
+            {g.preference === 'auto' ? ' (auto)' : ''}
+          </span>
+        </div>
+        <div className="settings__row">
+          <span className="settings__label">Active lenses</span>
+          <span className="settings__value" data-testid="glass-lens-count">
+            {used} of {budget.max}
+            {budget.over ? `, ${budget.over} over budget (frosted)` : ''}
+          </span>
+        </div>
+        <div className="settings__row settings__row--wrap">
+          <span className="settings__label">Lensed now</span>
+          <span className="settings__value">{budget.surfaces.length ? budget.surfaces.join(', ') : g.mode === 'liquid' ? 'none' : 'none (not in liquid mode)'}</span>
+        </div>
+        <div className="settings__row">
+          <span className="settings__label">Refraction support</span>
+          <span className="settings__value">{g.supportsRefraction ? 'Yes (Chromium)' : 'No (frosted fallback)'}</span>
+        </div>
+        <div className="settings__row">
+          <span className="settings__label">Reduced transparency</span>
+          <span className="settings__value">{g.reducedTransparency ? 'On (solid materials)' : 'Off'}</span>
+        </div>
+        <div className="settings__row">
+          <span className="settings__label">Reduced motion</span>
+          <span className="settings__value">{g.reducedMotion ? 'On' : 'Off'}</span>
+        </div>
+      </div>
+      <p className="settings__footer">At most {budget.max} refraction lenses run at once; the rest fall back to frosted glass. Updates live.</p>
+    </section>
+  );
+}
 
 export default function Diagnostics() {
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
@@ -182,6 +231,8 @@ export default function Diagnostics() {
         </div>
         {copied ? <p className="settings__footer">{copied}</p> : null}
       </section>
+
+      <GlassSection />
 
       <section className="settings__section">
         <h2 className="settings__h2">Image failures seen by the app</h2>

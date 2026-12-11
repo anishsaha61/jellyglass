@@ -1,9 +1,14 @@
-/* Diagnostics: reuses the Settings grouped list; only the result rows need extra styling. */
+/* Diagnostics: reuses the Settings grouped list; only the result rows need extra styling.
+   Result groups carry long secondary text: Tier C dense glass (styles/glass/surfaces.css tokens) for legibility. */
+:root .diag .settings__group:has(.diag__detail) {
+  background: var(--gm-spec), linear-gradient(var(--gm-fill-dense), var(--gm-fill-dense));
+}
 .diag__intro { margin: 4px var(--jg-space-1) 0; font-size: 14px; }
 .diag__row { align-items: flex-start; }
 .diag__badge {
   flex: none; min-width: 48px; margin-top: 2px; padding: 2px 6px; text-align: center;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; border-radius: 4px; color: #05060b;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; border-radius: 6px; color: #05060b;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), inset 0 -1px 0 rgb(0 0 0 / 0.12);
 }
 .diag__badge--pass { background: var(--jg-success); }
 .diag__badge--warn { background: var(--jg-warning); }

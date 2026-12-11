@@ -29,6 +29,7 @@ export function BackButton({ fallback }: { fallback?: string }) {
       className="jg-back glass-float"
       /* 44x44 circle: bezel 15 (engine caps at floor(44*.34)=14), scale <= 1.6*bezel, blur 6 */
       data-nav-lens="15/24/6/"
+      data-lens-priority="80"
       aria-label="Back"
       onClick={onClick}
     >

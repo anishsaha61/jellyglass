@@ -8,7 +8,8 @@
 //   setAmbient(url|null)           ambient wallpaper source (see ./ambient)
 //   useGlass(), useLens(ref, spec)     React bindings
 import { applyToDocument, getGlassState, subscribeGlass, watchMediaPreferences } from './prefs';
-import { refreshLenses, startLenses, stopLenses } from './lenses';
+import { lensStats, refreshLenses, startLenses, stopLenses } from './lenses';
+import { setExternalLensCounter } from './navLens';
 import { startPointerLight, startTilt, stopPointerLight, stopTilt } from './lighting';
 import { rescanWallpaperMotion, startWallpaperMotion, stopWallpaperMotion } from './motion';
 
@@ -40,6 +41,10 @@ export { setAmbient, getAmbient, useAmbient } from './ambient';
 export {
   useNavLens,
   navLensParams,
+  navLensBudget,
+  subscribeNavLensBudget,
+  MAX_ACTIVE_LENSES,
+  type NavLensBudget,
   NAV_LENSES,
   supportsRefraction as navSupportsRefraction,
   defaultMode as navDefaultMode,
@@ -81,6 +86,7 @@ function sync(): void {
 export function initLiquidGlass(): void {
   if (initialised || typeof document === 'undefined') return;
   initialised = true;
+  setExternalLensCounter(() => lensStats().active); // one lens budget across both engines
   applyToDocument(); // set attributes synchronously so first paint uses the right mode
   watchMediaPreferences();
   subscribeGlass(sync);

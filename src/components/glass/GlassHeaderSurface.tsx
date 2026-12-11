@@ -14,5 +14,5 @@ export const HEADER_LENS = '24/36/8/800000';
 export function GlassHeaderSurface() {
   const ref = useRef<HTMLSpanElement | null>(null);
   useGlassFloat(ref);
-  return <span ref={ref} className="glass-float glass-header__surface" data-nav-lens={HEADER_LENS} aria-hidden="true" />;
+  return <span ref={ref} className="glass-float glass-header__surface" data-nav-lens={HEADER_LENS} data-lens-priority="60" aria-hidden="true" />;
 }
