@@ -8,6 +8,7 @@ A glassy, installable web client (PWA) for [Jellyfin](https://jellyfin.org).
 npm install
 npm run dev        # http://localhost:5173
 npm run typecheck
+npm test           # unit tests (intent builder), Node >= 22.18
 npm run build      # outputs dist/
 npm run preview
 ```
@@ -28,6 +29,13 @@ sections the same way, and every segmented control can be dragged along to pick 
 - With "reduce motion" enabled in the system, a swipe switches instantly with a short fade.
 - Troubleshooting: Settings > Diagnostics > Gestures shows the last swipes (direction decision, distance, speed, outcome);
   Copy report includes them.
+
+## External player and Save to phone
+
+For files the in-app player cannot handle (HEVC, AC3, DTS, MKV with several audio tracks), movie and episode pages have **Open in external player**
+(VLC, MX Player, mpv or the system chooser; Settings > External player) and **Save to phone** (a normal Chrome download into your Downloads
+folder). Android only. The links contain your login token, watch progress is not sent back to Jellyfin, and nothing was tested on a real phone
+yet. See [EXTERNAL-PLAYER.md](./EXTERNAL-PLAYER.md).
 
 ## Connecting to your Jellyfin server
 

@@ -7,6 +7,7 @@ import { Shell, PageFallback } from '@/components/Shell';
 import { TabRoute } from '@/components/tabs';
 import { RequireAuth, RedirectIfAuthed } from '@/components/RequireAuth';
 import Login from '@/pages/Login';
+import { ExternalReturnPrompt } from '@/external/ReturnPrompt';
 
 const Library = lazy(() => import('@/pages/Library'));
 const ItemDetail = lazy(() => import('@/pages/ItemDetail'));
@@ -62,6 +63,7 @@ export default function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <ExternalReturnPrompt />
       </BrowserRouter>
     </QueryClientProvider>
   );

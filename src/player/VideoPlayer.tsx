@@ -56,6 +56,10 @@ import {
 import { useImageSrc } from '@/hooks/useJellyImage';
 import { displayTitle, pauseMusicPlayer, useMediaSession, useWakeLock } from './useMediaIntegrations';
 import { usePlaybackSession } from './usePlaybackSession';
+import { isVideoItem, useExternalActions } from '@/external/useExternalActions';
+import { playerDef } from '@/external/intent';
+import { getExternalPrefs } from '@/external/prefs';
+import { ExternalIcon } from '@/external/icons';
 import './player.css';
 
 const HIDE_DELAY_MS = 3500;
@@ -63,7 +67,8 @@ const SKIP_SECONDS = 10;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const DOUBLE_TAP_MS = 300;
 
-type MenuKind = 'audio' | 'subtitles' | 'quality' | 'speed';
+type MenuKind = 'audio' | 'subtitles' | 'quality' | 'speed' | 'more';
+type MoreAction = 'external' | 'copy' | 'save';
 
 export default function VideoPlayer() {
   const { id } = useParams();
@@ -598,6 +603,39 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
   }));
   const speedOptions: Array<SheetOption<number>> = SPEEDS.map((s) => ({ value: s, label: s === 1 ? 'Normal' : `${s}×` }));
 
+  // ----- external player / save to phone (src/external) ----------------------------------------
+  const ext = useExternalActions(item);
+  const canExternal = serverReachable && isVideoItem(item);
+  const openExternal = useCallback(() => {
+    const v = videoRef.current;
+    const wasPlaying = !!v && !v.paused && !v.ended;
+    void ext.openExternal({
+      positionMs: Math.floor(session.currentPosTicks() / 10_000),
+      // Pause first: the external app plays the same file, so the in-app audio must not keep running underneath.
+      beforeLaunch: () => v?.pause(),
+      onNoHandler: () => {
+        if (wasPlaying) void v?.play().catch(() => undefined);
+      },
+    });
+  }, [ext, session]);
+  const moreOptions: Array<SheetOption<MoreAction>> = [
+    {
+      value: 'external',
+      label: 'Open in external player',
+      detail: `Original file in ${getExternalPrefs().player === 'ask' ? 'the app you choose' : playerDef(getExternalPrefs().player).short}${getExternalPrefs().passPosition ? `, from ${formatTicksClock(session.currentPosTicks())}` : ''}`,
+    },
+    { value: 'copy', label: 'Copy stream link', detail: 'Contains your login token' },
+    { value: 'save', label: 'Save to phone (browser download)', detail: "Goes to the phone's Downloads folder; not tracked in Jellyglass" },
+  ];
+  const onMore = (a: MoreAction) => {
+    // After the sheet has closed (it pops its own history entry): a navigation to intent: must not race history.back().
+    window.setTimeout(() => {
+      if (a === 'external') openExternal();
+      else if (a === 'copy') void ext.copyStreamLink();
+      else void ext.saveToPhone();
+    }, 350);
+  };
+
   const progressDuration = vs.duration > 0 ? vs.duration : ticksToSeconds(item.RunTimeTicks);
 
   return (
@@ -758,6 +796,11 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
             <PlayerButton className="vp__iconbtn" aria-label="Playback speed" onClick={() => setMenu('speed')}>
               <SpeedGlyph />
             </PlayerButton>
+            {canExternal ? (
+              <PlayerButton className="vp__iconbtn" aria-label="Open in external player or save" onClick={() => setMenu('more')}>
+                <ExternalIcon width={22} height={22} />
+              </PlayerButton>
+            ) : null}
             {pres.pipSupported ? (
               <PlayerButton bubble={pres.isPip} className={cx('vp__iconbtn', pres.isPip && 'is-active')} aria-label="Picture in picture" onClick={() => void pres.togglePip()}>
                 <PipGlyph />
@@ -798,6 +841,11 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
                 Retry
               </GlassButton>
               {session.errorDetails.length ? <GlassButton onClick={() => navigate(`/downloads?item=${item.Id}`)}>Download details</GlassButton> : null}
+              {canExternal ? (
+                <GlassButton onClick={openExternal} aria-label="Open in external player">
+                  Open in external player
+                </GlassButton>
+              ) : null}
               <GlassButton onClick={goBack}>Back</GlassButton>
             </div>
           </GlassPanel>
@@ -842,6 +890,15 @@ function PlayerCore({ item }: { item: BaseItemDto }) {
         onSelect={(v) => session.setQuality(v)}
         onClose={() => setMenu(null)}
       />
+      <OptionSheet
+        open={menu === 'more'}
+        title="More"
+        options={moreOptions}
+        value={undefined as MoreAction | undefined}
+        onSelect={(v) => v && onMore(v)}
+        onClose={() => setMenu(null)}
+      />
+      {ext.toast}
       <OptionSheet
         open={menu === 'speed'}
         title="Playback speed"

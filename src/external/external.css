@@ -1,0 +1,20 @@
+/* External player / save to phone block on the detail page and the Settings help text. */
+.ext { display: flex; flex-direction: column; gap: var(--jg-space-2); margin-top: var(--jg-space-2); }
+.ext__row { gap: var(--jg-space-2); }
+.ext__hint {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  padding: 12px 14px; border-radius: var(--jg-radius-group, 16px);
+  background: color-mix(in srgb, var(--jg-warning, #ff9f0a) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--jg-warning, #ff9f0a) 35%, transparent);
+}
+.ext__hint-title { margin: 0; font-weight: 650; font-size: 14px; }
+.ext__hint-text { margin: 0; font-size: 13px; line-height: 1.4; color: var(--jg-text-secondary); }
+.ext__note { display: flex; align-items: center; justify-content: space-between; gap: var(--jg-space-2); font-size: 12.5px; color: var(--jg-text-secondary); }
+.ext__fine { margin: 0; font-size: 12px; }
+.ext__sheet { display: flex; flex-direction: column; gap: var(--jg-space-2); align-items: stretch; }
+.settings__input {
+  flex: 1 1 55%; min-width: 0; text-align: right; background: transparent; border: 0; outline: 0;
+  color: var(--jg-text); font: inherit; font-size: 16px;
+}
+.settings__input[aria-invalid='true'] { color: var(--jg-danger, #ff453a); }
+.settings__input::placeholder { color: var(--jg-text-tertiary); }

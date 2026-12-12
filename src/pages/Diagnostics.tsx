@@ -29,6 +29,7 @@ import { sidecarRunnerState } from '@/offline/sidecars';
 import { sidecarLines } from '@/offline/sidecarStats';
 import { useImageErrors } from '@/store/imageErrors';
 import { describeGesture, gestureLines, gestureLog, gestureVersion, getPagerState, subscribeGestures } from '@/lib/gestures/diag';
+import { ExternalPlayerDiagSection, externalPlayerLines } from '@/external/ExternalDiag';
 import './Settings.css';
 import './Diagnostics.css';
 
@@ -265,6 +266,7 @@ export default function Diagnostics() {
         ],
         ['== Keep-alive / page lifecycle ==', ...keepAliveLines()],
         ['== Gestures (swipe pager) ==', ...gestureLines()],
+        externalPlayerLines(),
       ],
     });
     try {
@@ -312,6 +314,8 @@ export default function Diagnostics() {
       <GlassSection />
 
       <GesturesSection />
+
+      <ExternalPlayerDiagSection />
 
       <section className="settings__section">
         <h2 className="settings__h2">Image failures seen by the app</h2>

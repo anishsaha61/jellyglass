@@ -11,6 +11,9 @@ import { MAX_CONNECTIONS, MIN_CONNECTIONS, useDownloadPrefs } from '@/hooks/useD
 import { cx } from '@/lib/cx';
 import { IntegrationsSection } from '@/arr/IntegrationsSection';
 import { useGesturePrefs } from '@/lib/gestures/prefs';
+import { PLAYERS, isValidPackage, type PlayerId } from '@/external/intent';
+import { useExternalPrefs } from '@/external/prefs';
+import '@/external/external.css';
 import './Settings.css';
 
 // Appearance (glass mode + wallpaper) uses GlassSettingsPicker from the glass system. The list picker below
@@ -102,6 +105,65 @@ const BITRATES: PickerOption<number | null>[] = [
   { value: null, label: 'Auto' },
   ...[120, 80, 60, 40, 20, 10, 8, 4, 2, 1].map((m) => ({ value: m, label: `${m} Mbps` })),
 ];
+
+const PLAYER_OPTIONS: PickerOption<PlayerId>[] = PLAYERS.map((p) => ({ value: p.id, label: p.label }));
+
+/** Android player app that "Open in external player" targets (src/external). */
+function ExternalPlayerSection() {
+  const [p, setP] = useExternalPrefs();
+  const badPackage = p.player === 'other' && p.customPackage.trim() !== '' && !isValidPackage(p.customPackage);
+  return (
+    <Section
+      title="External player"
+      footer="Opens the original file (never converted) in a player app on your phone, so every audio track and codec your player supports works. Only on Chrome for Android. The link contains your Jellyfin login token: only use player apps you trust. Watch progress is not sent back to Jellyfin; Jellyglass asks 'Mark as watched?' when you return."
+    >
+      <ListPicker<PlayerId>
+        label="Preferred player"
+        title="Preferred player"
+        value={p.player}
+        options={PLAYER_OPTIONS}
+        onChange={(v) => setP((x) => ({ ...x, player: v }))}
+      />
+      {p.player === 'other' ? (
+        <label className="settings__row">
+          <span className="settings__label">Package name</span>
+          <input
+            type="text"
+            className="settings__input"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="com.example.player"
+            aria-label="Player package name"
+            aria-invalid={badPackage}
+            value={p.customPackage}
+            onChange={(e) => setP((x) => ({ ...x, customPackage: e.target.value }))}
+          />
+        </label>
+      ) : null}
+      {badPackage ? (
+        <p className="settings__footer jg-warning" role="status">
+          That is not a valid package name (like com.example.player). The system chooser is used instead.
+        </p>
+      ) : null}
+      <label className="settings__row settings__row--toggle">
+        <span className="settings__label">
+          Pass resume position
+          <small className="jg-muted settings__hint">Start where you stopped (VLC, MX Player and mpv read it).</small>
+        </span>
+        <input type="checkbox" role="switch" className="settings__switch" checked={p.passPosition} onChange={(e) => setP((x) => ({ ...x, passPosition: e.target.checked }))} />
+      </label>
+      <label className="settings__row settings__row--toggle">
+        <span className="settings__label">
+          Suggest it when the app cannot play a file
+          <small className="jg-muted settings__hint">Shows a one-tap button for files with codecs this phone cannot decode (e.g. HEVC, AC3, DTS, MKV).</small>
+        </span>
+        <input type="checkbox" role="switch" className="settings__switch" checked={p.offerWhenUnsupported} onChange={(e) => setP((x) => ({ ...x, offerWhenUnsupported: e.target.checked }))} />
+      </label>
+    </Section>
+  );
+}
 
 export default function Settings() {
   const api = useApi();
@@ -231,6 +293,8 @@ export default function Settings() {
           />
         </label>
       </Section>
+
+      <ExternalPlayerSection />
 
       <IntegrationsSection />
 

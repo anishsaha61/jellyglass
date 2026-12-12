@@ -50,6 +50,7 @@ jellyglass/
     │                       # sidecars.ts + mp4AudioOnly.ts + TrackPicker.tsx (extra audio tracks / subtitles offline),
     │                       # audioExtract.ts + audioExtract.worker.ts (local track extraction, Mediabunny)
     │                       # (verify), playback.ts (play a download), DownloadsPage, useArtwork, useOnlineStatus
+    ├── external/           # "Open in external player" (Android intent: URLs) + "Save to phone" (browser download); see EXTERNAL-PLAYER.md
     ├── hooks/              # useDebounced, useInView, useLocalStorageState, useParallax, usePlaybackPrefs, useReducedMotion
     └── pwa/                # register.ts (SW + update state), InstallBanner.tsx (<PwaPrompts/>), useInstallPrompt
 ```
@@ -477,6 +478,16 @@ Direct browser calls to `/api/v3` with the `X-Api-Key` header (see INTEGRATIONS.
   `ManageGroup`, `RequestsPage` Missing tab.
 - `DEFAULT_DETAIL_FIELDS` includes `ProviderIds` (used for matching).
 
+## External player and Save to phone (`src/external/`, details in EXTERNAL-PLAYER.md)
+
+- `intent.ts`: pure `buildIntentUrl` (AOSP `Intent.parseUri` grammar, per-player extras with sources in comments), `redactWith`. Unit-tested
+  by `npm test` (node --test) against a port of the parser.
+- `useExternalActions.tsx`: `openExternal` / `copyStreamLink` / `saveToPhone` / `copyDownloadLink` for one item; used by `ExternalActions.tsx`
+  (detail page, mounted by `ItemActions`) and the player's More sheet (`player/VideoPlayer.tsx`). Offline hides all of it.
+- `launch.ts`: navigates to the intent and applies the "no app responded" heuristic; `ReturnPrompt.tsx` (mounted in `App.tsx`) offers "Mark watched".
+- `ExternalDiag.tsx` is a section of Diagnostics (token always redacted, also in Copy report).
+- The URLs carry the session token: never log them, always pass text shown to the user through `redactWith`.
+
 ## Shell and integration slots
 
 `Shell` renders: `<main class="shell__main">` (routed `<Outlet/>` in Suspense for pages outside the tabs, then the
@@ -561,6 +572,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.music.volume` | `music/useMusicPlayer` | volume |
 | `jellyglass.installDismissedAt` | `pwa/useInstallPrompt` | install pill snoozed for 14 days |
 | `jellyglass.gesturePrefs` | `lib/gestures/prefs` | `{ swipeTabs }` Settings > Gestures > Swipe between tabs (default on) |
+| `jellyglass.externalPlayer` | `external/prefs` | `{ player, customPackage, passPosition, offerWhenUnsupported, tokenNoteSeen }` Settings > External player |
 | `jellyglass.arr` (localStorage) | `arr/store` | Radarr/Sonarr `{ url, apiKey, enabled }` + last request-sheet choices; kept on logout, removable in Settings |
 | IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs + media segments (`segments`) + sidecar tracks (`tracks`, v3) |
 | `jellyglass.offlineTrackPrefs` | `offline/sidecars` | languages kept offline before (pre-ticks the download-time track picker) |

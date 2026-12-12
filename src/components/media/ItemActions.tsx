@@ -20,6 +20,7 @@ import {
 import { TrackPicker, hasOfflineTrackChoice } from '@/offline/TrackPicker';
 import { analyzeCompatAsync, planFor, type CompatReport } from '@/offline/compat';
 import { lastOnlineMethod, onlineDirectPlay } from '@/offline/onlineMirror';
+import { ExternalActions } from '@/external/ExternalActions';
 import { CheckIcon, HeartIcon, TrashIcon } from './icons';
 
 /**
@@ -268,35 +269,38 @@ export function ItemActions({ item, onPlay, playLabel = 'Play', downloadTargets 
   const showPlayed = item.Type !== 'MusicArtist' && item.Type !== 'MusicAlbum' && item.Type !== 'Playlist';
 
   return (
-    <div className="item-actions">
-      {onPlay ? (
-        <GlassButton variant="primary" size="lg" icon={<PlayIcon width={20} height={20} />} onClick={onPlay}>
-          {playLabel}
-        </GlassButton>
-      ) : null}
-      {showPlayed ? (
+    <>
+      <div className="item-actions">
+        {onPlay ? (
+          <GlassButton variant="primary" size="lg" icon={<PlayIcon width={20} height={20} />} onClick={onPlay}>
+            {playLabel}
+          </GlassButton>
+        ) : null}
+        {showPlayed ? (
+          <GlassButton
+            icon={<CheckIcon width={18} height={18} />}
+            aria-pressed={played}
+            aria-label={played ? 'Mark as unplayed' : 'Mark as played'}
+            disabled={playedMut.isPending}
+            onClick={() => playedMut.mutate()}
+            className={played ? 'is-on' : undefined}
+          >
+            {played ? 'Played' : 'Mark played'}
+          </GlassButton>
+        ) : null}
         <GlassButton
-          icon={<CheckIcon width={18} height={18} />}
-          aria-pressed={played}
-          aria-label={played ? 'Mark as unplayed' : 'Mark as played'}
-          disabled={playedMut.isPending}
-          onClick={() => playedMut.mutate()}
-          className={played ? 'is-on' : undefined}
+          icon={<HeartIcon width={18} height={18} filled={favorite} />}
+          aria-pressed={favorite}
+          aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
+          disabled={favMut.isPending}
+          onClick={() => favMut.mutate()}
+          className={favorite ? 'is-on is-fav' : undefined}
         >
-          {played ? 'Played' : 'Mark played'}
+          {favorite ? 'Favorited' : 'Favorite'}
         </GlassButton>
-      ) : null}
-      <GlassButton
-        icon={<HeartIcon width={18} height={18} filled={favorite} />}
-        aria-pressed={favorite}
-        aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
-        disabled={favMut.isPending}
-        onClick={() => favMut.mutate()}
-        className={favorite ? 'is-on is-fav' : undefined}
-      >
-        {favorite ? 'Favorited' : 'Favorite'}
-      </GlassButton>
-      {targets.length ? <DownloadButton targets={targets} /> : null}
-    </div>
+        {targets.length ? <DownloadButton targets={targets} /> : null}
+      </div>
+      <ExternalActions item={item} />
+    </>
   );
 }
