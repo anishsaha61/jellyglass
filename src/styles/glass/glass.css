@@ -385,16 +385,29 @@ html:root[data-glass='solid'] {
   align-items: center;
   gap: 10px;
   min-height: 48px;
-  max-width: min(520px, calc(100vw - 24px));
-  padding: 8px 10px 8px 18px;
-  border-radius: var(--jg-radius-pill);
+  max-width: min(520px, 92vw);
+  padding: 8px 10px 8px 16px;
+  border-radius: min(var(--jg-radius-pill), 22px);
   font-size: 14px;
   font-weight: 550;
+  line-height: 1.3;
 }
+.glass-toast[data-dismissible] { cursor: pointer; touch-action: pan-y; }
+/* Title line + optional one short detail line; both clamp so a toast never grows past ~2 lines. */
+.glass-toast__title,
+.glass-toast__detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.glass-toast__title { font-weight: 650; }
+.glass-toast__detail { margin-top: 1px; font-size: 12.5px; font-weight: 500; color: var(--jg-text-secondary); }
 .glass-toast__icon { display: inline-flex; line-height: 0; }
 .glass-toast__message { flex: 1; min-width: 0; padding: 4px 0; }
 .glass-toast__action { flex: none; }
-.glass-toast:not(:has(.glass-toast__action)) { padding-right: 18px; }
+.glass-toast:not(:has(.glass-toast__action)) { padding-right: 16px; }
 .glass-toast--bottom,
 .glass-toast--top {
   position: fixed;

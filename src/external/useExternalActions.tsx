@@ -4,11 +4,12 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { BaseItemDto } from '@/api/types';
 import { useApi } from '@/store/auth';
-import { GlassToast } from '@/components/glass';
+import { GlassButton, GlassSheet, GlassToast } from '@/components/glass';
+import { PhoneSaveIcon } from './icons';
 import { buildIntentUrl, playerDef, redactWith } from './intent';
 import { getExternalPrefs } from './prefs';
 import { launchIntent, usePendingReturn } from './launch';
-import { downloadProblem, downloadUrl, probeDownload, streamUrl } from './urls';
+import { downloadProblem, downloadProblemShort, downloadUrl, probeDownload, streamUrl } from './urls';
 
 const TICKS_PER_MS = 10_000;
 
@@ -71,15 +72,61 @@ export function startBrowserDownload(url: string): void {
   window.setTimeout(() => a.remove(), 1000);
 }
 
+type HelpId = 'download' | 'forbidden' | 'noplayer';
+interface SayOptions {
+  detail?: string;
+  error?: boolean;
+  help?: HelpId;
+  /** Offer "Copy link" on the toast (stream or download link). */
+  copy?: 'stream' | 'download';
+}
+interface ToastMsg {
+  title: string;
+  detail?: string;
+  key: number;
+  error: boolean;
+  help?: HelpId;
+  copy?: 'stream' | 'download';
+}
+
+/** The long explanations that used to fill the toast. Shown in a sheet from the toast's Help action. */
+const HELP: Record<HelpId, { title: string; paragraphs: string[] }> = {
+  download: {
+    title: 'Save to phone',
+    paragraphs: [
+      "Chrome downloads the original file with a progress notification. It goes to the phone's Downloads folder and plays in any player app.",
+      'It is not tracked inside Jellyglass: it does not appear in Downloads here, and watch progress is not synced.',
+      "If nothing appears, Chrome may have blocked an insecure (http) download. Allow 'Insecure content' for this site in Chrome's site settings, or use Copy download link.",
+    ],
+  },
+  forbidden: {
+    title: 'Downloads are not allowed',
+    paragraphs: [
+      'The server refused the download (403). Your Jellyfin user needs "Allow media downloads": Dashboard > Users > your user > Profile. Ask the server admin if you are not one.',
+      'Open in external player streams the file and does not need this permission.',
+    ],
+  },
+  noplayer: {
+    title: 'No player app responded',
+    paragraphs: [
+      'Install a player app such as VLC, MX Player or mpv, or pick the one you have in Settings > External player.',
+      'External players only open from Chrome on Android. On other browsers use Copy link and paste the stream link into a player.',
+    ],
+  },
+};
+
 export function useExternalActions(item: BaseItemDto | undefined): ExternalActions {
   const api = useApi();
-  const [msg, setMsg] = useState<{ text: string; key: number; long?: boolean } | null>(null);
+  const [msg, setMsg] = useState<ToastMsg | null>(null);
+  const [help, setHelp] = useState<HelpId | null>(null);
   const [busy, setBusy] = useState(false);
   const itemRef = useRef(item);
   itemRef.current = item;
 
+  /** Toast: a short title, at most one short detail line, an optional Help / Copy link action. Errors stay longer. */
   const say = useCallback(
-    (text: string, long = false) => setMsg({ text: redactWith(text, api.token), key: Date.now(), long }),
+    (title: string, o: SayOptions = {}) =>
+      setMsg({ title: redactWith(title, api.token), detail: o.detail ? redactWith(o.detail, api.token) : undefined, key: Date.now(), error: !!o.error, help: o.help, copy: o.copy }),
     [api],
   );
 
@@ -106,7 +153,7 @@ export function useExternalActions(item: BaseItemDto | undefined): ExternalActio
       try {
         intent = buildIntentUrl({ url: streamUrl(api, it), player: prefs.player, customPackage: prefs.customPackage, title: it.Name, positionMs });
       } catch (e) {
-        say(e instanceof Error ? e.message : 'Could not build the player link.');
+        say('Could not build the player link', { error: true, detail: e instanceof Error ? e.message : undefined });
         return;
       }
       o.beforeLaunch?.();
@@ -120,10 +167,15 @@ export function useExternalActions(item: BaseItemDto | undefined): ExternalActio
       const want = playerDef(prefs.player);
       const android = /Android/i.test(navigator.userAgent);
       say(
-        android
-          ? `No player app responded. Install ${prefs.player === 'ask' ? 'VLC, MX Player or mpv' : want.short} (or change the player in Settings > External player), or use Copy stream link.`
-          : 'No app responded. External players only open from Chrome on Android; use Copy stream link instead.',
-        true,
+        android ? `No player app responded` : 'No app responded',
+        {
+          error: true,
+          detail: android
+            ? `Install ${prefs.player === 'ask' ? 'VLC, MX Player or mpv' : want.short}, or use Copy link.`
+            : 'External players only open from Chrome on Android.',
+          help: 'noplayer',
+          copy: 'stream',
+        },
       );
     },
     [api, full, say],
@@ -133,14 +185,14 @@ export function useExternalActions(item: BaseItemDto | undefined): ExternalActio
     const it = await full();
     if (!it) return;
     const ok = await copyText(streamUrl(api, it));
-    say(ok ? 'Stream link copied. It contains your login token: paste it only into a player app you trust.' : 'Could not copy. Your browser blocked clipboard access.', true);
+    say(ok ? 'Stream link copied' : 'Could not copy', { error: !ok, detail: ok ? 'It contains your login token. Paste it only into apps you trust.' : 'Your browser blocked clipboard access.' });
   }, [api, full, say]);
 
   const copyDownloadLink = useCallback(async () => {
     const it = itemRef.current;
     if (!it) return;
     const ok = await copyText(downloadUrl(api, it));
-    say(ok ? 'Download link copied. It contains your login token: use it only in a browser or download manager you trust.' : 'Could not copy. Your browser blocked clipboard access.', true);
+    say(ok ? 'Download link copied' : 'Could not copy', { error: !ok, detail: ok ? 'It contains your login token. Paste it only into apps you trust.' : 'Your browser blocked clipboard access.' });
   }, [api, say]);
 
   const saveToPhone = useCallback(async () => {
@@ -154,24 +206,74 @@ export function useExternalActions(item: BaseItemDto | undefined): ExternalActio
       const probe = await probeDownload(url);
       const problem = probe.status ? downloadProblem(probe.status) : null;
       if (problem) {
-        say(problem, true);
+        const short = downloadProblemShort(probe.status as number);
+        say(short.title, { error: true, detail: short.detail, help: probe.status === 403 ? 'forbidden' : undefined, copy: 'download' });
         return;
       }
       startBrowserDownload(url);
-      say(
-        "Download started in Chrome (see your notifications). The file goes to the phone's Downloads folder and plays in any player app; it is not tracked inside Jellyglass. " +
-          "If nothing appears, Chrome may have blocked an insecure (http) download: allow 'Insecure content' for this site in Chrome's site settings, or use Copy download link.",
-        true,
-      );
+      say('Download started in Chrome', { detail: 'Saved to Downloads. See notifications.', help: 'download' });
     } finally {
       setBusy(false);
     }
   }, [api, say]);
 
+  const closeToast = useCallback(() => setMsg(null), []);
+  let action: ReactNode = undefined;
+  if (msg?.help) {
+    action = (
+      <GlassButton size="sm" variant="ghost" onClick={() => {
+          setHelp(msg.help ?? null);
+          setMsg(null);
+        }} data-testid="external-toast-help">
+        Help
+      </GlassButton>
+    );
+  } else if (msg?.copy) {
+    const which = msg.copy;
+    action = (
+      <GlassButton size="sm" variant="ghost" onClick={() => void (which === 'stream' ? copyStreamLink() : copyDownloadLink())} data-testid="external-toast-copy">
+        Copy link
+      </GlassButton>
+    );
+  }
+  const helpDoc = help ? HELP[help] : null;
   const toast = (
-    <GlassToast key={msg?.key} open={!!msg} onClose={() => setMsg(null)} duration={msg?.long ? 9000 : 4000} data-testid="external-toast">
-      {msg?.text}
-    </GlassToast>
+    <>
+      <GlassToast
+        key={msg?.key}
+        open={!!msg}
+        onClose={closeToast}
+        duration={msg?.error ? 8000 : 4000}
+        dismissible
+        lens={false}
+        tone={msg?.error ? 'assertive' : 'polite'}
+        action={action}
+        data-testid="external-toast"
+      >
+        <span className="glass-toast__title">{msg?.title}</span>
+        {msg?.detail ? <span className="glass-toast__detail">{msg.detail}</span> : null}
+      </GlassToast>
+      <GlassSheet open={!!helpDoc} onClose={() => setHelp(null)} title={helpDoc?.title} aria-label={helpDoc?.title ?? 'Help'} data-testid="external-help">
+        <div className="ext__sheet">
+          {helpDoc?.paragraphs.map((t) => (
+            <p key={t} className="ext__help-p">
+              {t}
+            </p>
+          ))}
+          {help === 'download' ? (
+            <GlassButton
+              icon={<PhoneSaveIcon />}
+              onClick={() => {
+                setHelp(null);
+                void copyDownloadLink();
+              }}
+            >
+              Copy download link
+            </GlassButton>
+          ) : null}
+        </div>
+      </GlassSheet>
+    </>
   );
 
   return { openExternal, copyStreamLink, saveToPhone, copyDownloadLink, busy, toast };

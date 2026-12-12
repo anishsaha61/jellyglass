@@ -18,3 +18,5 @@
 }
 .settings__input[aria-invalid='true'] { color: var(--jg-danger, #ff453a); }
 .settings__input::placeholder { color: var(--jg-text-tertiary); }
+
+.ext__help-p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--jg-text-secondary); }

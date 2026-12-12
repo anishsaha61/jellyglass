@@ -80,7 +80,10 @@ Chrome blocks a download from an `http://` URL that was started on an `https://`
 (Chrome site settings). Measured with Chrome for Testing 158 headless on desktop (`e2e-ext/mixed-pref.mjs`, download behaviour `default`,
 https page, http Jellyfin): download cancelled with the default site setting, completed with `mixed_script` = Allow for the page's origin
 (a control https download completed in both). With CDP `behavior: allow` the block is bypassed whatever the flags. Android Chrome was not
-tested. The toast says so and points to Copy download link.
+tested. The toast itself stays short ("Download started in Chrome" / "Check your notifications. Saved to Downloads.", 4 s, tap or flick to
+dismiss, frosted material, no lens); its **Help** action opens a sheet with the full explanation (Downloads folder, not tracked in Jellyglass,
+the Insecure content setting, Copy download link). The same text is in Settings > External player. Errors (403 etc.) get a two-line toast
+(8 s) with Help or Copy link.
 
 ## Security: the token is in the link
 

@@ -64,6 +64,16 @@ export async function probeDownload(url: string, timeoutMs = 6000): Promise<Down
 }
 
 /** Actionable text for a failing download probe status; null = fine. */
+/** Two-line toast version of downloadProblem. */
+export function downloadProblemShort(status: number): { title: string; detail?: string } {
+  if (status === 401) return { title: 'Session expired', detail: 'Sign in again, then retry.' };
+  if (status === 403) return { title: 'Download refused (403)', detail: 'Your user may not download media.' };
+  if (status === 404) return { title: 'File not found (404)', detail: 'The server no longer has this file.' };
+  if (status === 400) return { title: 'Cannot be downloaded (400)', detail: 'The server rejected this item.' };
+  if (status >= 500) return { title: `Server error (${status})`, detail: 'The server failed to serve the file.' };
+  return { title: `Unexpected answer (${status})` };
+}
+
 export function downloadProblem(status: number): string | null {
   if (status === 200 || status === 206) return null;
   if (status === 401) return 'Your session expired. Sign in again, then retry.';

@@ -115,7 +115,7 @@ function ExternalPlayerSection() {
   return (
     <Section
       title="External player"
-      footer="Opens the original file (never converted) in a player app on your phone, so every audio track and codec your player supports works. Only on Chrome for Android. The link contains your Jellyfin login token: only use player apps you trust. Watch progress is not sent back to Jellyfin; Jellyglass asks 'Mark as watched?' when you return."
+      footer="Opens the original file (never converted) in a player app on your phone, so every audio track and codec your player supports works. Only on Chrome for Android. The link contains your Jellyfin login token: only use player apps you trust. Watch progress is not sent back to Jellyfin; Jellyglass asks 'Mark as watched?' when you return. Save to phone: Chrome downloads the original file to the phone's Downloads folder (plays in any player app, not tracked in Jellyglass). If nothing appears, Chrome may have blocked an insecure (http) download: allow 'Insecure content' for this site in Chrome's site settings, or use Copy download link."
     >
       <ListPicker<PlayerId>
         label="Preferred player"

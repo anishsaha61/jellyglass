@@ -404,6 +404,15 @@
   }
 }
 .glass-float:is(.glass-sheet, .glass-menu, .glass-toast, .glass-panel) svg { filter: none; }
+/* Toasts sit over busy page text and are short-lived: a denser fill than sheets so the text below never reads through. */
+:root:not([data-glass='solid']) .glass-float.glass-toast { --nav-fill: rgb(24 24 28 / 0.88); --fr-fill: rgb(24 24 28 / 0.88); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']):not([data-glass='solid']) .glass-float.glass-toast:not(.glass-float--dark) {
+    --nav-fill: rgb(250 250 252 / 0.92);
+    --fr-fill: rgb(250 250 252 / 0.92);
+  }
+}
+
 .glass-float.glass-panel { border-radius: var(--jg-radius-xl); padding: var(--jg-space-5); }
 
 /* menus inside a glass group cannot blur (nested backdrop root): dense glass instead */
