@@ -47,7 +47,8 @@ jellyglass/
     ├── player/             # VideoPlayer (/watch/:id), controls/, stream planning, device profile, sidecarSync.ts
     ├── music/              # MusicPage, MiniPlayer, NowPlaying, QueueSheet, useMusicPlayer, audioEngine
     ├── offline/            # downloads.ts (engine + store), db.ts (IndexedDB), compat.ts (offline playability), integrity.ts,
-    │                       # sidecars.ts + mp4AudioOnly.ts + TrackPicker.tsx (extra audio tracks / subtitles offline)
+    │                       # sidecars.ts + mp4AudioOnly.ts + TrackPicker.tsx (extra audio tracks / subtitles offline),
+    │                       # audioExtract.ts + audioExtract.worker.ts (local track extraction, Mediabunny)
     │                       # (verify), playback.ts (play a download), DownloadsPage, useArtwork, useOnlineStatus
     ├── hooks/              # useDebounced, useInView, useLocalStorageState, useParallax, usePlaybackPrefs, useReducedMotion
     └── pwa/                # register.ts (SW + update state), InstallBanner.tsx (<PwaPrompts/>), useInstallPrompt
@@ -398,13 +399,23 @@ record (`lastPlayback`) and shown in Downloads > Details. Diagnostics > Offline 
 `player/sidecarSync.ts`).** Chrome plays only ONE embedded audio track of a local file (the first supported one in file
 order, `compat.playingAudioIndex`; `HTMLMediaElement.audioTracks` is behind an experimental flag) and exposes no embedded
 subtitle streams. So other tracks are kept as SIDECAR files: `DownloadRecord.sidecars: SidecarInfo[]` (key `a{index}` /
-`s{index}`, status queued/downloading/done/error, size, codec, durationSec, offsetSec) plus `embeddedAudioIndex`, bytes
-in the IndexedDB `tracks` store (DB v3, key `[itemId, key, part]`, parts <= 8 MiB). Audio: `/Videos/{id}/stream.mp4`
+`s{index}`, status queued/downloading/done/error, size, codec, durationSec, offsetSec, route, failedRoutes, held, live /
+run stats) plus `embeddedAudioIndex`, bytes in the IndexedDB `tracks` store (DB v3, key `[itemId, key, part]`, parts
+<= 8 MiB). **Routes** (`offline/audioExtract.ts` `chooseAudioRoute`, pure; capabilities from `audioCaps()`): `local-copy`
+/ `local-convert` = the track is taken out of the stored ORIGINAL file in a module Web Worker
+(`offline/audioExtract.worker.ts`, Mediabunny MPL-2.0, `@mediabunny/ac3` WASM for AC3/E-AC3; both lazy chunks) reading
+`getDownloadBlob()` (IDB segments or legacy Cache API) and writing fragmented MP4 / WebM parts with backpressure;
+offset = -(track's first timestamp); verified by duration + muted play test; failure -> next route (`failedRoutes`).
+`server-transcode` / `server-remux` (video copied, chosen from remembered measurements `jellyglass.audioServerPerf`)
+for tracks not in the file or not decodable here. Runner: two lanes (one local job, one server job), `holdSidecar`
+pause/resume, keep-alive/wake lock via `setSidecarActivity`; display strings in `offline/sidecarStats.ts`;
+Diagnostics > Audio track speed test (`diagnostics/audioSpeedTest.ts`). Server audio: `/Videos/{id}/stream.mp4`
 (`Static=false`, `Context=Streaming` = fragmented MP4, `AudioStreamIndex=N`, tiny 160x90 1 fps picture because Jellyfin
 honours AudioStreamIndex only on video requests; audio copied if playable and <= 384 kbit/s, else AAC stereo 128 kbit/s);
 `Mp4AudioOnly` strips the picture track while streaming (falls back to storing the stream unchanged). Text subtitles:
-`/Videos/{id}/{msid}/Subtitles/{index}/0/Stream.vtt`. One sidecar at a time, after the video, online only (offline ->
-back to queue), 3 attempts from scratch, completeness = duration ~ film. Chosen in `TrackPicker` at download time
+`/Videos/{id}/{msid}/Subtitles/{index}/0/Stream.vtt`. Server jobs: one at a time, after the video, online only (offline ->
+back to queue), 3 attempts from scratch (no resume: see DOWNLOADS.md), completeness = duration ~ film; `Mp4AudioOnly`
+also reports the media time received (server speed as Nx real time, ETA). Chosen in `TrackPicker` at download time
 (`downloadItem({ sidecars })`, carried onto the finished record) or later via Downloads > Details > Add audio tracks
 (`addSidecars`) or the player sheet's Download button. `removeDownload` deletes them (`dbDeleteTracks`); a sweep at start
 re-queues interrupted ones and deletes orphan parts; `storedSizeOf(rec)` counts them in sizes and the storage meter.
@@ -422,8 +433,9 @@ synthetic same-origin keys (never the tokenized stream URL). The module hydrates
 // imperative
 downloadItem(item: BaseItemDto, { onProgress?, signal?, variant?: 'original' | 'compatible', sidecars?: SidecarInfo[] }?): Promise<DownloadRecord>   // rejects AbortError on cancel
 // sidecars (offline/sidecars.ts)
-trackOptions(item, { variant?, embeddedAudioIndex?, sidecars? }): { audio: TrackOption[], subtitles: TrackOption[], embeddedAudio }
-buildSidecars(item, wants: { kind: 'audio' | 'subtitle', index }[]): SidecarInfo[]; addSidecars(itemId, sidecars); retrySidecar / removeSidecar(itemId, key)
+trackOptions(item, { variant?, embeddedAudioIndex?, sidecars?, caps?, rec? }): { audio: TrackOption[] (with .plan route), subtitles: TrackOption[], embeddedAudio }
+buildSidecars(item, wants: { kind: 'audio' | 'subtitle', index }[], canPlay?, plan?: { caps, rec }): SidecarInfo[]; addSidecars(itemId, sidecars); retrySidecar / removeSidecar / holdSidecar(itemId, key[, hold])
+chooseAudioRoute({ rec, source, stream, caps, perf?, avoid?, assumeComplete? }): RouteDecision   // offline/audioExtract.ts
 openSidecar(itemId, key): Promise<{ ok: true, blob, sidecar } | { ok: false, reason }>; storedSizeOf(rec): number
 downloadMany(items: BaseItemDto[]): Promise<void>      // e.g. album tracks; never rejects
 cancelDownload(itemId): void
@@ -553,6 +565,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | IndexedDB `jellyglass-offline` | `offline/db.ts` | download records + artwork blobs + media segments (`segments`) + sidecar tracks (`tracks`, v3) |
 | `jellyglass.offlineTrackPrefs` | `offline/sidecars` | languages kept offline before (pre-ticks the download-time track picker) |
 | `jellyglass.offlineTrackChoice` | `offline/sidecars` | last audio / subtitle stream picked per downloaded item (max 200) |
+| `jellyglass.audioServerPerf` | `offline/audioExtract` | measured server speed for extra audio tracks (conversion x real time, copy MB/s) |
 | Cache `jellyglass-media-v1` | `offline/downloads.ts` | media bytes of LEGACY downloads (app-managed; read by `getDownloadBlob` and the SW play route) |
 | Cache `jellyfin-images-v2` | service worker (workbox) | Jellyfin images, CacheFirst |
 

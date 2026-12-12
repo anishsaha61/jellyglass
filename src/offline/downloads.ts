@@ -56,6 +56,7 @@ import { configureKeepAlive, updateKeepAlive } from './keepAlive';
 import { analyzeCompat, normalizeContainer, playingAudioIndex, type CompatVerdict } from './compat';
 import { verifyStoredMedia, type SegmentLayout, type VerifyResult } from './integrity';
 import { lifecycleCounters, lifecycleLog } from './lifecycleLog';
+import type { AudioRoute } from './audioExtract';
 
 export const MEDIA_CACHE_NAME = 'jellyglass-media-v1';
 const KEY_PREFIX = '/__jellyglass_offline__/media/';
@@ -181,6 +182,48 @@ export interface SidecarInfo {
   attempts?: number;
   /** Audio: the picture track Jellyfin adds was removed while downloading (false = stored as the server sent it). */
   audioOnly?: boolean;
+  /** Audio: where the track comes from (decided when it starts; see ./audioExtract.ts). */
+  route?: AudioRoute;
+  /** Audio: one line on why that route was chosen. */
+  routeReason?: string;
+  /** Audio: routes that failed for this track (the runner falls back to the next one). */
+  failedRoutes?: AudioRoute[];
+  /** Audio: last failure of a route that was given up (shown with the fallback). */
+  fallbackNote?: string;
+  /** Paused by the user: stays queued but does not start until resumed. */
+  held?: boolean;
+  /** Live (memory only, not persisted): measurements of the run in progress. */
+  live?: SidecarRunStats;
+  /** Measurements of the last finished run (persisted; Details + Diagnostics report). */
+  run?: SidecarRunStats;
+}
+
+/** Truthful instrumentation of one sidecar run (local extraction or server request). */
+export interface SidecarRunStats {
+  route: AudioRoute | 'subtitle';
+  /** Epoch ms. */
+  startedAt: number;
+  elapsedMs: number;
+  /** Bytes taken in: from the network (server) or the part of the stored file read so far (local, estimated). */
+  bytesIn: number;
+  /** Bytes stored so far. */
+  bytesOut: number;
+  /** Media time produced so far (s) and the total (s). */
+  mediaSec: number;
+  durationSec: number;
+  /** Media seconds per wall-clock second (server: its conversion speed as a multiple of real time). */
+  rtx: number;
+  /** Input bytes per second. */
+  bps: number;
+  /** Seconds left at the current speed (0 = unknown). */
+  etaSec: number;
+  /** Server: request parameters without credentials (for the report). Local: file size / parts. */
+  request?: string;
+  /** Local: peak bytes the worker held in parts waiting to be stored. */
+  peakHeld?: number;
+  finishedAt?: number;
+  ok?: boolean;
+  note?: string;
 }
 
 /** Bytes a download occupies: the file plus its sidecars. */
@@ -1908,7 +1951,19 @@ function refreshKeepAlive(): void {
     sum += r.progress ?? 0;
     speed += r.speed ?? 0;
   }
+  // Sidecar tracks being made (local extraction / server request) count as downloads for the keep-alive too.
+  active += sidecarActivity.active;
+  sum += sidecarActivity.progress;
   updateKeepAlive({ active, progress: active ? sum / active : 0, speed });
+}
+
+/** Running sidecar jobs (./sidecars.ts) and the sum of their progress: keep-alive + wake lock like the downloads. */
+let sidecarActivity = { active: 0, progress: 0 };
+export function setSidecarActivity(active: number, progress: number): void {
+  const changed = active !== sidecarActivity.active;
+  sidecarActivity = { active, progress };
+  refreshKeepAlive();
+  if (changed) void updateWakeLock();
 }
 
 let wakeLock: WakeLockSentinel | null = null;
@@ -1916,7 +1971,7 @@ let wakeLock: WakeLockSentinel | null = null;
 /** Screen Wake Lock while a download runs and the page is visible (released automatically when the screen turns off). */
 async function updateWakeLock(): Promise<void> {
   if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
-  const want = running > 0 && document.visibilityState === 'visible';
+  const want = running + sidecarActivity.active > 0 && document.visibilityState === 'visible';
   try {
     if (want && !wakeLock) {
       const s = await navigator.wakeLock.request('screen');
@@ -1924,7 +1979,7 @@ async function updateWakeLock(): Promise<void> {
       s.addEventListener('release', () => {
         if (wakeLock === s) wakeLock = null;
       });
-      if (running === 0) {
+      if (running + sidecarActivity.active === 0) {
         wakeLock = null;
         await s.release();
       }
@@ -2144,7 +2199,7 @@ export async function setSidecars(itemId: string, update: (prev: SidecarInfo[]) 
   if (persist) {
     const live = useDownloadStore.getState().records[itemId];
     if (!live) return false;
-    const row: DownloadRecord = { ...live, sidecars: live.sidecars?.map(({ progress: _p, ...rest }) => rest) };
+    const row: DownloadRecord = { ...live, sidecars: live.sidecars?.map(({ progress: _p, live: _l, ...rest }) => rest) };
     delete row.speed;
     delete row.connections;
     delete row.stats;

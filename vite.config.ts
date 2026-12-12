@@ -29,6 +29,8 @@ export default defineConfig({
     __BUILD_ID__: JSON.stringify(buildId()),
     __BUILD_TIME__: JSON.stringify(BUILD_TIME),
   },
+  // Module workers (src/offline/audioExtract.worker.ts lazy-loads the AC3 decoder with a dynamic import).
+  worker: { format: 'es' },
   plugins: [
     react(),
     VitePWA({

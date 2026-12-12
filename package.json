@@ -10,8 +10,10 @@
     "generate-icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
+    "@mediabunny/ac3": "^1.66.7",
     "@tanstack/react-query": "^5.108.5",
     "hls.js": "^1.7.4",
+    "mediabunny": "^1.66.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.6",

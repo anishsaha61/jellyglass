@@ -87,22 +87,30 @@ function concat(parts: Uint8Array[]): Uint8Array {
 }
 
 /** Track id of a trak (tkhd) and its handler type (mdia/hdlr). */
-function trakInfo(buf: Uint8Array, trak: Box): { id: number; handler: string } {
+function trakInfo(buf: Uint8Array, trak: Box): { id: number; handler: string; timescale: number } {
   let id = -1;
   let handler = '';
+  let timescale = 0;
   for (const c of children(buf, ...payload(trak))) {
     if (c.type === 'tkhd') {
       const p = c.start + c.hdr;
       id = buf[p] === 1 ? u32(buf, p + 4 + 16) : u32(buf, p + 4 + 8);
     } else if (c.type === 'mdia') {
-      for (const m of children(buf, ...payload(c))) if (m.type === 'hdlr') handler = typeAt(buf, m.start + m.hdr + 8);
+      for (const m of children(buf, ...payload(c))) {
+        if (m.type === 'hdlr') handler = typeAt(buf, m.start + m.hdr + 8);
+        else if (m.type === 'mdhd') {
+          const p = m.start + m.hdr;
+          timescale = buf[p] === 1 ? u32(buf, p + 4 + 16) : u32(buf, p + 4 + 8);
+        }
+      }
     }
   }
-  return { id, handler };
+  return { id, handler, timescale };
 }
 
 interface TrexDefaults {
   size: number;
+  duration: number;
 }
 
 const MOOF_KIDS = new Set(['mfhd', 'traf', 'pssh', 'meta', 'udta']);
@@ -114,6 +122,8 @@ export interface AudioOnlyInfo {
   audioTrackId: number;
   droppedTracks: number;
   fragments: number;
+  /** End of the audio received so far, in media seconds (tfdt + sample durations of the last fragment; 0 = unknown). */
+  mediaSec: number;
 }
 
 export class Mp4AudioOnly {
@@ -126,7 +136,9 @@ export class Mp4AudioOnly {
   private moof: { abs: number; bytes: Uint8Array } | null = null;
   private passthrough = false;
   private seenMoov = false;
-  readonly info: AudioOnlyInfo = { mode: 'pending', audioTrackId: -1, droppedTracks: 0, fragments: 0 };
+  readonly info: AudioOnlyInfo = { mode: 'pending', audioTrackId: -1, droppedTracks: 0, fragments: 0, mediaSec: 0 };
+  /** Audio track timescale (mdhd), for `info.mediaSec`. */
+  private timescale = 0;
 
   /** Feed input bytes; returns output bytes ready to store (possibly none). */
   push(chunk: Uint8Array): Uint8Array[] {
@@ -321,6 +333,7 @@ export class Mp4AudioOnly {
       return buf;
     }
     this.trackId = audio.id;
+    this.timescale = audio.timescale;
     this.info.audioTrackId = audio.id;
     this.info.droppedTracks = traks.length - 1;
     this.info.mode = 'audio-only';
@@ -334,7 +347,7 @@ export class Mp4AudioOnly {
           if (m.type === 'trex') {
             const p = m.start + m.hdr;
             const id = u32(buf, p + 4);
-            this.trexSize.set(id, { size: u32(buf, p + 16) });
+            this.trexSize.set(id, { size: u32(buf, p + 16), duration: u32(buf, p + 12) });
             if (id === this.trackId) sub.push(slice(buf, m));
           } else sub.push(slice(buf, m));
         }
@@ -365,8 +378,14 @@ export class Mp4AudioOnly {
         o += 8;
       } else base = tflags & 0x020000 ? moofAbs : trafIndex === 0 ? moofAbs : prevTrafEnd;
       if (tflags & 0x2) o += 4;
-      if (tflags & 0x8) o += 4;
+      let defDur = this.trexSize.get(id)?.duration ?? 0;
+      if (tflags & 0x8) {
+        defDur = u32(moof, o);
+        o += 4;
+      }
       const defSize = tflags & 0x10 ? u32(moof, o) : (this.trexSize.get(id)?.size ?? 0);
+      let decodeTime = -1;
+      let durSum = 0;
       trafIndex++;
       const mine = id === this.trackId;
       const truns: Array<{ piece: number; offsetAt: number; bytes: number }> = [];
@@ -400,6 +419,7 @@ export class Mp4AudioOnly {
           const per = (flags & 0x100 ? 4 : 0) + (flags & 0x200 ? 4 : 0) + (flags & 0x400 ? 4 : 0) + (flags & 0x800 ? 4 : 0);
           for (let i = 0; i < count; i++) {
             let s = q + i * per;
+            if (mine) durSum += flags & 0x100 ? u32(moof, s) : defDur;
             if (flags & 0x100) s += 4;
             bytes += flags & 0x200 ? u32(moof, s) : defSize;
           }
@@ -418,12 +438,19 @@ export class Mp4AudioOnly {
           pieces.push(nb);
           if (c.hdr !== 8) throw new Error('large trun');
         } else if (mine) {
+          if (c.type === 'tfdt') {
+            const p = c.start + c.hdr;
+            decodeTime = moof[p] === 1 ? u64(moof, p + 4) : u32(moof, p + 4);
+          }
           if (c.type === 'saio' || c.type === 'senc' || c.type === 'saiz') throw new Error('encrypted fragment');
           pieces.push(slice(moof, c));
         }
       }
       prevTrafEnd = next;
-      if (mine) newTraf = { pieces, truns };
+      if (mine) {
+        newTraf = { pieces, truns };
+        if (decodeTime >= 0 && this.timescale > 0) this.info.mediaSec = (decodeTime + durSum) / this.timescale;
+      }
     }
     if (!newTraf) return []; // a fragment without audio samples
     const mfhd = kids.find((k) => k.type === 'mfhd');

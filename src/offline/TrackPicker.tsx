@@ -7,7 +7,9 @@ import { api } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
 import { GlassButton, GlassSheet } from '@/components/glass';
 import type { DownloadVariant, SidecarInfo } from './downloads';
-import { buildSidecars, preselect, readTrackPrefs, rememberTrackPrefs, trackOptions, type TrackOption } from './sidecars';
+import { buildSidecars, preselect, readTrackPrefs, rememberTrackPrefs, trackOptions, type PlanRecord, type TrackOption } from './sidecars';
+import { isSlowRoute, planLabel } from './sidecarStats';
+import { useAudioCaps } from './useAudioCaps';
 import './offline.css';
 
 const fmt = (n: number) => (n >= 1e9 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${Math.round(n / 1024 ** 2)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -56,12 +58,15 @@ export interface TrackPickerProps {
   sidecars?: SidecarInfo[];
   /** Video size (download mode), for the total. */
   videoBytes?: number;
+  /** The stored download ('add' mode): decides whether tracks can come from the file. */
+  rec?: PlanRecord | null;
   onConfirm: (sidecars: SidecarInfo[]) => void;
   onClose: () => void;
 }
 
-export function TrackPicker({ item, mode, variant, embeddedAudioIndex, sidecars, videoBytes, onConfirm, onClose }: TrackPickerProps) {
-  const tracks = useMemo(() => trackOptions(item, { variant, embeddedAudioIndex, sidecars }), [item, variant, embeddedAudioIndex, sidecars]);
+export function TrackPicker({ item, mode, variant, embeddedAudioIndex, sidecars, videoBytes, rec, onConfirm, onClose }: TrackPickerProps) {
+  const caps = useAudioCaps();
+  const tracks = useMemo(() => trackOptions(item, { variant, embeddedAudioIndex, sidecars, caps, rec }), [item, variant, embeddedAudioIndex, sidecars, caps, rec]);
   const langs = usePreferredLanguages();
   const [audioSel, setAudioSel] = useState<Set<number> | null>(null);
   const [subSel, setSubSel] = useState<Set<number> | null>(null);
@@ -83,7 +88,8 @@ export function TrackPicker({ item, mode, variant, embeddedAudioIndex, sidecars,
       chosen.filter((o) => o.kind === 'audio').map((o) => o.language ?? ''),
       chosen.filter((o) => o.kind === 'subtitle').map((o) => o.language ?? ''),
     );
-    onConfirm(buildSidecars(item, wants));
+    const planRec: PlanRecord | null = rec ?? { variant: variant ?? 'original', kind: 'video', status: 'done', size: item.MediaSources?.[0]?.Size ?? 0, totalBytes: item.MediaSources?.[0]?.Size };
+    onConfirm(buildSidecars(item, wants, undefined, caps ? { caps, rec: planRec } : undefined));
   };
 
   const row = (o: TrackOption) => {
@@ -102,14 +108,15 @@ export function TrackPicker({ item, mode, variant, embeddedAudioIndex, sidecars,
             ? 'Downloading'
             : o.state === 'unsupported'
               ? 'Image subtitles cannot be kept offline'
-              : `${o.state === 'error' ? 'Failed before · ' : ''}about ${fmt(o.estimatedBytes)}`;
+              : `${o.state === 'error' ? 'Failed before · ' : ''}about ${fmt(o.estimatedBytes)}${o.plan ? ` · ${planLabel(o.plan)}` : ''}`;
+    const slow = selectable && o.kind === 'audio' && isSlowRoute(o.plan?.route);
     const id = `tp-${o.kind}-${o.index}`;
     return (
       <li key={id} className={`dl-tracks__row${selectable ? '' : ' is-fixed'}`}>
         <input id={id} type="checkbox" checked={checked} disabled={!selectable} onChange={() => toggle(o.kind, o.index)} />
         <label htmlFor={id}>
           <span className="dl-tracks__name">{o.label}</span>
-          <span className="dl-tracks__facts">{[facts, status].filter(Boolean).join(' · ')}</span>
+          <span className={`dl-tracks__facts${slow ? ' is-slow' : ''}`}>{[facts, status].filter(Boolean).join(' · ')}</span>
         </label>
       </li>
     );
@@ -137,8 +144,9 @@ export function TrackPicker({ item, mode, variant, embeddedAudioIndex, sidecars,
         </>
       ) : null}
       <p className="dl-tracks__note">
-        Extra audio is made by the server: the original sound when this device plays it, otherwise AAC stereo (surround is mixed down). It downloads
-        after the video, over one connection, and starts again if interrupted.
+        {variant === 'compatible'
+          ? 'A compatible copy holds only one audio track, so other tracks are made by the server, which has to decode the whole film: slow on a small server.'
+          : `${mode === 'download' ? 'Extra audio tracks are copied out of the downloaded video on this phone right after it finishes: fast, no server work. ' : 'Tracks marked "from your download" are copied out of the stored video on this phone: fast, no server work, works offline. '}Tracks this device cannot decode (for example DTS) are made by the server instead, which has to decode the whole film: slow on a small server.`}
       </p>
       </div>
       <div className="dl-tracks__actions">

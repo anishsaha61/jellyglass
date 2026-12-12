@@ -87,7 +87,7 @@ kept as small separate files next to it:
   (always offline), the others with language, codec, channels and estimated size. Tracks in languages you kept before
   (or your Jellyfin audio/subtitle language preference) are pre-ticked, otherwise none.
 - **Later, for a completed download:** Downloads > (video) > Details > **Audio & subtitles offline** lists every track
-  with its state and has **Add audio tracks** (online): only the chosen tracks are fetched, never the video again. Each
+  with its state and has **Add audio tracks** (works offline for tracks taken from the download): never the video again. Each
   stored track can be deleted there. In the player (online, playing the download) a missing track has a **Download**
   button in the Audio / Subtitles sheet.
 - **In the player, offline**, the Audio sheet lists ALL tracks: "Playing", "Available offline · in the video file",
@@ -97,22 +97,69 @@ kept as small separate files next to it:
 - Subtitles: text subtitles (SRT/ASS/WebVTT...) are kept as WebVTT and shown offline; image subtitles (PGS, VobSub)
   can only be burned in by the server and are listed as "need the server".
 
-**How a sidecar audio track is made (Jellyfin request).** Jellyfin ignores `AudioStreamIndex` on audio requests
-(`/Audio/{id}/stream`: `EncodingHelper` picks the audio stream with `GetMediaStream(streams, null, Audio)` and
-`GetProgressiveAudioFullCommandLine` has no `-map`), so the app asks for a VIDEO stream of the item with that audio
-track, `/Videos/{id}/stream.mp4?Static=false&Container=mp4&Context=Streaming&AudioStreamIndex=N&VideoCodec=h264&
-AllowVideoStreamCopy=false&MaxWidth=160&MaxHeight=90&MaxFramerate=1&VideoBitRate=24000&...`: `GetMapArgs` maps
-`-map 0:v -map 0:N`, the picture is made tiny, and `Context=Streaming` makes Jellyfin write fragmented MP4
-(`-movflags frag_keyframe+empty_moov+delay_moov`) which is safe to read while it grows. The audio is copied when this
-browser plays it from MP4 and it is <= 384 kbit/s (AAC, MP3, Opus, FLAC), otherwise converted to **AAC stereo 128
-kbit/s** (5.1/7.1 are downmixed by Jellyfin; AC3/E-AC3/DTS/TrueHD are always converted). While it downloads, the app
-removes the picture track from the fragmented MP4 (`src/offline/mp4AudioOnly.ts`): Chrome's `<audio>` decodes a picture
-track too, and the 1 frame/s track (one keyframe every few minutes) made it fail after a seek ("PIPELINE_ERROR_DECODE:
-Failed to send video packet") in the sandbox. A stream it does not understand is stored unchanged. Size: about 1 MB per
-minute (AAC 128 kbit/s); the server still has to DECODE the whole video once (fast for H.264, slower for 4K HEVC
-without hardware decoding). A transcode has no Content-Length and no Range: one connection, progress is estimated, an
-interruption restarts that track from the beginning (3 attempts; going offline puts it back in the queue). Tracks
-download one at a time, after the video. Each is checked when done: its duration must match the film.
+**Where an extra audio track comes from (route, decided per track when it starts; `src/offline/audioExtract.ts`).**
+
+| Route | When | Cost |
+|---|---|---|
+| **From your download** (`local-copy`) | The video is fully downloaded as the ORIGINAL file and this browser plays the track's codec (AAC incl. 5.1, MP3, Opus, FLAC, Vorbis; AC3/E-AC3 only where the phone plays them) | One sequential read of the stored file on the phone; no server, no network, works offline |
+| **Converted on this device** (`local-convert`) | Same, but the codec does not play in `<audio>` while it can be decoded here: AC3 / E-AC3 (WebAssembly decoder), PCM, or multichannel AAC that failed the play test | Decode + re-encode to stereo Opus (AAC if Opus encoding is missing) with WebCodecs; still no server |
+| **Converted on the server** (`server-transcode`) | The track is not in the stored file (compatible copy, external audio file, unreadable container such as AVI) or no decoder here (DTS, TrueHD) | The server DECODES THE WHOLE VIDEO: runtime / server speed |
+| **Copied by the server** (`server-remux`) | As above, when the measured network speed makes it faster than the measured conversion | The server copies the video without decoding it; the whole file crosses the network, the app keeps only the audio |
+
+Extraction is done in a Web Worker with **Mediabunny** (MPL-2.0, github.com/Vanilagy/mediabunny, actively maintained;
+`@mediabunny/ac3` for AC3/E-AC3, MPL-2.0 wrapper around FFmpeg's LGPL AC-3 decoder compiled to WebAssembly). Both are
+lazy-loaded only when a track is extracted: worker chunk ~700 KB (180 KB gzip), AC3 chunk ~1.2 MB (315 KB gzip, only
+for AC3/E-AC3); the main bundle grew by ~18 KB. It reads the stored file (IndexedDB segments of any size, or a legacy
+Cache API entry) as one disk-backed Blob, copies only that track's packets (no re-encoding) into a fragmented MP4 (WebM
+for Vorbis) and stores it in 8 MiB parts with backpressure. The track is found by its position among the file's audio
+tracks and must match Jellyfin's codec / channel count (else it is not extracted). Timing: the output keeps the
+container timestamps relative to the track's first timestamp; that start (e.g. an Opus track starting 0.521 s after
+the video in an MKV) is stored as the track's `offsetSec`, and MP4 edit lists / AAC priming are applied by the demuxer.
+Each result is checked: right size, duration, and a short muted play test (audio really decoded); a failure falls back
+to the next route (copy -> convert on device -> server). At download time the tracks are queued and run right after the
+video completes. Jobs run in two lanes: one extraction on the phone and one server request at a time (never two server
+transcodes at once). Measured in the sandbox (headless Chrome 158, fast local disk - a phone is slower):
+2.39 GB MKV, AAC 5.1 track of a 30 min film extracted in 5-6.5 s (~370-470 MB/s), worker JS heap <= 15 MB, no main-thread
+long task; a 10 min AC3 5.1 track converted to Opus in 6 s (100x real time). Read chunks the worker has finished with
+are freed by V8 on its own schedule (up to ~200 MB of such garbage seen at 400 MB/s; not retained).
+Not verified on a real phone: Android Chrome's storage read speed, whether it plays 5.1 AAC / AC3 from MP4 (the play
+test decides and falls back), WebCodecs Opus encoding speed, and the AC3 decoder's nested worker (CSP needs
+`'wasm-unsafe-eval'` and `worker-src blob:`, see nginx.conf).
+
+**Why the server route is slow (Jellyfin `master` source read on GitHub in Dec 2026; not measured on a real server).**
+Jellyfin ignores `AudioStreamIndex` on audio requests (`EncodingHelper.AttachMediaSourceInfo` picks the first audio
+stream for non-video requests), so the app must ask for a VIDEO stream with that audio track:
+`/Videos/{id}/stream.mp4?Static=false&Container=mp4&Context=Streaming&AudioStreamIndex=N&VideoCodec=h264&
+AllowVideoStreamCopy=false&MaxWidth=160&MaxHeight=90&MaxFramerate=1&VideoBitRate=24000&...`. A video request always maps
+a video stream (`GetMapArgs`: `-map 0:{video} -map 0:{audio}`, exactly one audio stream, so several tracks cannot
+share one pass), and `MaxFramerate` becomes an `fps=1` FILTER placed after the decoder (`GetVideoProcessingFilterParam`):
+every frame of the film is still decoded, in software unless hardware decoding is configured. A 60 s 1080p HEVC clip
+transcoded this way in 7.5 s on a 2-vCPU sandbox Xeon, of which 6.9 s was decoding alone; copying the video instead took
+1.1 s. An i3 of 2015 running other services is expected to be several times slower, so a 3 h HEVC film can take an hour
+or more per track (estimate, not measured). **Throttling is not the cause:** "Throttle Transcodes" (`EnableThrottling`,
+off by default) pauses ffmpeg only when the client falls behind - for progressive streams `TranscodingThrottler.
+IsThrottleAllowed` compares bytes transcoded with bytes the client has READ (`ProgressiveFileStream`), and this client
+reads continuously; the time-based rule uses `DownloadPositionTicks`, which only HLS segment requests set
+(`DynamicHlsController`). So no playback reports or pings are needed (and none are sent: they would show the film as
+"playing" on the server). The progressive job ends ~10 s after the connection closes; the app also calls
+`DELETE /Videos/ActiveEncodings?playSessionId=` when it stops a request. Resuming an interrupted server track is not
+done: Jellyfin would restart ffmpeg at a keyframe before `StartTimeTicks` with new AAC priming and timestamps from 0,
+so the appended audio would need re-timing per fragment and could click at the seam; a track restarts from the
+beginning (3 attempts). Asking for an audio-only container (`/Videos/{id}/stream.mka` / `.aac`) does not avoid the
+decode: the video stream is still mapped (unverified against a real server).
+
+The server routes keep the existing picture-stripping (`src/offline/mp4AudioOnly.ts`), which now also reads the media
+time out of each fragment: Details shows the server's speed as a multiple of real time and an ETA, and the app
+remembers it. **Diagnostics > Audio track speed test** asks the server for the first ~90 s of a track of the first
+downloaded film (both routes) and reports e.g. "Server converts at 2.1x real time: a 3 h film takes ~1 h 26 min per
+track"; until something is measured the app assumes 2x (stated as an estimate in the UI).
+
+**What you see.** The picker marks each track "from your download · fast, no server", "converted on this device", or
+(in amber) "needs server conversion · slow, ~X min" / "server copies the whole video · slow, ~X min", and pre-ticks your
+preferred languages. Downloads > Details shows per track: route, a progress bar, live speed (MB/s, Nx real time),
+time left, Pause/Resume and Cancel, and under "Measurements" the exact request parameters (no token), bytes in/out,
+elapsed time and the last run's numbers. Diagnostics > Copy report includes all of it plus this browser's audio
+capabilities. Running jobs count for the keep-alive / wake lock like downloads.
 
 **How it plays.** The `<video>` keeps playing the picture (its own audio muted); a hidden `<audio>` plays the stored
 track from a Blob URL and follows the video: play, pause, seek, rate, buffering, end, back from background. Every
@@ -120,7 +167,9 @@ track from a Blob URL and follows the video: play, pause, seek, rate, buffering,
 nudged by up to 3 % until it is back. Volume and mute act on the audible element. Measured in the sandbox (headless
 Chrome, mock server): drift max 53 ms over 81 s including pause, 4 seeks, 1.5x and 0.75x (mean 3-37 ms per phase), and
 the audible test tone matched the VIDEO time (a tone whose pitch changes every second) after every action. Jellyfin's
-output starts at 0 like the film; a different start time could be set per track (`offsetSec`, 0 today).
+output starts at 0 like the film; a locally extracted track keeps the container's start time in `offsetSec`. Local
+extraction (sandbox): Opus track starting 0.521 s after the video, 70 s with 4 seeks and a pause: drift <= 40 ms, the
+stepped test tone matched the video time in every check; MP4 AAC (edit list) / Opus: <= 13 ms.
 Not verified on a real phone: Android Chrome may pause a muted background video (screen off) - the audio then pauses
 with it; a second media element costs some battery (no picture is decoded for it).
 

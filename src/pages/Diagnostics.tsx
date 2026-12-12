@@ -23,6 +23,10 @@ import { probeKeepAliveAudio } from '@/offline/keepAlive';
 import { getDownloadStatsSnapshot, useDownloadStore } from '@/offline/downloads';
 import { offlinePlayLines, runOfflinePlaybackTest, type OfflinePlayTestResult } from '@/diagnostics/offlinePlayTest';
 import { statsLines } from '@/offline/downloadStats';
+import { audioSpeedLines, runAudioSpeedTest, type AudioSpeedResult } from '@/diagnostics/audioSpeedTest';
+import { audioCaps, capsLines, readServerPerf } from '@/offline/audioExtract';
+import { sidecarRunnerState } from '@/offline/sidecars';
+import { sidecarLines } from '@/offline/sidecarStats';
 import { useImageErrors } from '@/store/imageErrors';
 import { describeGesture, gestureLines, gestureLog, gestureVersion, getPagerState, subscribeGestures } from '@/lib/gestures/diag';
 import './Settings.css';
@@ -129,6 +133,9 @@ export default function Diagnostics() {
   const [kaProbe, setKaProbe] = useState<string | null>(null);
   const [play, setPlay] = useState<OfflinePlayTestResult | null>(null);
   const [playRunning, setPlayRunning] = useState(false);
+  const [aspeed, setAspeed] = useState<AudioSpeedResult | null>(null);
+  const [aspeedLine, setAspeedLine] = useState<string | null>(null);
+  const aspeedCtrl = useRef<AbortController | null>(null);
   const errCount = useImageErrors((s) => s.count);
   const firstUrl = useImageErrors((s) => s.firstUrl);
 
@@ -188,6 +195,25 @@ export default function Diagnostics() {
     }
   };
 
+  const startAudioSpeed = async () => {
+    if (aspeedCtrl.current) {
+      aspeedCtrl.current.abort();
+      return;
+    }
+    const ctrl = new AbortController();
+    aspeedCtrl.current = ctrl;
+    setAspeed(null);
+    setAspeedLine('Starting...');
+    try {
+      setAspeed(await runAudioSpeedTest({ signal: ctrl.signal, onProgress: setAspeedLine }));
+    } catch (e) {
+      setAspeed({ item: null, runtimeSec: 0, fileBytes: 0, track: '', probes: [], summary: [], error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      aspeedCtrl.current = null;
+      setAspeedLine(null);
+    }
+  };
+
   const probeAudio = async () => {
     const r = await probeKeepAliveAudio();
     setKaProbe(r.ok ? 'Silent audio can play on this device.' : `Silent audio was blocked: ${r.error ?? 'unknown'}`);
@@ -196,6 +222,9 @@ export default function Diagnostics() {
 
   const copy = async () => {
     if (!report) return;
+    const caps = await audioCaps().catch(() => null);
+    const runner = sidecarRunnerState();
+    const perf = readServerPerf();
     const text = reportText(report, {
       imageErrors: errCount,
       firstFailingUrl: firstUrl,
@@ -211,6 +240,17 @@ export default function Diagnostics() {
         ],
         ['== Background fetch test ==', ...(bg ? bgFetchLines(bg) : ['not run'])],
         ['== Offline playback test ==', ...(play ? offlinePlayLines(play) : ['not run'])],
+        ['== Audio track speed test ==', ...(aspeed ? audioSpeedLines(aspeed) : ['not run'])],
+        [
+          '== Offline audio tracks (sidecars) ==',
+          ...(caps ? capsLines(caps) : ['capabilities not measured']),
+          `Runner: local ${runner.local ?? 'idle'}, server ${runner.server ?? 'idle'}`,
+          `Server speed remembered: conversion ${perf.transcodeRtx ? `${perf.transcodeRtx.toFixed(2)}x real time (${perf.transcodeAt ?? '?'})` : 'not measured'}, copy ${perf.remuxBps ? `${(perf.remuxBps / 1e6).toFixed(1)} MB/s (${perf.remuxAt ?? '?'})` : 'not measured'}`,
+          ...(() => {
+            const recs = Object.values(useDownloadStore.getState().records).filter((r) => r.sidecars?.length);
+            return recs.length ? recs.flatMap((r) => [`${(r.item.Name ?? r.itemId).slice(0, 40)} [${r.status}]`, ...(r.sidecars ?? []).flatMap((sc) => sidecarLines(sc).map((l) => `  ${l}`))]) : ['no extra tracks'];
+          })(),
+        ],
         [
           '== Downloads (offline playback facts) ==',
           ...(() => {
@@ -433,6 +473,37 @@ export default function Diagnostics() {
           seeks to the middle in a hidden, muted player (local file, then the service-worker route). It also reports whether this browser can switch the
           audio tracks inside a file, lists the downloaded extra audio tracks / subtitles, and plays one extra audio track for 3 seconds in sync with the
           video (drift measured). Works offline. Copy report includes the result.
+        </p>
+      </section>
+
+      <section className="settings__section" aria-label="Audio track speed test">
+        <h2 className="settings__h2">Audio track speed test</h2>
+        <div className="settings__group">
+          <button type="button" className="settings__row settings__row--button" onClick={() => void startAudioSpeed()}>
+            <span className="settings__label">{aspeedLine ? 'Stop test' : 'Run audio track speed test'}</span>
+          </button>
+          {aspeedLine ? (
+            <div className="settings__row diag__row">
+              <span className="diag__text">
+                <span className="diag__detail">{aspeedLine}</span>
+              </span>
+            </div>
+          ) : null}
+          {aspeed ? (
+            <div className="settings__row settings__row--wrap diag__row" data-testid="audio-speed-result">
+              <span className="diag__text">
+                {aspeed.error ? <strong>{aspeed.error}</strong> : <strong>{aspeed.summary[0]}</strong>}
+                <span className="diag__detail" style={{ whiteSpace: 'pre-wrap' }}>
+                  {audioSpeedLines(aspeed).join('\n')}
+                </span>
+              </span>
+            </div>
+          ) : null}
+        </div>
+        <p className="settings__footer">
+          Asks your server for the start of an extra audio track of your first downloaded film (about 90 s of audio, at most a minute), the same way the app
+          does when a track cannot be taken from the download, and measures how fast the server makes it as a multiple of real time. A second short run
+          measures the route where the server copies the video instead of decoding it. The app remembers the result for its time estimates.
         </p>
       </section>
 

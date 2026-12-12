@@ -10,7 +10,9 @@ import { formatRuntime } from '@/lib/time';
 import { useMusicPlayer } from '@/music/useMusicPlayer';
 import { CloseGlyph, FilmGlyph, NoteGlyph, PauseGlyph, PlayGlyph, TrashGlyph, WifiOffGlyph } from '@/music/icons';
 import { removeDownload, useDownloadStore, cancelDownload, pauseDownload, resumeDownload, downloadItem, verifyDownload, repairDownload, storedSizeOf, type DownloadRecord, type SidecarInfo } from './downloads';
-import { addSidecars, embeddedAudioIndexOf, removeSidecar, retrySidecar, trackOptions, type TrackOption } from './sidecars';
+import { addSidecars, embeddedAudioIndexOf, holdSidecar, removeSidecar, retrySidecar, trackOptions, type TrackOption } from './sidecars';
+import { isSlowRoute, liveLine, planLabel, ROUTE_SHORT, runLines } from './sidecarStats';
+import { useAudioCaps } from './useAudioCaps';
 import { TrackPicker } from './TrackPicker';
 import { compatOf } from './playback';
 import { lastOnlineMethod, onlineDirectPlay, onlineFactText } from './onlineMirror';
@@ -303,11 +305,12 @@ const trackStateText = (o: TrackOption): string => {
     case 'embedded':
       return 'In the video file (plays offline)';
     case 'done':
-      return `Downloaded · ${formatBytes(sc?.size ?? 0)}${sc?.codec ? ` · ${sc.codec.toUpperCase()}${sc.channels ? ` ${sc.channels} ch` : ''}` : ''}`;
+      return `Downloaded · ${formatBytes(sc?.size ?? 0)}${sc?.codec ? ` · ${sc.codec.toUpperCase()}${sc.channels ? ` ${sc.channels} ch` : ''}` : ''}${sc?.route ? ` · ${ROUTE_SHORT[sc.route].toLowerCase()}` : ''}`;
     case 'queued':
-      return 'Waiting (downloads after the video, while online)';
+      if (sc?.held) return 'Paused';
+      return `Waiting${o.plan ? ` · ${planLabel(o.plan)}` : ' (after the video download)'}`;
     case 'downloading':
-      return `Downloading ${formatBytes(sc?.size ?? 0)}${sc?.estimatedBytes ? ` of about ${formatBytes(sc.estimatedBytes)}` : ''}`;
+      return sc ? liveLine(sc) : 'Downloading';
     case 'error':
       return `Failed: ${sc?.error ?? 'unknown error'}`;
     case 'unsupported':
@@ -320,12 +323,15 @@ const trackStateText = (o: TrackOption): string => {
 /** Audio tracks / subtitles of a downloaded video: what plays offline, and "Add audio tracks" without re-downloading. */
 function OfflineTracks({ rec }: { rec: DownloadRecord }) {
   const online = useOnlineStatus();
+  const caps = useAudioCaps();
   const [picking, setPicking] = useState(false);
   const embedded = embeddedAudioIndexOf(rec);
-  const t = useMemo(() => trackOptions(rec.item, { variant: rec.variant, embeddedAudioIndex: embedded, sidecars: rec.sidecars }), [rec, embedded]);
+  const t = useMemo(() => trackOptions(rec.item, { variant: rec.variant, embeddedAudioIndex: embedded, sidecars: rec.sidecars, caps, rec }), [rec, embedded, caps]);
   const all = [...t.audio, ...t.subtitles];
   if (!all.length) return null;
   const canAdd = all.some((o) => o.state === 'missing' || o.state === 'error');
+  // Adding needs the server only for tracks that cannot come from the stored file (and for subtitles).
+  const addNeedsServer = !all.some((o) => (o.state === 'missing' || o.state === 'error') && o.kind === 'audio' && (o.plan?.route === 'local-copy' || o.plan?.route === 'local-convert'));
   return (
     <div className="dl-file__trackbox">
       <span className="dl-details__verdict">Audio &amp; subtitles offline</span>
@@ -336,11 +342,22 @@ function OfflineTracks({ rec }: { rec: DownloadRecord }) {
               <span>
                 {o.kind === 'audio' ? 'Audio' : 'Subtitles'}: {o.label}
               </span>
-              <span className={`dl-file__track-state${o.state === 'error' ? ' is-bad' : ''}`}>{trackStateText(o)}</span>
+              <span className={`dl-file__track-state${o.state === 'error' ? ' is-bad' : (o.state === 'queued' || o.state === 'downloading') && isSlowRoute(o.sidecar?.route ?? o.plan?.route) ? ' is-slow' : ''}`}>{trackStateText(o)}</span>
+              {o.state === 'downloading' ? (
+                <span className="dl-file__track-bar" aria-hidden="true">
+                  <i style={{ width: `${Math.round((o.sidecar?.progress ?? 0) * 100)}%` }} />
+                </span>
+              ) : null}
+              {o.sidecar?.fallbackNote && o.state !== 'done' ? <span className="dl-file__track-state">{o.sidecar.fallbackNote}; using the next route.</span> : null}
             </span>
-            {o.state === 'error' && online ? (
+            {o.state === 'error' ? (
               <GlassButton size="sm" onClick={() => void retrySidecar(rec.itemId, o.sidecar!.key)}>
                 Retry
+              </GlassButton>
+            ) : null}
+            {o.sidecar && (o.state === 'queued' || o.state === 'downloading') ? (
+              <GlassButton size="sm" aria-label={`${o.sidecar.held ? 'Resume' : 'Pause'} ${o.label}`} onClick={() => void holdSidecar(rec.itemId, o.sidecar!.key, !o.sidecar!.held)}>
+                {o.sidecar.held ? 'Resume' : 'Pause'}
               </GlassButton>
             ) : null}
             {o.sidecar ? (
@@ -354,17 +371,27 @@ function OfflineTracks({ rec }: { rec: DownloadRecord }) {
                 {o.state === 'queued' || o.state === 'downloading' ? 'Cancel' : 'Delete'}
               </GlassButton>
             ) : null}
+            {o.sidecar?.live || o.sidecar?.run ? (
+              <details className="dl-file__track-run">
+                <summary>{o.sidecar.live ? 'Measurements' : 'Measurements of the last run'}</summary>
+                <span>{runLines((o.sidecar.live ?? o.sidecar.run)!, o.sidecar.live ? 'Now' : 'Last run').join('\n')}</span>
+              </details>
+            ) : null}
           </li>
         ))}
       </ul>
       {canAdd ? (
         <div className="dl-file__actions">
-          <GlassButton size="sm" onClick={() => setPicking(true)} disabled={!online}>
+          <GlassButton size="sm" onClick={() => setPicking(true)} disabled={!online && addNeedsServer}>
             Add audio tracks
           </GlassButton>
         </div>
       ) : null}
-      {canAdd && !online ? <span className="dl-details__note">Adding tracks needs the server: connect to your network first.</span> : null}
+      {canAdd && !online ? (
+        <span className="dl-details__note">
+          {addNeedsServer ? 'Adding these tracks needs the server: connect to your network first.' : 'Tracks marked "from your download" can be added offline; the others wait for the network.'}
+        </span>
+      ) : null}
       {picking ? (
         <TrackPicker
           item={rec.item}
@@ -372,6 +399,7 @@ function OfflineTracks({ rec }: { rec: DownloadRecord }) {
           variant={rec.variant}
           embeddedAudioIndex={embedded}
           sidecars={rec.sidecars}
+          rec={rec}
           onClose={() => setPicking(false)}
           onConfirm={(sidecars) => {
             setPicking(false);
