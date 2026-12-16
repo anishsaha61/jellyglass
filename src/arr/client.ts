@@ -34,6 +34,7 @@ import type {
   SystemStatus,
 } from './types';
 import { SERVICE_DEFAULT_PORT, SERVICE_LABEL } from './types';
+import { episodeCode, missingSummary, multiEpisodeLabel, seasonFromRelease, seriesFromRelease } from './sonarrNames';
 import type { ArrServiceConfig } from './store';
 
 export const ARR_TIMEOUT_MS = 10_000;
@@ -433,9 +434,31 @@ export function parseEpisode(v: unknown): ArrEpisode | null {
   };
 }
 
-export function episodeCode(season?: number, episode?: number): string {
-  if (season === undefined || episode === undefined) return '';
-  return `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
+export { episodeCode };
+
+/** Series list, cached per server for a minute: only fetched when a Sonarr reply omits the embedded `series` object. */
+const seriesListCache = new Map<string, { at: number; p: Promise<Map<number, ArrSeries>> }>();
+async function seriesById(cfg: Cfg, signal?: AbortSignal): Promise<Map<number, ArrSeries>> {
+  const hit = seriesListCache.get(cfg?.url ?? '');
+  if (hit && Date.now() - hit.at < 60_000) return hit.p;
+  const p = arrRequest<unknown>('sonarr', cfg, '/series', { signal }).then((v) => {
+    const m = new Map<number, ArrSeries>();
+    for (const s of arr(v).map(parseSeries)) if (s?.id) m.set(s.id, s);
+    return m;
+  });
+  seriesListCache.set(cfg?.url ?? '', { at: Date.now(), p });
+  p.catch(() => seriesListCache.delete(cfg?.url ?? ''));
+  return p;
+}
+
+/** Sonarr should embed `series` (includeSeries=true); when it only sends `seriesId`, resolve it from /series. Failure leaves the record as is. */
+async function lookupSeriesFor(cfg: Cfg, need: boolean, signal?: AbortSignal): Promise<Map<number, ArrSeries> | undefined> {
+  if (!need) return undefined;
+  try {
+    return await seriesById(cfg, signal);
+  } catch {
+    return undefined;
+  }
 }
 
 function queueState(v: RawJson): QueueState {
@@ -452,12 +475,13 @@ function queueState(v: RawJson): QueueState {
   return status ? 'unknown' : 'queued';
 }
 
-export function parseQueueItem(service: ArrService, v: unknown): QueueItem | null {
+export function parseQueueItem(service: ArrService, v: unknown, seriesLookup?: Map<number, ArrSeries>): QueueItem | null {
   if (!isObj(v)) return null;
   const id = num(v.id);
   if (id === undefined) return null;
   const movie = service === 'radarr' ? parseMovie(v.movie) : null;
-  const series = service === 'sonarr' ? parseSeries(v.series) : null;
+  const seriesId = service === 'sonarr' ? num(v.seriesId) : undefined;
+  const series = service === 'sonarr' ? (parseSeries(v.series) ?? (seriesId !== undefined ? seriesLookup?.get(seriesId) : undefined) ?? null) : null;
   const ep = isObj(v.episode) ? v.episode : undefined;
   const size = num(v.size);
   const sizeLeft = num(v.sizeleft) ?? num(v.sizeLeft);
@@ -469,14 +493,19 @@ export function parseQueueItem(service: ArrService, v: unknown): QueueItem | nul
       return msgs.length ? msgs : [str(m.title)].filter((s): s is string => !!s);
     });
   const title = str(v.title) ?? 'Unknown release';
-  const epLabel = ep
-    ? [episodeCode(num(ep.seasonNumber), num(ep.episodeNumber)), str(ep.title)].filter(Boolean).join(' · ')
-    : episodeCode(num(v.seasonNumber), num(v.episodeNumber)) || undefined;
+  // Primary line = series (never the episode); secondary = "S01E03 · Episode title", "S01E01-E03" (multi-episode) or "Season 1" (pack).
+  const season = ep ? num(ep.seasonNumber) : (num(v.seasonNumber) ?? seasonFromRelease(title));
+  const epLabel =
+    service !== 'sonarr'
+      ? undefined
+      : multiEpisodeLabel(title) ??
+        (ep ? [episodeCode(season, num(ep.episodeNumber)), str(ep.title)].filter(Boolean).join(' · ') : season !== undefined ? `Season ${season}` : undefined);
   return {
     service,
     id,
     title,
-    mediaTitle: movie?.title ?? series?.title ?? title,
+    mediaTitle: movie?.title ?? series?.title ?? (service === 'sonarr' ? seriesFromRelease(title) : undefined) ?? title,
+    seriesId,
     episodeLabel: epLabel || undefined,
     state: queueState(v),
     rawStatus: str(v.status),
@@ -660,8 +689,10 @@ export async function getQueue(service: ArrService, cfg: Cfg, signal?: AbortSign
       ? { page: 1, pageSize: 100, includeMovie: true, includeUnknownMovieItems: false }
       : { page: 1, pageSize: 100, includeSeries: true, includeEpisode: true, includeUnknownSeriesItems: false };
   const v = await arrRequest<unknown>(service, cfg, '/queue', { query, signal });
-  const items = records(v)
-    .map((r) => parseQueueItem(service, r))
+  const recs = records(v);
+  const lookup = service === 'sonarr' ? await lookupSeriesFor(cfg, recs.some((r) => isObj(r) && !isObj(r.series) && num(r.seriesId) !== undefined), signal) : undefined;
+  const items = recs
+    .map((r) => parseQueueItem(service, r, lookup))
     .filter((q): q is QueueItem => !!q);
   const total = isObj(v) ? (num(v.totalRecords) ?? items.length) : items.length;
   return { items, total };
@@ -671,23 +702,51 @@ export async function removeFromQueue(service: ArrService, cfg: Cfg, id: number,
   await arrRequest<unknown>(service, cfg, `/queue/${id}`, { method: 'DELETE', query: { removeFromClient: o.removeFromClient, blocklist: o.blocklist } });
 }
 
-export async function getMissing(service: ArrService, cfg: Cfg, signal?: AbortSignal): Promise<{ items: MissingEntry[]; total: number }> {
+const MISSING_PAGE_SIZE = 250;
+const MISSING_MAX_PAGES = 8; // 2000 episodes; beyond that the list says "+" and the rest stays reachable via Search all
+
+/** Sonarr: one entry per SERIES (total = number of series). Radarr: one per movie. */
+export async function getMissing(service: ArrService, cfg: Cfg, signal?: AbortSignal): Promise<{ items: MissingEntry[]; total: number; truncated?: boolean }> {
   if (service === 'sonarr') {
-    const v = await arrRequest<unknown>('sonarr', cfg, '/wanted/missing', {
-      query: { page: 1, pageSize: 50, includeSeries: true, sortKey: 'airDateUtc', sortDirection: 'descending', monitored: true },
-      signal,
-    });
-    const eps = records(v).map(parseEpisode).filter((e): e is ArrEpisode => !!e);
+    // /wanted/missing is paged per EPISODE, so a series can span pages: fetch pages (newest first) until everything is in
+    // or the cap is hit, then group by series client-side.
+    const eps: ArrEpisode[] = [];
+    let totalEpisodes = 0;
+    for (let page = 1; page <= MISSING_MAX_PAGES; page++) {
+      const v = await arrRequest<unknown>('sonarr', cfg, '/wanted/missing', {
+        query: { page, pageSize: MISSING_PAGE_SIZE, includeSeries: true, sortKey: 'airDateUtc', sortDirection: 'descending', monitored: true },
+        signal,
+      });
+      const got = records(v).map(parseEpisode).filter((e): e is ArrEpisode => !!e);
+      eps.push(...got);
+      totalEpisodes = isObj(v) ? (num(v.totalRecords) ?? eps.length) : eps.length;
+      if (!got.length || eps.length >= totalEpisodes) break;
+    }
+    const lookup = await lookupSeriesFor(cfg, eps.some((e) => !e.series && e.seriesId !== undefined), signal);
+    const groups = new Map<string, { seriesId?: number; title: string; images: ArrImage[]; eps: ArrEpisode[] }>();
+    for (const e of eps) {
+      const series = e.series ?? (e.seriesId !== undefined ? lookup?.get(e.seriesId) : undefined);
+      const key = e.seriesId !== undefined ? `id${e.seriesId}` : `t${series?.title ?? ''}`;
+      const g = groups.get(key) ?? { seriesId: e.seriesId, title: series?.title ?? 'Unknown series', images: series?.images ?? [], eps: [] };
+      g.eps.push(e);
+      groups.set(key, g);
+    }
     return {
-      total: isObj(v) ? (num(v.totalRecords) ?? eps.length) : eps.length,
-      items: eps.map((e) => ({
-        service,
-        id: e.id,
-        title: e.series?.title ?? 'Unknown series',
-        subtitle: [episodeCode(e.seasonNumber, e.episodeNumber), e.title].filter(Boolean).join(' · '),
-        date: e.airDateUtc,
-        images: e.series?.images ?? [],
-      })),
+      total: groups.size,
+      truncated: eps.length < totalEpisodes,
+      items: [...groups.values()].map((g) => {
+        const sorted = [...g.eps].sort((a, b) => (a.seasonNumber ?? 0) - (b.seasonNumber ?? 0) || (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0));
+        return {
+          service,
+          id: g.seriesId ?? sorted[0]!.id,
+          seriesId: g.seriesId,
+          title: g.title,
+          subtitle: missingSummary(sorted),
+          date: g.eps[0]!.airDateUtc, // newest (the reply is newest first)
+          images: g.images,
+          episodes: sorted.map((e) => ({ id: e.id, seasonNumber: e.seasonNumber, episodeNumber: e.episodeNumber, title: e.title, date: e.airDateUtc })),
+        };
+      }),
     };
   }
   // Radarr v5+ has /wanted/missing; v3/v4 don't, so fall back to the movie list (monitored, available, no file).
@@ -729,16 +788,19 @@ export async function getCalendar(service: ArrService, cfg: Cfg, start: Date, en
   const v = await arrRequest<unknown>(service, cfg, '/calendar', { query, signal });
   const out: CalendarEntry[] = [];
   if (service === 'sonarr') {
-    for (const e of arr(v).map(parseEpisode)) {
+    const eps = arr(v).map(parseEpisode);
+    const lookup = await lookupSeriesFor(cfg, eps.some((e) => e && !e.series && e.seriesId !== undefined), signal);
+    for (const e of eps) {
       if (!e || !e.airDateUtc) continue;
+      const series = e.series ?? (e.seriesId !== undefined ? lookup?.get(e.seriesId) : undefined);
       out.push({
         service,
         key: `s${e.id}`,
-        title: e.series?.title ?? 'Unknown series',
+        title: series?.title ?? 'Unknown series',
         subtitle: [episodeCode(e.seasonNumber, e.episodeNumber), e.title].filter(Boolean).join(' · '),
         date: e.airDateUtc,
         hasFile: e.hasFile === true,
-        images: e.series?.images ?? [],
+        images: series?.images ?? [],
       });
     }
   } else {

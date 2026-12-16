@@ -140,6 +140,16 @@
   font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 
+/* Missing tab: one card per Sonarr series, tap the text to list its missing episodes. */
+.arr-item__toggle { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.arr-item__toggle .arr-item__sub { text-align: left; }
+.arr-nowrap { white-space: nowrap; }
+.arr-missing__eps { list-style: none; margin: 0; padding: 0 var(--jg-space-4) var(--jg-space-2) var(--row-inset, var(--jg-space-4)); display: flex; flex-direction: column; }
+.arr-missing__ep { width: 100%; min-height: 44px; display: flex; align-items: baseline; gap: var(--jg-space-2); background: none; border: 0; padding: 6px 0; font: inherit; font-size: 14px; color: inherit; text-align: left; cursor: pointer; }
+.arr-missing__code { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--jg-accent); }
+.arr-missing__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arr-missing__date { flex: 0 0 auto; font-size: 12.5px; }
+
 @media (prefers-reduced-motion: reduce) { .arr-progress__fill { transition: none; } }
 
 /* ======================================================================== interactive search */

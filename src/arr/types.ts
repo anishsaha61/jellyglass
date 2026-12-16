@@ -121,7 +121,10 @@ export interface QueueItem {
   title: string;
   /** Movie or series title the release belongs to (falls back to the release title). */
   mediaTitle: string;
+  /** Secondary line: "S01E03 · Episode title", "S01E01-E03" (multi-episode release) or "Season 1" (pack). Sonarr only. */
   episodeLabel?: string;
+  /** Sonarr series the release belongs to. */
+  seriesId?: number;
   state: QueueState;
   rawStatus?: string;
   size?: number;
@@ -139,12 +142,26 @@ export interface QueueItem {
   images: ArrImage[];
 }
 
+export interface MissingEpisode {
+  id: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  title?: string;
+  date?: string;
+}
+
 export interface MissingEntry {
   service: ArrService;
-  /** movie id (Radarr) or episode id (Sonarr). */
+  /** movie id (Radarr) or series id (Sonarr: one entry per series). */
   id: number;
+  /** Sonarr only. */
+  seriesId?: number;
+  /** Movie / series title. */
   title: string;
+  /** Movie: "2009 · Released". Series: "5 missing · S01E03-E07". */
   subtitle: string;
+  /** Sonarr only: the missing episodes of this series, oldest first. */
+  episodes?: MissingEpisode[];
   date?: string;
   images: ArrImage[];
 }
