@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -248,6 +249,10 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             }
             .show()
     }
+
+    /** Play and pause keys of keyboards and headsets, whichever view has the focus. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        (::view.isInitialized && view.dispatchMediaKeyEvent(event)) || super.dispatchKeyEvent(event)
 
     override fun onPlayerError(error: PlaybackException) {
         Log.w("Jellyglass", "player: ${error.errorCodeName}")

@@ -58,8 +58,8 @@ not() { ! "$@"; }
 tap_view() {
   local b
   adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 || true
-  b=$(adb shell cat /data/local/tmp/ui.xml | tr '>' '\n' | grep -E "$1" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
-  [ -n "$b" ] || fail "no view $1"
+  b=$(adb shell cat /data/local/tmp/ui.xml | tr -d '\r' | tr '>' '\n' | grep -E "$1" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ' || true)
+  [ -n "$b" ] || { adb shell cat /data/local/tmp/ui.xml | tr '>' '\n' | grep -oE '(text|resource-id)="[^"]+"' | tail -40 || true; fail "no view $1"; }
   set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
 }
 
@@ -131,8 +131,10 @@ shot 08-player
 
 echo "== the player comes back after Android has killed the process"
 adb shell input keyevent KEYCODE_HOME; sleep 3
-OLD=$(adb shell pidof "$PKG"); adb shell am kill "$PKG"; sleep 2
-[ -z "$(adb shell pidof "$PKG")" ] || fail "the process was not killed"
+# "am kill" only takes processes that Android considers safe to kill, which can take a moment.
+OLD=$(adb shell pidof "$PKG")
+killed() { adb shell am kill "$PKG"; sleep 1; [ -z "$(adb shell pidof "$PKG")" ]; }
+until_ok "process killed" killed
 : > "$REQ"; open_app
 await "prepared again" '.path=="/Items/m1/PlaybackInfo"'
 await "goes on where it was" '.path=="/Sessions/Playing" and .body.PositionTicks>650000000'
