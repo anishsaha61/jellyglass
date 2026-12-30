@@ -13,3 +13,7 @@ thiserror.workspace = true
 log.workspace = true
 ureq.workspace = true
 rustls.workspace = true
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }

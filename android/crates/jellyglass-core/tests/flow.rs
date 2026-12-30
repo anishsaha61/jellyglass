@@ -108,6 +108,13 @@ fn paging_query_and_library_filter() {
     assert!(req.auth.contains("Token=\"tok\""));
 }
 
+fn ready(c: &Client, id: &str, opts: PlayOptions) -> (Playback, PlayRequest) {
+    match prepare(c, &Decoders::default(), id, opts).unwrap() {
+        Prepared::Ready(r) => *r,
+        Prepared::AskForVideoConversion => panic!("asked"),
+    }
+}
+
 const ITEM: &str = r#"{"Id":"m1","Name":"Pilot","Type":"Episode","SeriesName":"Show","ParentIndexNumber":1,"IndexNumber":2,"UserData":{"PlaybackPositionTicks":900000000},"MediaSources":[{"Id":"src"}]}"#;
 
 #[test]
@@ -126,7 +133,7 @@ fn direct_play_request_and_reports() {
         ("POST /Sessions/Playing/Stopped", 204, ""),
     ]);
     let c = signed_in(&base);
-    let (pb, req) = prepare(&c, "m1", PlayOptions::default()).unwrap();
+    let (pb, req) = ready(&c, "m1", PlayOptions::default());
     assert_eq!(req.url, format!("{base}/Videos/m1/stream?static=true&mediaSourceId=src&playSessionId=ps"));
     assert!(!req.url.contains("tok") && req.authorization.contains("tok"));
     assert_eq!((req.start_ms, req.transcoding, req.audio_index, req.subtitle_index), (90_000, false, Some(2), None));
@@ -149,8 +156,8 @@ fn transcode_fallback_uses_the_servers_url() {
         ("GET /Items/m1", 200, ITEM),
         ("POST /Items/m1/PlaybackInfo", 200, r#"{"PlaySessionId":"ps","MediaSources":[{"Id":"src","SupportsDirectPlay":true,"SupportsTranscoding":true,"TranscodingUrl":"/videos/m1/master.m3u8?x=1&ApiKey=k","MediaStreams":[{"Type":"Audio","Index":1}]}]}"#),
     ]);
-    let opts = PlayOptions { start_ms: Some(5000), force_transcode: true, audio_index: Some(1), ..Default::default() };
-    let (pb, req) = prepare(&signed_in(&base), "m1", opts).unwrap();
+    let opts = PlayOptions { start_ms: Some(5000), conversion: Conversion::Audio, audio_index: Some(1), ..Default::default() };
+    let (pb, req) = ready(&signed_in(&base), "m1", opts);
     assert!(pb.transcoding && req.transcoding);
     assert_eq!(req.url, format!("{base}/videos/m1/master.m3u8?x=1&ApiKey=k"));
     let sent: serde_json::Value = serde_json::from_str(&log.lock().unwrap().last().unwrap().body).unwrap();
@@ -158,9 +165,48 @@ fn transcode_fallback_uses_the_servers_url() {
 }
 
 #[test]
+fn video_conversion_needs_consent() {
+    let (base, _) = serve(&[
+        ("GET /Items/m1", 200, ITEM),
+        ("POST /Items/m1/PlaybackInfo", 200, r#"{"MediaSources":[{"Id":"src","TranscodingUrl":"/videos/m1/master.m3u8?TranscodeReasons=VideoCodecNotSupported"}]}"#),
+    ]);
+    let c = signed_in(&base);
+    let ask = |conversion| matches!(prepare(&c, &Decoders::default(), "m1", PlayOptions { conversion, ..Default::default() }).unwrap(), Prepared::AskForVideoConversion);
+    assert!(ask(Conversion::AsNeeded) && ask(Conversion::Audio) && !ask(Conversion::Video));
+}
+
+#[test]
+fn untrusted_certificate_stops_before_plain_http() {
+    // A TLS server whose certificate nobody trusts: http must not be tried.
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    #[allow(deprecated)]
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into()))
+        .unwrap();
+    let cfg = Arc::new(cfg);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let connections = Arc::new(Mutex::new(0));
+    let count = connections.clone();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            *count.lock().unwrap() += 1;
+            let mut tls = rustls::ServerConnection::new(cfg.clone()).unwrap();
+            while tls.is_handshaking() && tls.complete_io(&mut s).is_ok() {}
+        }
+    });
+    let e = client().discover(&address).unwrap_err();
+    assert!(matches!(e, Error::Certificate(_)), "{e:?}");
+    assert_eq!(*connections.lock().unwrap(), 1);
+}
+
+#[test]
 fn unplayable_item_is_an_error() {
     let (base, _) = serve(&[("GET /Items/m1", 200, ITEM), ("POST /Items/m1/PlaybackInfo", 200, r#"{"MediaSources":[],"ErrorCode":"NoCompatibleStream"}"#)]);
-    assert!(matches!(prepare(&signed_in(&base), "m1", PlayOptions::default()), Err(Error::Http { status: 415, .. })));
+    assert!(matches!(prepare(&signed_in(&base), &Decoders::default(), "m1", PlayOptions::default()), Err(Error::Http { status: 415, .. })));
 }
 
 #[test]
@@ -196,7 +242,7 @@ fn live_server() {
     let series = c.items(&ItemsQuery { types: "Series", limit: 1, ..Default::default() }).unwrap().items.remove(0);
     let season = c.seasons(&series.id).unwrap().remove(0);
     let ep = c.episodes(&series.id, &season.id).unwrap().remove(0);
-    let (pb, req) = prepare(&c, &ep.id, PlayOptions::default()).unwrap();
+    let (pb, req) = ready(&c, &ep.id, PlayOptions::default());
     assert!(req.url.contains("static=true"));
     report(&c, &pb, Report::Stop, PlayerState { position_ms: 60_000, ..Default::default() }).unwrap();
     assert_eq!(c.item(&ep.id).unwrap().user_data.playback_position_ticks, 600_000_000);

@@ -9,6 +9,7 @@ pub mod http;
 pub mod images;
 pub mod models;
 pub mod playback;
+pub mod redact;
 pub mod server_url;
 pub mod session;
 

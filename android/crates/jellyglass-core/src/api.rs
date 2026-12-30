@@ -21,7 +21,7 @@ pub struct DeviceInfo {
     pub version: String,
 }
 
-/// Cheap to clone; share it between worker threads.
+/// Cheap to clone; share it between worker threads. No `Debug`: it holds the token.
 #[derive(Clone)]
 pub struct Client {
     agent: ureq::Agent,
@@ -138,8 +138,8 @@ impl Client {
             match self.get_from::<PublicInfo>(&base, "/System/Info/Public", &[]) {
                 Ok(info) if !info.version.is_empty() => return Ok((base, info)),
                 Ok(_) => first = first.or(Some(Error::Decode("no version".into()))),
-                // "Certificate not trusted" is the most useful thing to say, so it wins.
-                Err(e @ Error::Certificate(_)) => first = Some(e),
+                // Never go on to plain http here: the password would then travel unencrypted.
+                Err(e @ Error::Certificate(_)) => return Err(e),
                 Err(e) => match first {
                     None => first = Some(e),
                     Some(Error::Network(_)) if !matches!(e, Error::Network(_)) => first = Some(e),

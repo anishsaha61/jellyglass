@@ -57,7 +57,7 @@ impl DiskCache {
         if fs::write(&tmp, bytes).and_then(|_| fs::rename(&tmp, self.path(key))).is_err() {
             let _ = fs::remove_file(&tmp);
         }
-        if self.writes.fetch_add(1, Ordering::Relaxed) % 200 == 0 {
+        if self.writes.fetch_add(1, Ordering::Relaxed).is_multiple_of(200) {
             self.trim();
         }
     }
