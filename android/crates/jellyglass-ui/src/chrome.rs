@@ -1,9 +1,9 @@
 //! Everything that floats on glass: tab bar, header buttons, menus, dialogs, toasts.
 
 use crate::{
-    gpu::{glass, Glass},
+    gpu::{glass, pressed, Glass},
     theme::*,
-    widgets::{button, switch, tap, Look, SWITCH_ROW},
+    widgets::{button, over, switch, tap, Tone, SWITCH_ROW},
     Act, Cx, Menu,
 };
 use egui::{pos2, vec2, Align2, Area, Color32, Context, Id, LayerId, Mesh, Order, Pos2, Rect, Sense, Shape, Ui};
@@ -38,15 +38,16 @@ fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
     }
     m.add_triangle(0, 1, 2);
     m.add_triangle(1, 2, 3);
-    ui.painter().add(Shape::mesh(m));
+    over(ui).add(Shape::mesh(m));
 }
 
-/// Darken the page behind the status bar and the tab bar, so both stay readable over bright art.
+/// Darken the page, controls included, behind the status bar and the tab bar, so both stay readable
+/// over bright art.
 pub fn scrims(ui: &Ui, cx: &Cx) {
     let s = ui.max_rect();
     let dark = Color32::from_black_alpha;
     gradient(ui, Rect::from_min_max(s.min, pos2(s.right(), s.top() + cx.insets.top + 26.0)), dark(130), dark(0));
-    gradient(ui, Rect::from_min_max(pos2(s.left(), s.bottom() - cx.insets.bottom - 70.0), s.max), dark(0), dark(120));
+    gradient(ui, Rect::from_min_max(pos2(s.left(), s.bottom() - cx.insets.bottom - 96.0), s.max), dark(0), dark(165));
 }
 
 #[derive(Default)]
@@ -80,7 +81,7 @@ impl TabBar {
         let (x, v) = (*x, self.v);
 
         float(ctx, "tabs", rect, Order::Foreground, |ui| {
-            glass(ui.painter(), rect, Glass::CLEAR);
+            glass(ui.painter(), rect, Glass::BAR);
             let inner = rect.shrink(4.0);
             let cell = inner.width() / TABS.len() as f32;
             // The bead stretches along its motion and thins a little, like a drop.
@@ -91,6 +92,10 @@ impl TabBar {
                 let r = Rect::from_min_size(pos2(inner.left() + i as f32 * cell, inner.top()), vec2(cell, inner.height()));
                 let (tapped, k) = tap(ui, cx, r, Id::unique(("tab", i)));
                 let on = i == selected;
+                let (lit, light) = pressed(r.shrink2(vec2(2.0, 1.0)), k, Glass::BEAD);
+                if light.press > 0.0 {
+                    ui.painter().rect_filled(lit.intersect(inner), 30.0, Color32::from_white_alpha((34.0 * light.press) as u8));
+                }
                 // The bead marks the tab; tinted text on tinted glass is hard to read.
                 let c = if on { TEXT } else { Color32::from_white_alpha(225) };
                 icon(ui.painter(), r.center() - vec2(0.0, 8.0), glyph, 24.0 * k, c, on);
@@ -112,7 +117,7 @@ impl TabBar {
 /// Bottom of the row of floating header controls, below the status bar.
 pub const HEADER: f32 = 62.0;
 
-const SMALL: Glass = Glass { bezel: 13.0, bend: 24.0, shadow: 0.3, ..Glass::CLEAR };
+const SMALL: Glass = Glass { bezel: 13.0, bend: 24.0, shadow: 0.3, melt: 0.7, ..Glass::CLEAR };
 
 /// Round glass button, 44 points.
 pub fn round_button(ctx: &Context, cx: &mut Cx, name: &str, centre: Pos2, glyph: &str) -> bool {
@@ -120,7 +125,8 @@ pub fn round_button(ctx: &Context, cx: &mut Cx, name: &str, centre: Pos2, glyph:
     let mut tapped = false;
     float(ctx, name, rect, Order::Foreground, |ui| {
         let (t, k) = tap(ui, cx, rect, Id::unique((name, "button")));
-        glass(ui.painter(), scaled(rect, k), SMALL);
+        let (shape, style) = pressed(rect, k, SMALL);
+        glass(ui.painter(), shape, style);
         icon(ui.painter(), centre, glyph, 21.0, TEXT, false);
         tapped = t;
         cx.mark(name, rect);
@@ -192,12 +198,16 @@ pub fn menu(ctx: &Context, cx: &mut Cx, s: &State, menu: Menu) {
                 glass(ui.painter(), rect, Glass { radius: 26.0, ..Glass::SHEET });
                 for (i, (sort, label)) in SORTS.into_iter().enumerate() {
                     let r = Rect::from_min_size(rect.min + vec2(0.0, 6.0 + i as f32 * ROW), vec2(size.x, ROW));
-                    let (tapped, _) = tap(ui, cx, r, Id::unique(("sort", i)));
+                    let (tapped, k) = tap(ui, cx, r, Id::unique(("sort", i)));
                     cx.mark(label, r);
                     let on = sort == current;
-                    text(ui.painter(), r.left_center() + vec2(48.0, -10.0), label, BODY_SEMI, if on { ACCENT } else { TEXT }, 170.0, 1);
+                    let (bead, style) = pressed(r.shrink2(vec2(6.0, 3.0)), k, Glass::BEAD);
+                    if on || style.press > 0.0 {
+                        glass(ui.painter(), bead, style);
+                    }
+                    text(ui.painter(), r.left_center() + vec2(48.0, -10.0), label, BODY_SEMI, if on { LIT } else { TEXT }, 170.0, 1);
                     if on {
-                        icon(ui.painter(), r.left_center() + vec2(28.0, 0.0), ph::CHECK, 18.0, ACCENT, false);
+                        icon(ui.painter(), r.left_center() + vec2(28.0, 0.0), ph::CHECK, 18.0, LIT, false);
                     }
                     if tapped {
                         cx.send(Msg::SetSort { library: library.clone(), sort });
@@ -224,17 +234,17 @@ struct Dialog<'a> {
     body: &'a str,
     switches: &'a [&'a str],
     confirm: &'a str,
-    look: Look,
+    tone: Tone,
 }
 
 /// A question of the app: at most one is on screen, and "Cancel" or a tap outside closes it.
 pub fn overlay(ctx: &Context, cx: &mut Cx, s: &State, o: &Overlay, form: &mut DialogForm) {
     let close = backdrop(ctx, cx);
-    let danger = |title, body, switches, confirm| Dialog { title, body, switches, confirm, look: Look::Danger };
+    let danger = |title, body, switches, confirm| Dialog { title, body, switches, confirm, tone: Tone::Danger };
     match o {
         Overlay::AskVideoConversion { .. } => {
             let body = "This phone can't play the video as it is. The server can convert it while you watch. That is heavy work for a small server and may stutter.";
-            if dialog(ctx, cx, form, Dialog { title: "Convert the video?", body, switches: &[], confirm: "Convert and play", look: Look::Primary }) {
+            if dialog(ctx, cx, form, Dialog { title: "Convert the video?", body, switches: &[], confirm: "Convert and play", tone: Tone::Accent }) {
                 cx.send(Msg::AllowVideoConversion);
             }
         }
@@ -259,7 +269,7 @@ pub fn overlay(ctx: &Context, cx: &mut Cx, s: &State, o: &Overlay, form: &mut Di
             let Some((service, r)) = release else { return cx.send(Msg::CloseOverlay) };
             let why = warning_reasons(r, service).join(". ");
             let body = format!("{} would not pick this release: {why}.", service.label());
-            if dialog(ctx, cx, form, Dialog { title: "Download anyway?", body: &body, switches: &[], confirm: "Download", look: Look::Primary }) {
+            if dialog(ctx, cx, form, Dialog { title: "Download anyway?", body: &body, switches: &[], confirm: "Download", tone: Tone::Accent }) {
                 cx.send(Msg::Arr(service, ArrAction::Grab(Box::new(r.clone()))));
             }
         }
@@ -306,8 +316,8 @@ fn dialog(ctx: &Context, cx: &mut Cx, form: &mut DialogForm, d: Dialog) -> bool 
         }
         let y = rect.bottom() - 70.0;
         let small = (width - 60.0) * 0.38;
-        no = button(ui, cx, Rect::from_min_size(pos2(rect.left() + 24.0, y), vec2(small, 48.0)), "Cancel", None, Look::Secondary, Id::unique("dialog-no"));
-        yes = button(ui, cx, Rect::from_min_size(pos2(rect.left() + 36.0 + small, y), vec2(width - 60.0 - small, 48.0)), d.confirm, None, d.look, Id::unique("dialog-yes"));
+        no = button(ui, cx, Rect::from_min_size(pos2(rect.left() + 24.0, y), vec2(small, 48.0)), "Cancel", None, Tone::Clear, Id::unique("dialog-no"));
+        yes = button(ui, cx, Rect::from_min_size(pos2(rect.left() + 36.0 + small, y), vec2(width - 60.0 - small, 48.0)), d.confirm, None, d.tone, Id::unique("dialog-yes"));
     });
     if no {
         cx.send(Msg::CloseOverlay);

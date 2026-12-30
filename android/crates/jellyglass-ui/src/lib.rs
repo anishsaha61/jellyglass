@@ -322,6 +322,12 @@ impl Ui {
 
     fn draw(&mut self, ui: &mut egui::Ui, s: &State) {
         self.draw_wallpaper(ui);
+        gpu::begin_controls(ui.ctx());
+        self.draw_screen(ui, s);
+        gpu::end_controls(ui.ctx());
+    }
+
+    fn draw_screen(&mut self, ui: &mut egui::Ui, s: &State) {
         if !s.ready {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
             return;
@@ -339,7 +345,8 @@ impl Ui {
                 None => screens::id(tab as usize, stack.len(), stack.last()),
             };
             cx.page = id;
-            // New pages slide in a little and fade.
+            // New pages slide in a little and fade. Never from nothing: a phone that is slow to draw
+            // the next frame would show an empty page.
             let time = cx.time;
             let opened = cx.views.entry(id).or_insert(View { opened: time, ..Default::default() }).opened;
             let t = ((time - opened) / 0.26).clamp(0.0, 1.0) as f32;
@@ -349,7 +356,7 @@ impl Ui {
             let ease = 1.0 - (1.0 - t).powi(3);
             let slide = if stack.is_empty() && sheet.is_none() { 0.0 } else { (1.0 - ease) * 46.0 };
             let mut body = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect().translate(egui::vec2(slide, 0.0))));
-            body.set_opacity(ease);
+            body.set_opacity(0.35 + 0.65 * ease);
             screens::draw(&mut body, cx, s, &mut self.forms, id);
             chrome::scrims(ui, cx);
             screens::draw_chrome(ui.ctx(), cx, s, &mut self.forms, id);

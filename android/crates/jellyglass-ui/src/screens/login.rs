@@ -1,5 +1,5 @@
-use crate::{theme::*, widgets::*, Cx, Keyboard};
-use egui::{pos2, vec2, Color32, Id, Rect, Ui};
+use crate::{gpu::{glass, Glass}, theme::*, widgets::*, Cx, Keyboard};
+use egui::{pos2, vec2, Id, Rect, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_app::{downloads::Status, Msg, Secret, State, Tab};
 
@@ -31,11 +31,12 @@ impl Login {
 
         // Brand mark: three panes of glass.
         let c = pos2(x + 27.0, y + 27.0);
-        for (i, a) in [40u8, 80, 230].into_iter().enumerate() {
+        let p = &over(ui);
+        for (i, a) in [0.16, 0.32, 0.90].into_iter().enumerate() {
             let r = Rect::from_center_size(c + vec2(i as f32 * 7.0 - 7.0, 0.0), vec2(30.0, 44.0));
-            ui.painter().rect_filled(r, 10.0, ACCENT.gamma_multiply_u8(a));
+            glass(p, r, Glass { radius: 10.0, bezel: 7.0, tint: ACCENT.gamma_multiply(a), ..Glass::CONTROL });
         }
-        icon(ui.painter(), c + vec2(8.0, 0.0), ph::PLAY, 17.0, ON_ACCENT, true);
+        icon(p, c + vec2(8.0, 0.0), ph::PLAY, 17.0, ON_ACCENT, true);
         y += 72.0;
 
         let (label, filled, entered);
@@ -53,13 +54,12 @@ impl Login {
             Some(server) => {
                 text(ui.painter(), pos2(x, y), &format!("Sign in to {}", server.name), TITLE, TEXT, w, 1);
                 y += 38.0;
-                let g = text(ui.painter(), pos2(x, y), &server.url, LABEL, TEXT_2, w - 80.0, 1);
-                let change = Rect::from_min_size(pos2(g.right() + 4.0, y - 13.0), vec2(74.0, 44.0));
-                if tap(ui, cx, change, Id::unique("change")).0 {
+                let g = text(ui.painter(), pos2(x, y), &server.url, LABEL, TEXT_2, w - 90.0, 1);
+                let at = pos2(g.right() + 10.0 + link_width(ui, "Change") / 2.0, y + 9.0);
+                if link(ui, cx, at, "Change", Tone::Clear, Id::unique("change")) {
                     cx.send(Msg::ChangeServer);
                 }
-                centred(ui.painter(), change.center(), "Change", LABEL, ACCENT, 70.0);
-                y += 28.0;
+                y += 36.0;
                 if !server.is_encrypted() {
                     icon(ui.painter(), pos2(x + 8.0, y + 9.0), ph::WARNING, 16.0, GOLD, false);
                     y = text(ui.painter(), pos2(x + 24.0, y), "Not encrypted. Others on this network could read your password.", CAPTION, GOLD, w - 24.0, 2).bottom() + 10.0;
@@ -75,10 +75,9 @@ impl Login {
         }
         let r = Rect::from_min_size(pos2(x, y), vec2(w, 52.0));
         if state.login.busy {
-            ui.painter().rect_filled(r, 26.0, Color32::from_white_alpha(30));
-            spinner(ui, r.center(), cx.time);
+            waiting(ui, r, cx.time);
         } else {
-            let pressed = button(ui, cx, r, label, None, if filled { Look::Primary } else { Look::Secondary }, Id::unique("login-go"));
+            let pressed = button(ui, cx, r, label, None, if filled { Tone::Accent } else { Tone::Clear }, Id::unique("login-go"));
             if (pressed || entered) && filled {
                 ui.memory_mut(|m| m.stop_text_input());
                 cx.send(match state.login.server {
@@ -93,7 +92,7 @@ impl Login {
         }
         if state.downloads.jobs.iter().any(|j| j.status == Status::Completed) && cx.insets.keyboard <= 0.0 {
             let r = Rect::from_min_size(pos2(x, y), vec2(w, 48.0));
-            if button(ui, cx, r, "Watch downloads", Some((ph::DOWNLOAD_SIMPLE, false)), Look::Secondary, Id::unique("login-downloads")) {
+            if button(ui, cx, r, "Watch downloads", Some((ph::DOWNLOAD_SIMPLE, false)), Tone::Clear, Id::unique("login-downloads")) {
                 cx.send(Msg::SelectTab(Tab::Downloads));
             }
         }

@@ -40,7 +40,7 @@ impl Releases {
                 return y + 140.0;
             }
             let r = Rect::from_min_size(pos2(left, y), vec2(120.0, 44.0));
-            if button(ui, cx, r, "Try again", None, Look::Secondary, cx.page.with("again")) {
+            if button(ui, cx, r, "Try again", None, Tone::Clear, cx.page.with("again")) {
                 cx.send(Msg::FindReleases { target, title: title.to_owned() });
             }
             return y + 60.0;
@@ -95,7 +95,7 @@ fn row(ui: &Ui, cx: &mut Cx, s: &State, target: ReleaseTarget, all: &[Release], 
         return;
     }
     let service = target.service();
-    ui.painter().rect_filled(card, 16.0, FILL);
+    pane(ui, card, 20.0);
     let (x, w) = (card.left() + 14.0, card.width() - 82.0);
     let t = text(ui.painter(), pos2(x, card.top() + 10.0), &r.title, LABEL, if r.rejected { TEXT_2 } else { TEXT }, w, 2);
     let mut facts: Vec<String> = Vec::new();
@@ -125,8 +125,7 @@ fn row(ui: &Ui, cx: &mut Cx, s: &State, target: ReleaseTarget, all: &[Release], 
     match state {
         Some(ActionState::Pending) => spinner(ui, c, cx.time),
         Some(ActionState::Sent) => {
-            ui.painter().circle_filled(c, 18.0, ACCENT.gamma_multiply(0.28));
-            icon(ui.painter(), c, ph::CHECK, 18.0, ACCENT, false);
+            done_bead(ui, c);
         }
         _ => {
             let ink = match state {

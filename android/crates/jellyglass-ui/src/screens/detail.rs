@@ -1,6 +1,6 @@
 use super::episodes;
 use crate::{chrome, images::Art, now, scroll::Axis, theme::*, widgets::*, Cx};
-use egui::{pos2, vec2, Color32, Context, Id, Rect, Sense, Stroke, Ui};
+use egui::{pos2, vec2, Context, Id, Rect, Sense, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_app::{
     arr::{ActionState, Command, ReleaseTarget, Service},
@@ -70,8 +70,8 @@ fn draw_page(ui: &Ui, cx: &mut Cx, state: &State, item: &Item, top: f32, id: Id)
 
     let mut y = top + hero_h - 86.0;
     if let (Kind::Episode, Some(series)) = (item.kind(), &item.series_name) {
-        let r = text(ui.painter(), pos2(left, y - 26.0), &format!("{series}  \u{203a}"), BODY_SEMI, ACCENT, width, 1);
-        if tap(ui, cx, r.expand(10.0), id.with("series")).0 {
+        let label = format!("{series}  \u{203a}");
+        if link(ui, cx, pos2(left + link_width(ui, &label) / 2.0, y - 24.0), &label, Tone::OnArt, id.with("series")) {
             if let Some(series_id) = item.series_id.clone() {
                 if let Some(season_id) = item.season_id.clone() {
                     cx.send(Msg::SelectSeason { series_id: series_id.clone(), season_id });
@@ -166,7 +166,7 @@ fn managed(ui: &Ui, cx: &mut Cx, state: &State, d: &Detail, y: f32, id: Id) -> f
     let s = ui.max_rect();
     let (left, w) = (s.left() + MARGIN, s.width() - 2.0 * MARGIN);
     let r = Rect::from_min_size(pos2(left, y), vec2(w, 160.0));
-    ui.painter().rect_filled(r, 20.0, FILL);
+    pane(ui, r, 24.0);
     let inner = Rect::from_min_size(r.min + vec2(16.0, 8.0), vec2(w - 32.0, SWITCH_ROW));
     let on = monitored.unwrap_or(false);
     if switch(ui, cx, inner, &format!("Monitored by {}", service.label()), on, id.with("monitored")) {
@@ -174,20 +174,16 @@ fn managed(ui: &Ui, cx: &mut Cx, state: &State, d: &Detail, y: f32, id: Id) -> f
     }
     let half = (w - 42.0) / 2.0;
     let b = Rect::from_min_size(pos2(left + 16.0, inner.bottom() + 4.0), vec2(half, 42.0));
-    if button(ui, cx, b, "Find releases", None, Look::Secondary, id.with("releases")) {
+    if button(ui, cx, b, "Find releases", None, Tone::Clear, id.with("releases")) {
         cx.send(Msg::FindReleases { target, title: what });
     }
     let action = ArrAction::Command(command);
     let label = if matches!(state.requests.sent.state(&action.key(service)), Some(ActionState::Sent)) { "Searching" } else { "Search now" };
-    if button(ui, cx, b.translate(vec2(half + 10.0, 0.0)), label, None, Look::Secondary, id.with("search")) {
+    if button(ui, cx, b.translate(vec2(half + 10.0, 0.0)), label, None, Tone::Clear, id.with("search")) {
         cx.send(Msg::Arr(service, action));
     }
     let hint = Rect::from_min_size(pos2(left + 16.0, b.bottom() + 6.0), vec2(w - 32.0, 40.0));
-    let (tapped, _) = tap(ui, cx, hint, id.with("remove"));
-    let label = format!("Remove from {}", service.label());
-    cx.mark(&label, hint);
-    centred(ui.painter(), hint.center(), &label, LABEL, DANGER, hint.width());
-    if tapped {
+    if link(ui, cx, hint.center(), &format!("Remove from {}", service.label()), Tone::Danger, id.with("remove")) {
         cx.send(Msg::Show(Overlay::ConfirmDeleteMedia { service, id: arr_id, title: d.item.name.clone() }));
     }
     r.bottom() + 26.0
@@ -205,9 +201,8 @@ fn play_buttons(ui: &Ui, cx: &mut Cx, state: &State, item: &Item, t: &Item, mut 
     let w = button_width(ui, &label, true).max(128.0);
     let r = Rect::from_min_size(pos2(left, y), vec2(w, 48.0));
     if state.preparing.as_ref().is_some_and(|p| p.item_id == t.id) {
-        ui.painter().rect_filled(r, 24.0, Color32::from_white_alpha(34));
-        spinner(ui, r.center(), cx.time);
-    } else if button(ui, cx, r, &label, Some((ph::PLAY, true)), Look::Primary, id.with("play")) {
+        waiting(ui, r, cx.time);
+    } else if button(ui, cx, r, &label, Some((ph::PLAY, true)), Tone::Accent, id.with("play")) {
         cx.play(&t.id, PlayFrom::Resume);
     }
     let mut bx = left + w + 10.0;
@@ -242,9 +237,9 @@ fn round(ui: &Ui, cx: &mut Cx, r: Rect, name: &str, glyph: &str, on: bool, id: I
     let (tapped, k) = tap(ui, cx, r, id);
     cx.mark(name, r);
     let c = r.center();
-    ui.painter().circle_filled(c, 24.0 * k, if on { ACCENT.gamma_multiply(0.28) } else { Color32::from_white_alpha(34) });
-    ui.painter().circle_stroke(c, 23.6 * k, Stroke::new(0.7, Color32::from_white_alpha(46)));
-    icon(ui.painter(), c, glyph, 20.0, if on { ACCENT } else { TEXT }, false);
+    let p = &over(ui);
+    let ink = round_control(p, c, 24.0, k, if on { Tone::Lit } else { Tone::Clear });
+    icon(p, c, glyph, 20.0, ink, false);
     tapped
 }
 
@@ -312,7 +307,7 @@ fn episode_list(ui: &Ui, cx: &mut Cx, state: &State, key: &PageKey, mut y: f32, 
     if !new.is_empty() {
         let label = if new.len() == list.len() { "Download season".to_owned() } else { format!("Download {} more", new.len()) };
         let r = Rect::from_min_size(pos2(ui.max_rect().left() + MARGIN, y), vec2(button_width(ui, &label, true), 42.0));
-        if button(ui, cx, r, &label, Some((ph::DOWNLOAD_SIMPLE, false)), Look::Secondary, id.with("download-season")) {
+        if button(ui, cx, r, &label, Some((ph::DOWNLOAD_SIMPLE, false)), Tone::Clear, id.with("download-season")) {
             for e in new {
                 cx.send(Msg::AddDownload { item_id: e.id.clone() });
             }
@@ -345,8 +340,7 @@ pub(crate) fn episode_row(ui: &Ui, cx: &mut Cx, state: &State, y: f32, e: &Item,
         let art = scaled(art, k);
         picture(ui, cx, art, e.wide(), 11.0);
         cx.mark(&format!("play {}", e.name), art);
-        ui.painter().circle_filled(art.center(), 15.0, Color32::from_black_alpha(120));
-        icon(ui.painter(), art.center() + vec2(1.0, 0.0), if e.user_data.played { ph::CHECK } else { ph::PLAY }, 13.0, TEXT, !e.user_data.played);
+        play_bead(ui, art.center(), 16.0, k, e.user_data.played);
         if let Some(p) = e.progress() {
             progress_bar(ui, Rect::from_min_max(art.left_bottom() + vec2(8.0, -9.0), art.right_bottom() + vec2(-8.0, -6.0)), p);
         }

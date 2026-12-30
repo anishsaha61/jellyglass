@@ -69,17 +69,17 @@ pub(crate) fn offline_note(ui: &Ui, cx: &mut Cx, s: &State, y: f32) -> f32 {
     let r = Rect::from_min_size(pos2(screen.left() + MARGIN, y), vec2(screen.width() - 2.0 * MARGIN, 46.0));
     let (tapped, k) = tap(ui, cx, r, cx.page.with("offline"));
     cx.mark("Offline", r);
-    let r = scaled(r, k);
-    ui.painter().rect_filled(r, 15.0, FILL);
-    icon(ui.painter(), pos2(r.left() + 22.0, r.center().y), ph::CLOUD_SLASH, 18.0, GOLD, false);
+    let p = &over(ui);
+    control(p, r, k, Tone::Clear);
+    icon(p, pos2(r.left() + 22.0, r.center().y), ph::CLOUD_SLASH, 18.0, GOLD, false);
     let label = "Offline. Showing saved pages.";
-    let g = layout(ui.painter(), label, LABEL, TEXT, r.width() - 84.0, 1);
-    ui.painter().galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
+    let g = layout(p, label, LABEL, TEXT, r.width() - 84.0, 1);
+    p.galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
     let c = pos2(r.right() - 22.0, r.center().y);
     if s.current_page().and_then(|p| s.page(&p)).is_some_and(|p| p.refreshing) {
         spinner(ui, c, cx.time);
     } else {
-        icon(ui.painter(), c, ph::ARROW_CLOCKWISE, 17.0, TEXT_2, false);
+        icon(p, c, ph::ARROW_CLOCKWISE, 17.0, TEXT_2, false);
     }
     if tapped {
         cx.send(Msg::Refresh);

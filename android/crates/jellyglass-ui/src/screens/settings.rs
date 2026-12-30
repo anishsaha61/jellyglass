@@ -50,12 +50,12 @@ impl ArrForm {
             y = text(ui.painter(), pos2(left + 26.0, y), &state, CAPTION, TEXT_2, w - 26.0, 1).bottom() + 12.0;
             let half = (w - 10.0) / 2.0;
             let r = Rect::from_min_size(pos2(left, y), vec2(half, 44.0));
-            if button(ui, cx, r, "Change", None, Look::Secondary, cx.page.with((name, "change"))) {
+            if button(ui, cx, r, "Change", None, Tone::Clear, cx.page.with((name, "change"))) {
                 (self.editing, self.url) = (true, info.url.clone());
             }
             cx.mark(&format!("change {name}"), r);
             let r = r.translate(vec2(half + 10.0, 0.0));
-            if button(ui, cx, r, "Remove", None, Look::Danger, cx.page.with((name, "forget"))) {
+            if button(ui, cx, r, "Remove", None, Tone::Danger, cx.page.with((name, "forget"))) {
                 cx.send(Msg::ForgetArr(service));
             }
             cx.mark(&format!("forget {name}"), r);
@@ -73,17 +73,17 @@ impl ArrForm {
         let filled = !self.url.trim().is_empty() && (server.config.is_some() || !self.key.trim().is_empty());
         let r = Rect::from_min_size(pos2(left, y), vec2(if self.editing { w - 110.0 } else { w }, 48.0));
         if server.test.refreshing {
-            spinner(ui, r.center(), cx.time);
+            waiting(ui, r, cx.time);
         } else {
             let label = format!("Test and save {name}");
-            let pressed = button(ui, cx, r, &label, None, if filled { Look::Primary } else { Look::Secondary }, cx.page.with((name, "save")));
+            let pressed = button(ui, cx, r, &label, None, if filled { Tone::Accent } else { Tone::Clear }, cx.page.with((name, "save")));
             if (pressed || entered) && filled {
                 ui.memory_mut(|m| m.stop_text_input());
                 self.sent = true;
                 cx.send(Msg::SaveArr { service, url: self.url.trim().to_owned(), api_key: Secret(self.key.trim().to_owned()) });
             }
         }
-        if self.editing && button(ui, cx, Rect::from_min_size(pos2(r.right() + 10.0, y), vec2(100.0, 48.0)), "Cancel", None, Look::Secondary, cx.page.with((name, "cancel"))) {
+        if self.editing && button(ui, cx, Rect::from_min_size(pos2(r.right() + 10.0, y), vec2(100.0, 48.0)), "Cancel", None, Tone::Clear, cx.page.with((name, "cancel"))) {
             *self = Self::default();
         }
         r.bottom() + 28.0
@@ -122,7 +122,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, top:
     }
     y = r.bottom() + 24.0;
 
-    if button(ui, cx, Rect::from_min_size(pos2(left, y), vec2(w, 50.0)), "Sign out", None, Look::Danger, cx.page.with("sign-out")) {
+    if button(ui, cx, Rect::from_min_size(pos2(left, y), vec2(w, 50.0)), "Sign out", None, Tone::Danger, cx.page.with("sign-out")) {
         cx.send(Msg::Show(Overlay::ConfirmSignOut));
     }
     y + 70.0

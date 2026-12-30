@@ -276,6 +276,11 @@ fn browse(p: &mut Phone) {
     let film = first(p);
     p.press(&film);
     p.shot("08-movie");
+    let play = p.ui.marks().iter().find(|m| m.0 == "Play" || m.0 == "Resume").expect("play button").1.center();
+    p.button(play, true);
+    p.shot("08-pressed");
+    p.frame(vec![Event::PointerMoved(play + vec2(0.0, 40.0))]);
+    p.button(play + vec2(0.0, 40.0), false); // a drag, not a tap
     p.press("Watched");
     p.shot("09-watched");
     p.ui.back();

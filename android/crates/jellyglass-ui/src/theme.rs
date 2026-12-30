@@ -13,7 +13,13 @@ pub const ACCENT: Color32 = Color32::from_rgb(138, 180, 255);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(9, 14, 26);
 pub const GOLD: Color32 = Color32::from_rgb(255, 200, 92);
 pub const FILL: Color32 = Color32::from_rgba_premultiplied(30, 30, 30, 30);
-pub const DANGER: Color32 = Color32::from_rgb(255, 138, 128);
+/// Behind text that belongs together.
+pub const PANE: Color32 = Color32::from_rgba_premultiplied(20, 20, 21, 20);
+/// The accent, readable on glass that is tinted with it.
+pub const LIT: Color32 = Color32::from_rgb(190, 214, 255);
+pub const DANGER: Color32 = Color32::from_rgb(255, 158, 149);
+/// On glass tinted red.
+pub const ON_DANGER: Color32 = Color32::from_rgb(255, 208, 203);
 pub const MARGIN: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq)]

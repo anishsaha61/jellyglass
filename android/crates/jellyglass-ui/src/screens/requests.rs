@@ -37,7 +37,7 @@ impl Requests {
             centred(ui.painter(), pos2(screen.center().x, y + 136.0), "Connect Radarr and Sonarr", HEADING, TEXT, screen.width() - 40.0);
             centred(ui.painter(), pos2(screen.center().x, y + 162.0), "Search, add and follow films and series from here.", BODY, TEXT_2, screen.width() - 40.0);
             let r = Rect::from_center_size(pos2(screen.center().x, y + 212.0), vec2(180.0, 48.0));
-            if button(ui, cx, r, "Set up", None, Look::Primary, id.with("setup")) {
+            if button(ui, cx, r, "Set up", None, Tone::Accent, id.with("setup")) {
                 cx.send(Msg::SelectTab(Tab::Settings));
             }
             return y + 250.0;
@@ -163,8 +163,10 @@ impl Requests {
         let mut end = y + ROW;
         let r = Rect::from_min_size(pos2(screen.left() + MARGIN, y), vec2(screen.width() - 2.0 * MARGIN, ROW - 10.0));
         if ui.is_rect_visible(r) {
+            let mut pressed = 1.0;
             if series {
-                let (tapped, _) = tap(ui, cx, r, id);
+                let tapped;
+                (tapped, pressed) = tap(ui, cx, r, id);
                 cx.mark(&e.title, Rect::from_min_size(r.min, vec2(r.width() - 100.0, r.height())));
                 if tapped && !self.open.remove(&e.id) {
                     self.open.insert(e.id);
@@ -175,7 +177,9 @@ impl Requests {
             let command = if series { Command::EpisodeSearch(e.episodes.iter().map(|x| x.id).collect()) } else { Command::MoviesSearch(vec![e.id]) };
             command_button(ui, cx, s, e.service, command, &format!("search {}", e.title), c - vec2(44.0, 0.0), id.with("search"));
             if series {
-                icon(ui.painter(), c, if open { ph::CARET_UP } else { ph::CARET_DOWN }, 18.0, TEXT_2, false);
+                let p = &over(ui);
+                let ink = round_control(p, c, 18.0, pressed, Tone::Clear);
+                icon(p, c, if open { ph::CARET_UP } else { ph::CARET_DOWN }, 17.0, ink, false);
             } else {
                 releases_button(ui, cx, ReleaseTarget::Movie { movie_id: e.id }, &e.title, c, id.with("releases"));
             }
@@ -280,7 +284,7 @@ fn lookup_row(ui: &Ui, cx: &mut Cx, service: Service, index: usize, m: &Media, y
     match m.id() {
         None => {
             let b = Rect::from_center_size(c, vec2(80.0, 40.0));
-            if button(ui, cx, b, "Add", None, Look::Secondary, id.with("add")) {
+            if button(ui, cx, b, "Add", None, Tone::Clear, id.with("add")) {
                 cx.send(Msg::Show(Overlay::AddMedia { service, index }));
             }
             cx.mark(&format!("add {}", m.title()), b);
@@ -311,7 +315,7 @@ fn command_button(ui: &Ui, cx: &mut Cx, s: &State, service: Service, command: Co
     let action = ArrAction::Command(command);
     match s.requests.sent.state(&action.key(service)) {
         Some(ActionState::Pending) => spinner(ui, centre, cx.time),
-        Some(ActionState::Sent) => icon(ui.painter(), centre, ph::CHECK, 18.0, ACCENT, false),
+        Some(ActionState::Sent) => done_bead(ui, centre),
         _ => {
             if icon_button(ui, cx, centre, name, ph::MAGNIFYING_GLASS, TEXT, id) {
                 cx.send(Msg::Arr(service, action));

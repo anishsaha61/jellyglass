@@ -1,6 +1,6 @@
 use super::title;
 use crate::{chrome, theme::*, widgets::*, words, Cx};
-use egui::{pos2, vec2, Color32, Context, Id, Rect, Ui};
+use egui::{pos2, vec2, Context, Id, Rect, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_app::{
     arr::format::bytes,
@@ -44,20 +44,21 @@ pub(crate) fn button_for(ui: &Ui, cx: &mut Cx, s: &State, item: &Item, r: Rect, 
     let job = s.downloads.job_for(&item.id);
     let done = job.is_some_and(|j| j.status == Status::Completed);
     let (tapped, k) = tap(ui, cx, r.expand((44.0 - r.width()).max(0.0) / 2.0), id);
-    ui.painter().circle_filled(c, radius * k, if done { ACCENT.gamma_multiply(0.28) } else { Color32::from_white_alpha(34) });
+    let p = &over(ui);
+    round_control(p, c, radius, k, if done { Tone::Lit } else { Tone::Clear });
     let mut mark = |what: &str| cx.mark(&format!("{what} {}", item.name), r);
     match job {
         None if s.downloads.adding.contains(&item.id) => spinner(ui, c, cx.time),
         None => {
             mark("download");
-            icon(ui.painter(), c, ph::DOWNLOAD_SIMPLE, radius * 0.86, TEXT, false);
+            icon(p, c, ph::DOWNLOAD_SIMPLE, radius * 0.86, TEXT, false);
             if tapped {
                 cx.send(Msg::AddDownload { item_id: item.id.clone() });
             }
         }
         Some(j) if done => {
             mark("downloaded");
-            icon(ui.painter(), c, ph::CHECK_CIRCLE, radius * 0.95, ACCENT, true);
+            icon(p, c, ph::CHECK_CIRCLE, radius * 0.95, LIT, true);
             if tapped {
                 cx.send(Msg::Show(Overlay::ConfirmDeleteDownload { id: j.id.clone() }));
             }
@@ -67,7 +68,7 @@ pub(crate) fn button_for(ui: &Ui, cx: &mut Cx, s: &State, item: &Item, r: Rect, 
             mark(step.name);
             ring(ui, c, radius - 2.0, progress(j));
             let ink = if j.status == Status::Failed { DANGER } else { TEXT };
-            icon(ui.painter(), c, step.glyph, radius * 0.7, ink, false);
+            icon(p, c, step.glyph, radius * 0.7, ink, false);
             if tapped {
                 cx.send(Msg::Download(step.cmd));
             }
@@ -88,7 +89,7 @@ pub(crate) fn draw(ui: &Ui, cx: &mut Cx, s: &State, top: f32) -> f32 {
 
     if let Some(why) = d.stopped.filter(|_| !active.is_empty()) {
         y = text(ui.painter(), pos2(screen.left() + MARGIN, y), words::stopped(why), BODY, GOLD, screen.width() - 2.0 * MARGIN, 4).bottom() + 12.0;
-        if button(ui, cx, Rect::from_min_size(pos2(screen.left() + MARGIN, y), vec2(140.0, 44.0)), "Continue all", None, Look::Primary, cx.page.with("continue")) {
+        if button(ui, cx, Rect::from_min_size(pos2(screen.left() + MARGIN, y), vec2(140.0, 44.0)), "Continue all", None, Tone::Accent, cx.page.with("continue")) {
             cx.send(Msg::Download(DownloadCmd::ResumeAll));
         }
         y += 62.0;
@@ -117,7 +118,7 @@ pub(crate) fn draw(ui: &Ui, cx: &mut Cx, s: &State, top: f32) -> f32 {
     }
     for issue in &d.issues {
         y = note(ui, y, "A download is damaged and can't be used any more.");
-        if button(ui, cx, Rect::from_min_size(pos2(screen.left() + MARGIN, y - 8.0), vec2(120.0, 44.0)), "Delete it", None, Look::Danger, Id::unique(("issue", &issue.id))) {
+        if button(ui, cx, Rect::from_min_size(pos2(screen.left() + MARGIN, y - 8.0), vec2(120.0, 44.0)), "Delete it", None, Tone::Danger, Id::unique(("issue", &issue.id))) {
             cx.send(Msg::Download(DownloadCmd::Delete(issue.id.clone())));
         }
         y += 52.0;
@@ -129,12 +130,10 @@ fn heading(ui: &Ui, cx: &mut Cx, y: f32, name: &str, pause_all: bool) -> f32 {
     let s = ui.max_rect();
     text(ui.painter(), pos2(s.left() + MARGIN, y), name, HEADING, TEXT, s.width() - 130.0, 1);
     if pause_all {
-        let r = Rect::from_min_size(pos2(s.right() - MARGIN - 80.0, y - 10.0), vec2(80.0, 44.0));
-        if tap(ui, cx, r, cx.page.with("pause-all")).0 {
+        let at = pos2(s.right() - MARGIN - link_width(ui, "Pause all") / 2.0, y + 12.0);
+        if link(ui, cx, at, "Pause all", Tone::Clear, cx.page.with("pause-all")) {
             cx.send(Msg::Download(DownloadCmd::PauseAll));
         }
-        cx.mark("Pause all", r);
-        centred(ui.painter(), r.center(), "Pause all", LABEL, ACCENT, 80.0);
     }
     y + 38.0
 }
@@ -185,8 +184,7 @@ fn job_row(ui: &Ui, cx: &mut Cx, s: &State, j: &Snapshot, y: f32) -> f32 {
     if done {
         text(ui.painter(), pos2(x, ty + 1.0), &status, CAPTION, ink, w, 2);
         cx.mark(&format!("play {}", j.title), art);
-        ui.painter().circle_filled(art.center(), 15.0, Color32::from_black_alpha(120));
-        icon(ui.painter(), art.center() + vec2(1.0, 0.0), ph::PLAY, 13.0, TEXT, true);
+        play_bead(ui, art.center(), 16.0, k, false);
         if let Some(p) = item.and_then(|i| i.progress()) {
             progress_bar(ui, Rect::from_min_max(art.left_bottom() + vec2(8.0, -9.0), art.right_bottom() + vec2(-8.0, -6.0)), p);
         }

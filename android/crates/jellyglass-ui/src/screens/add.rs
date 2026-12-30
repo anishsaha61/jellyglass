@@ -149,9 +149,9 @@ impl Add {
         y += 16.0;
         let r = Rect::from_min_size(pos2(left, y), vec2(w, 52.0));
         match s.requests.sent.state(&action.key(service)) {
-            Some(ActionState::Pending) => spinner(ui, r.center(), cx.time),
+            Some(ActionState::Pending) => waiting(ui, r, cx.time),
             _ => {
-                if button(ui, cx, r, &format!("Add to {}", service.label()), None, Look::Primary, Id::unique("add-go")) {
+                if button(ui, cx, r, &format!("Add to {}", service.label()), None, Tone::Accent, Id::unique("add-go")) {
                     cx.send(Msg::Arr(service, action));
                 }
             }

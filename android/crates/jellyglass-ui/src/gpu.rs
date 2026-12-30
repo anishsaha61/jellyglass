@@ -1,15 +1,23 @@
 //! Renders one egui frame with real glass.
 //!
-//! egui emits a flat list of primitives. Everything before the first glass panel is "the page": it is
-//! rendered to an offscreen texture, which is then blurred down. The page is copied to the screen and
-//! the rest of the list (glass panels, and the chrome drawn on them) goes on top, each panel sampling
-//! the page texture through a lens. One extra full-size pass plus three tiny ones, whatever the
-//! number of panels.
+//! egui emits a flat list of primitives. Two markers cut it into three levels:
+//!
+//! 1. the page: wallpaper, artwork, text. Rendered to an offscreen texture and blurred down.
+//! 2. controls in the page: buttons, switches, fields. Drawn onto the same texture; their glass reads
+//!    the smaller copies of level 1.
+//! 3. floating chrome: tab bar, header buttons, dialogs. Drawn on the screen over a copy of the page;
+//!    their glass reads the page with its controls, blurred again if there were any.
+//!
+//! So the cost is one or two chains of small blur passes, whatever the number of panels. No panel
+//! ever has a blur of its own.
 
 use bytemuck::{Pod, Zeroable};
-use egui::{epaint::Primitive, ClippedPrimitive, Color32, Rect, TexturesDelta};
+use egui::{epaint::{PaintCallback, Primitive}, vec2, ClippedPrimitive, Color32, Context, CornerRadius, Id, LayerId, Order, Painter, Rect, Stroke, StrokeKind, TexturesDelta};
 use egui_wgpu::{CallbackResources, CallbackTrait, Renderer, RendererOptions, ScreenDescriptor};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    Arc,
+};
 
 /// Look of one glass panel. Lengths in points.
 #[derive(Clone, Copy, Debug)]
@@ -23,15 +31,23 @@ pub struct Glass {
     pub rim: f32,
     pub shadow: f32,
     pub opacity: f32,
+    /// 0 to 1: a finger is on it.
+    pub press: f32,
+    /// 0 to 1: blur so wide that text behind the panel leaves no trace.
+    pub melt: f32,
 }
 
 impl Glass {
     /// Floating chrome: nearly clear, strong lens at the edge.
-    pub const CLEAR: Self = Self { radius: 999.0, bezel: 17.0, bend: 30.0, frost: 0.96, dim: 0.46, tint: Color32::from_rgba_premultiplied(4, 4, 7, 46), rim: 1.0, shadow: 0.42, opacity: 1.0 };
+    pub const CLEAR: Self = Self { radius: 999.0, bezel: 17.0, bend: 30.0, frost: 0.96, dim: 0.46, tint: Color32::from_rgba_premultiplied(4, 4, 7, 46), rim: 1.0, shadow: 0.42, opacity: 1.0, press: 0.0, melt: 0.0 };
+    /// The tab bar: posters and their titles scroll under its labels.
+    pub const BAR: Self = Self { melt: 0.8, dim: 0.56, tint: Color32::from_rgba_premultiplied(5, 5, 9, 76), ..Self::CLEAR };
+    /// Any button in the page: the clearest of all, with a bright rim.
+    pub const CONTROL: Self = Self { radius: 999.0, bezel: 11.0, bend: 22.0, frost: 0.92, dim: 0.40, tint: Color32::from_rgba_premultiplied(17, 17, 18, 18), rim: 0.95, shadow: 0.0, opacity: 1.0, press: 0.0, melt: 0.0 };
     /// A bead lying on another panel, e.g. the selected tab.
-    pub const BEAD: Self = Self { radius: 999.0, bezel: 12.0, bend: 20.0, frost: 0.96, dim: 0.46, tint: Color32::from_rgba_premultiplied(32, 32, 34, 34), rim: 0.9, shadow: 0.0, opacity: 1.0 };
+    pub const BEAD: Self = Self { radius: 999.0, bezel: 12.0, bend: 20.0, frost: 0.96, dim: 0.46, tint: Color32::from_rgba_premultiplied(32, 32, 34, 34), rim: 0.9, shadow: 0.0, opacity: 1.0, press: 0.0, melt: 0.0 };
     /// Menus and dialogs, which carry text and need more separation.
-    pub const SHEET: Self = Self { radius: 30.0, bezel: 20.0, bend: 34.0, frost: 1.0, dim: 0.55, tint: Color32::from_rgba_premultiplied(10, 10, 14, 120), rim: 0.9, shadow: 0.6, opacity: 1.0 };
+    pub const SHEET: Self = Self { radius: 30.0, bezel: 20.0, bend: 34.0, frost: 1.0, dim: 0.55, tint: Color32::from_rgba_premultiplied(10, 10, 14, 120), rim: 0.9, shadow: 0.6, opacity: 1.0, press: 0.0, melt: 0.0 };
 }
 
 static REDUCED: AtomicBool = AtomicBool::new(false);
@@ -41,11 +57,67 @@ pub fn set_reduced(on: bool) {
     REDUCED.store(on, Relaxed);
 }
 
-pub fn glass(painter: &egui::Painter, rect: Rect, mut style: Glass) {
-    if REDUCED.load(Relaxed) {
-        style = Glass { bend: 0.0, frost: 1.0, dim: 0.32, tint: Color32::from_rgba_premultiplied(26, 27, 34, 215), ..style };
+/// Where the controls of the page are painted: over all of the page, below everything that floats.
+pub fn controls_layer() -> LayerId {
+    LayerId::new(Order::Middle, Id::unique("controls"))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Level {
+    Controls,
+    Chrome,
+}
+
+fn mark(ctx: &Context, level: Level) {
+    let callback = PaintCallback { rect: ctx.content_rect(), callback: Arc::new(level) };
+    ctx.layer_painter(controls_layer()).add(egui::Shape::Callback(callback));
+}
+
+/// Call before anything is drawn on [`controls_layer`], and [`end_controls`] after the last.
+pub fn begin_controls(ctx: &Context) {
+    mark(ctx, Level::Controls);
+}
+
+pub fn end_controls(ctx: &Context) {
+    mark(ctx, Level::Chrome);
+}
+
+/// The one way to draw glass. Which level it belongs to follows from the painter's layer.
+pub fn glass(painter: &Painter, rect: Rect, mut style: Glass) {
+    // Callbacks do not take part in the painter's fading by themselves.
+    style.opacity *= painter.opacity();
+    let reach = if style.shadow > 0.0 { 24.0 } else { 0.0 };
+    if style.opacity <= 0.0 || !rect.is_positive() || !painter.ctx().content_rect().intersects(rect.expand(reach)) {
+        return;
     }
-    painter.add(egui_wgpu::Callback::new_paint_callback(rect, Panel { rect, style, slot: AtomicU32::new(u32::MAX) }));
+    let control = painter.layer_id() == controls_layer();
+    if !control && style.shadow <= 0.0 {
+        // Lies on another panel, which has already blurred what is behind.
+        style.melt = 0.92;
+    }
+    if REDUCED.load(Relaxed) {
+        let own = style.tint.a() as f32 / 255.0;
+        if control {
+            // Plain shapes: no second blur, no reads of the page.
+            let radius = CornerRadius::same(style.radius.min(rect.size().min_elem() / 2.0).min(255.0) as u8);
+            let base = Color32::from_rgba_premultiplied(44, 45, 52, 225).gamma_multiply(1.0 - own);
+            painter.rect_filled(rect, radius, base);
+            painter.rect_filled(rect, radius, style.tint);
+            painter.rect_filled(rect, radius, Color32::from_white_alpha((style.press * 40.0) as u8));
+            painter.rect_stroke(rect, radius, Stroke::new(0.7, Color32::from_white_alpha(46)), StrokeKind::Inside);
+            return;
+        }
+        let tint = if own > 0.6 { style.tint } else { Color32::from_rgba_premultiplied(26, 27, 34, 215) };
+        style = Glass { bend: 0.0, frost: 1.0, dim: 0.32, tint, ..style };
+    }
+    painter.add(egui_wgpu::Callback::new_paint_callback(rect, Panel { rect, style, control, slot: AtomicU32::new(u32::MAX) }));
+}
+
+/// Glass that shows a finger on it: `k` is the scale from `widgets::tap`.
+pub fn pressed(rect: Rect, k: f32, style: Glass) -> (Rect, Glass) {
+    let press = ((1.0 - k) / 0.035).clamp(0.0, 1.0);
+    // Swells by the same distance on every side, so wide buttons do not grow sideways.
+    (rect.expand2(vec2(1.0, 1.0) * press * 2.0), Glass { press, ..style })
 }
 
 #[repr(C)]
@@ -64,24 +136,31 @@ struct Uniform {
     rim: f32,
     shadow: f32,
     opacity: f32,
-    pad: f32,
+    press: f32,
+    melt: f32,
+    pad: [f32; 3],
 }
 
-const MAX_PANELS: u32 = 48;
+const MAX_PANELS: u32 = 128;
 const STRIDE: u64 = 256; // the largest min_uniform_buffer_offset_alignment any device may ask for
 
 /// Lives in egui-wgpu's callback resources, where the panels find it.
 struct GlassResources {
-    pipeline: wgpu::RenderPipeline,
+    chrome: wgpu::RenderPipeline,
+    control: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
+    /// Read by chrome: the page, its smooth blur, its widest blur.
     page_group: Option<wgpu::BindGroup>,
+    /// Read by controls, which are drawn onto the page itself: the half-size copy and blurs.
+    control_group: Option<wgpu::BindGroup>,
     used: u32,
 }
 
 struct Panel {
     rect: Rect,
     style: Glass,
+    control: bool,
     slot: AtomicU32,
 }
 
@@ -107,7 +186,9 @@ impl CallbackTrait for Panel {
                 rim: s.rim,
                 shadow: s.shadow,
                 opacity: s.opacity,
-                pad: 0.0,
+                press: s.press,
+                melt: s.melt,
+                pad: [0.0; 3],
             };
             queue.write_buffer(&r.uniforms, r.used as u64 * STRIDE, bytemuck::bytes_of(&u));
             self.slot.store(r.used, Relaxed);
@@ -119,13 +200,14 @@ impl CallbackTrait for Panel {
     fn paint(&self, info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, res: &CallbackResources) {
         let slot = self.slot.load(Relaxed);
         let Some(r) = res.get::<GlassResources>() else { return };
-        let (Some(page), true) = (&r.page_group, slot < MAX_PANELS) else { return };
+        let (group, pipeline) = if self.control { (&r.control_group, &r.control) } else { (&r.page_group, &r.chrome) };
+        let (Some(group), true) = (group, slot < MAX_PANELS) else { return };
         let [w, h] = info.screen_size_px;
         pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, w, h); // the shadow reaches outside the panel
-        pass.set_pipeline(&r.pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &r.uniform_group, &[slot * STRIDE as u32]);
-        pass.set_bind_group(1, page, &[]);
+        pass.set_bind_group(1, group, &[]);
         pass.draw(0..4, 0..1);
     }
 }
@@ -212,7 +294,8 @@ impl Gpu {
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let copy = pipeline(blur_src, "copy", &[Some(&blur_layout)], triangles, None);
         let down = pipeline(blur_src, "down", &[Some(&blur_layout)], triangles, None);
-        let panels = pipeline(include_str!("glass.wgsl"), "fs", &[Some(&uniform_layout), Some(&page_layout)], wgpu::PrimitiveTopology::TriangleStrip, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let panels = |fragment| pipeline(include_str!("glass.wgsl"), fragment, &[Some(&uniform_layout), Some(&page_layout)], wgpu::PrimitiveTopology::TriangleStrip, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let (chrome, control) = (panels("fs"), panels("fs_control"));
 
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("glass"), size: STRIDE * MAX_PANELS as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let uniform_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -220,7 +303,7 @@ impl Gpu {
             layout: &uniform_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &uniforms, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<Uniform>() as u64) }) }],
         });
-        renderer.callback_resources.insert(GlassResources { pipeline: panels, uniforms, uniform_group, page_group: None, used: 0 });
+        renderer.callback_resources.insert(GlassResources { chrome, control, uniforms, uniform_group, page_group: None, control_group: None, used: 0 });
         Self { device, queue, format, renderer, sampler, blur_layout, page_layout, copy, down, targets: None }
     }
 
@@ -249,6 +332,7 @@ impl Gpu {
         };
         let views = [1, 2, 4, 8, 16, 32].map(texture);
         let page_group = group(&self.page_layout, &[&views[0], &views[4], &views[5]]);
+        let control_group = group(&self.page_layout, &[&views[1], &views[3], &views[5]]);
         let page_src = group(&self.blur_layout, &[&views[0]]);
         let sources: Vec<_> = views[..5].iter().map(|v| group(&self.blur_layout, &[v])).collect();
         let mut views = views.into_iter();
@@ -256,11 +340,13 @@ impl Gpu {
         self.targets = Some(Targets { size, page, page_src, chain: views.zip(sources).collect() });
         if let Some(r) = self.renderer.callback_resources.get_mut::<GlassResources>() {
             r.page_group = Some(page_group);
+            r.control_group = Some(control_group);
         }
     }
 
     /// Draw one frame into `target`. Returns once the commands are submitted.
     pub fn render(&mut self, target: &wgpu::TextureView, size: [u32; 2], pixels_per_point: f32, mut jobs: Vec<ClippedPrimitive>, mut textures: TexturesDelta) {
+        let (controls, chrome) = cut(&mut jobs);
         self.resize(size);
         let screen = ScreenDescriptor { size_in_pixels: size, pixels_per_point };
         for (id, deltas) in &textures.set {
@@ -274,24 +360,41 @@ impl Gpu {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let extra = self.renderer.update_buffers(&self.device, &self.queue, &mut encoder, &jobs, &screen);
 
-        let first_glass = jobs.iter().position(|j| matches!(j.primitive, Primitive::Callback(_)));
-        if let (Some(split), Some(t)) = (first_glass, &self.targets) {
-            // The renderer walks its vertex buffers in step with the job list, so jobs can't be left
-            // out; an empty clip rect makes it skip them correctly.
-            let clips: Vec<Rect> = jobs.iter().map(|j| j.clip_rect).collect();
-            jobs[split..].iter_mut().for_each(|j| j.clip_rect = Rect::ZERO);
-            self.renderer.render(&mut begin(&mut encoder, &t.page), &jobs, &screen);
-            for (view, source) in &t.chain {
-                quad(&mut begin(&mut encoder, view), &self.down, source);
-            }
+        // The renderer walks its vertex buffers in step with the job list, so jobs can't be left out;
+        // an empty clip rect makes it skip them correctly.
+        let clips: Vec<Rect> = jobs.iter().map(|j| j.clip_rect).collect();
+        let only = |jobs: &mut [ClippedPrimitive], range: std::ops::Range<usize>| {
             for (i, j) in jobs.iter_mut().enumerate() {
-                j.clip_rect = if i < split { Rect::ZERO } else { clips[i] };
+                j.clip_rect = if range.contains(&i) { clips[i] } else { Rect::ZERO };
             }
-            let mut pass = begin(&mut encoder, target);
-            quad(&mut pass, &self.copy, &t.page_src);
-            self.renderer.render(&mut pass, &jobs, &screen);
-        } else {
-            self.renderer.render(&mut begin(&mut encoder, target), &jobs, &screen);
+        };
+        let has_glass = |range: std::ops::Range<usize>| jobs[range].iter().any(|j| matches!(j.primitive, Primitive::Callback(_)));
+        let (in_page, floating) = (has_glass(controls..chrome), has_glass(chrome..jobs.len()));
+        match &self.targets {
+            Some(t) if in_page || floating => {
+                // Without glass among them the controls are part of the page.
+                let page_end = if in_page { controls } else { chrome };
+                let blur = |encoder: &mut wgpu::CommandEncoder| {
+                    for (view, source) in &t.chain {
+                        quad(&mut begin(encoder, view, CLEAR), &self.down, source);
+                    }
+                };
+                only(&mut jobs, 0..page_end);
+                self.renderer.render(&mut begin(&mut encoder, &t.page, CLEAR), &jobs, &screen);
+                blur(&mut encoder);
+                let mut rest = page_end;
+                if in_page && floating {
+                    only(&mut jobs, controls..chrome);
+                    self.renderer.render(&mut begin(&mut encoder, &t.page, wgpu::LoadOp::Load), &jobs, &screen);
+                    blur(&mut encoder);
+                    rest = chrome;
+                }
+                only(&mut jobs, rest..clips.len());
+                let mut pass = begin(&mut encoder, target, CLEAR);
+                quad(&mut pass, &self.copy, &t.page_src);
+                self.renderer.render(&mut pass, &jobs, &screen);
+            }
+            _ => self.renderer.render(&mut begin(&mut encoder, target, CLEAR), &jobs, &screen),
         }
         self.queue.submit(extra.into_iter().chain([encoder.finish()]));
         for id in &textures.free {
@@ -301,11 +404,25 @@ impl Gpu {
     }
 }
 
-fn begin(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> wgpu::RenderPass<'static> {
+/// Take the markers out of the list. Returns where the controls and where the chrome begin.
+fn cut(jobs: &mut Vec<ClippedPrimitive>) -> (usize, usize) {
+    let mut take = |level: Level| {
+        let at = jobs.iter().position(|j| matches!(&j.primitive, Primitive::Callback(c) if c.callback.downcast_ref() == Some(&level)));
+        at.inspect(|i| drop(jobs.remove(*i)))
+    };
+    let controls = take(Level::Controls);
+    let chrome = take(Level::Chrome);
+    let end = jobs.len();
+    (controls.unwrap_or(end), chrome.unwrap_or(end))
+}
+
+const CLEAR: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+
+fn begin(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'static> {
     encoder
         .begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,

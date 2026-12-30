@@ -22,7 +22,7 @@ pub(crate) fn search_field(ctx: &Context, cx: &mut Cx, text: &mut String, hint: 
     let id = Id::unique(("search-field", hint));
     let mut changed = false;
     chrome::float(ctx, "search", rect, Order::Foreground, |ui| {
-        glass(ui.painter(), rect, Glass { bezel: 14.0, bend: 24.0, frost: 0.85, ..Glass::CLEAR });
+        glass(ui.painter(), rect, Glass { bezel: 14.0, bend: 24.0, melt: 0.6, ..Glass::CLEAR });
         icon(ui.painter(), pos2(rect.left() + 26.0, rect.center().y), ph::MAGNIFYING_GLASS, 19.0, TEXT_2, false);
         let field = Rect::from_min_max(pos2(rect.left() + 46.0, rect.top()), pos2(rect.right() - 46.0, rect.bottom()));
         let edit = TextEdit::singleline(text).id(id).font(font(T(16.0, 22.0, Weight::Regular))).frame(egui::Frame::NONE).hint_text(hint).align(egui::Align2::LEFT_CENTER);
@@ -33,14 +33,12 @@ pub(crate) fn search_field(ctx: &Context, cx: &mut Cx, text: &mut String, hint: 
         }
         if !text.is_empty() {
             let c = pos2(rect.right() - 25.0, rect.center().y);
-            let r = Rect::from_center_size(c, vec2(44.0, 44.0));
-            if tap(ui, cx, r, id.with("clear")).0 {
+            if clear_bead(ui, cx, c, id.with("clear")) {
                 text.clear();
                 changed = true;
                 ui.memory_mut(|m| m.request_focus(id));
             }
-            cx.mark("clear", r);
-            icon(ui.painter(), c, ph::X_CIRCLE, 20.0, TEXT_2, true);
+            cx.mark("clear", Rect::from_center_size(c, vec2(44.0, 44.0)));
         }
     });
     changed
