@@ -25,8 +25,8 @@ back() { adb shell input keyevent KEYCODE_BACK; sleep 1; }
 
 # With debug.jellyglass.trace the app logs "UI <serial> <x> <y> <name>" for all that can be tapped,
 # then "UI <serial> end". Prints "x y name" of the newest complete list.
-screen() { adb logcat -d -s Jellyglass:I | sed -n 's/.*: UI //p' | tr -d '\r' | awk '$2=="end"{if($1==n)out=buf;buf="";n="";next} {if($1!=n){n=$1;buf=""} s=$0;sub(/^[^ ]+ /,"",s);buf=buf s "\n"} END{printf "%s",out}'; }
-place() { screen | awk -v want="$1" '{n=$0;sub(/^[^ ]+ [^ ]+ /,"",n);if(n==want){print $1,$2;exit}}'; }
+screen() { adb logcat -d -s "${1:-Jellyglass:I}" | sed -n 's/.*: UI //p' | tr -d '\r' | awk '$2=="end"{if($1==n)out=buf;buf="";n="";next} {if($1!=n){n=$1;buf=""} s=$0;sub(/^[^ ]+ /,"",s);buf=buf s "\n"} END{printf "%s",out}'; }
+place() { screen "${2:-}" | awk -v want="$1" '{n=$0;sub(/^[^ ]+ [^ ]+ /,"",n);if(n==want){print $1,$2;exit}}'; }
 showing() { screen | cut -d' ' -f3- | grep -qF -- "$1"; }
 await_ui() { for _ in $(seq "${2:-30}"); do showing "$1" && { echo "ok: on screen: $1"; return; }; sleep 1; done; screen; fail "not on screen: $1"; }
 # Tap something by name, scrolling to it if needed.
@@ -42,6 +42,15 @@ press() {
     adb shell input tap "$x" "$y"; echo "tap: $1"; sleep 1; return
   done
   screen; fail "cannot tap: $1"
+}
+# The player's controls are Android views, which log the same under a tag of their own.
+player_press() {
+  local x y
+  for _ in $(seq 15); do
+    read -r x y < <(place "$1" JellyglassPlayer:D) || { sleep 1; continue; }
+    adb shell input tap "$x" "$y"; echo "player: $1"; sleep 3; return
+  done
+  screen JellyglassPlayer:D; fail "not in the player: $1"
 }
 # Type into a field: wait for the keyboard first, or the slow emulator loses the beginning.
 fill() { press "$1"; sleep 3; adb shell input text "$2"; sleep 1; enter; sleep 1; }
@@ -64,6 +73,7 @@ echo; : > "$REQ"
 adb install -r "$APK"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell setprop debug.jellyglass.trace 1
+adb shell setprop log.tag.JellyglassPlayer DEBUG
 adb logcat -G 16M
 # The slow emulator's launcher likes to stop responding; its dialog would take our taps. ANRs of the
 # app itself are looked for in the log at the end.
@@ -160,7 +170,7 @@ adb shell cmd statusbar collapse; sleep 2
 adb shell dumpsys notification --noredact | grep -q "android.title=String (Test Film 2)" || fail "no notification"
 press "Pause Test Film 2"; await_ui "Continue Test Film 2"
 until_ok "no service while paused" not serving
-sleep 2; press "Downloads"; await_ui "Continue Test Film 2"; shot 14-paused
+sleep 2; press "Downloads"; await_ui "Continue Test Film 2"; sleep 2; shot 14-paused
 : > "$REQ"; press "Continue Test Film 2"
 until_ok "continues where it was" resumed
 until_ok "service again" serving
@@ -182,13 +192,16 @@ adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 2
 DB="/data/data/$PKG/files/jellyglass.db"
 state() { adb shell "sqlite3 $DB 'select local, audio_index, subtitle_index from playback_session'" | tr -d '\r'; }
 [ "$(state)" = "1|2|3" ] || fail "expected the local file with Hindi audio and the embedded subtitle, got $(state)"
-# The player's own controls are Android views, which uiautomator cannot list while a video is open.
-# Places are for this emulator's screen, 2400 x 1080: the subtitle button, then the last entry of its menu.
-for y in 870 820 920 770; do
-  adb shell input tap 2196 1003; sleep 3; shot 18-subtitle-menu
-  adb shell input tap 2100 $y; sleep 3
-  [ "$(state)" = "1|2|4" ] && { echo "ok: chose the separate subtitle"; break; }
-done
+shot 17-player-controls
+player_press "Subtitles"; shot 18-subtitle-menu
+player_press "Subtitles 4"; [ "$(state)" = "1|2|4" ] || fail "expected the separate subtitle, got $(state)"
+player_press "Audio"; shot 18-audio-menu
+player_press "Audio 1"; [ "$(state)" = "1|1|4" ] || fail "expected English audio, got $(state)"
+player_press "Audio"; player_press "Audio 2"
+player_press "Speed"; shot 18-speed-menu; back # closes the menu, not the player
+at() { adb shell "sqlite3 $DB 'select position_ms from playback_session'" | tr -d '\r'; }
+BEFORE=$(at); player_press "Forward 10 seconds"
+[ $(($(at) - BEFORE)) -ge 9000 ] || fail "did not seek forward: $BEFORE to $(at)"
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14
 [ "$(state)" = "1|2|4" ] || fail "expected the separate subtitle, got $(state)"
 shot 19-offline-subtitle

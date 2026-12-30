@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Jellyglass</string>
-    <string name="back">\u2039 Back</string>
+    <string name="back">Back</string>
     <string name="audio">Audio</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="speed">Speed</string>
+    <string name="normal">Normal</string>
+    <string name="off">Off</string>
+    <string name="play">Play</string>
+    <string name="rewind">Back 10 seconds</string>
+    <string name="forward">Forward 10 seconds</string>
+    <string name="position">Position</string>
     <string name="downloads">Downloads</string>
     <string name="pause">Pause</string>
     <string name="downloads_stopped">Downloads stopped</string>

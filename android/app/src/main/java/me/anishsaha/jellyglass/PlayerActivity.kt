@@ -1,22 +1,18 @@
 package me.anishsaha.jellyglass
 
-import android.app.AlertDialog
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
+import android.view.SurfaceView
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.annotation.OptIn
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -33,6 +29,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,7 +45,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var view: PlayerView
     private lateinit var player: ExoPlayer
-    private lateinit var audioButton: TextView
+    private lateinit var controls: PlayerControls
     private lateinit var request: JSONObject
     var id = ""
         private set
@@ -71,6 +68,9 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         id = intent.getStringExtra(ID).orEmpty()
         restoredPosition = savedInstanceState?.getLong(POSITION, -1L) ?: -1L
         Bridge.player = WeakReference(this)
+        onBackPressedDispatcher.addCallback(this) {
+            if (::controls.isInitialized && controls.menuOpen) controls.closeMenu() else finish()
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -114,60 +114,27 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     private fun buildViews() {
         view = PlayerView(this)
+        view.useController = false // ours is PlayerControls
         view.player = player
         view.setBackgroundColor(Color.BLACK)
-        view.setShowSubtitleButton(true)
-        view.setShowNextButton(false)
-        view.setShowPreviousButton(false)
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-        view.controllerShowTimeoutMs = 3500
-
-        val dp = resources.displayMetrics.density
-        fun label(size: Float, color: Int) = TextView(this).apply {
-            textSize = size
-            setTextColor(color)
-            maxLines = 1
-        }
-        val back = label(17f, Color.WHITE).apply {
-            text = getString(R.string.back)
-            setPadding((8 * dp).toInt(), (14 * dp).toInt(), (20 * dp).toInt(), (14 * dp).toInt())
-            setOnClickListener { finish() }
-        }
-        val titles = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(label(17f, Color.WHITE).apply { text = request.getString("title") })
-            val sub = request.getString("subtitle")
-            if (sub.isNotEmpty()) addView(label(13f, 0xCCFFFFFF.toInt()).apply { text = sub })
-        }
-        // A converted stream has one audio track, so ExoPlayer's own menu cannot offer the others.
-        audioButton = label(15f, Color.WHITE).apply {
-            text = getString(R.string.audio)
-            setPadding((20 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt())
-            setOnClickListener { chooseAudio() }
-        }
-        val bar = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(back)
-            addView(titles, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(audioButton)
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(bar) { v, all ->
-            val cut = all.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val side = (16 * dp).toInt()
-            v.setPadding(side + cut.left, (8 * dp).toInt(), side + cut.right, 0)
-            all
-        }
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { bar.visibility = it })
         val root = FrameLayout(this)
         root.addView(view)
-        root.addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        val video = view.videoSurfaceView as? SurfaceView
+        val backdrop = if (video == null || request.optBoolean("lessGlass")) null else Backdrop(root, video) { player.isPlaying }
+        controls = PlayerControls(this, player, backdrop, request.getString("title"), request.getString("subtitle"), ::audioChoices, ::subtitleChoices) { shown ->
+            // Subtitles make room for the bar.
+            view.subtitleView?.animate()?.translationY(if (shown) -72 * resources.displayMetrics.density else 0f)?.setDuration(160)
+        }
+        root.addView(controls)
         setContentView(root)
+        view.setOnClickListener { controls.show() }
+        controls.show()
     }
 
     private fun load(positionMs: Long) {
         tracksApplied = false
         val converted = request.getBoolean("transcoding")
-        audioButton.visibility = if (converted && request.getJSONArray("audio").length() > 1) View.VISIBLE else View.GONE
 
         val subtitles = request.getJSONArray("externalSubtitles").objects().map {
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(it.getString("url")))
@@ -198,21 +165,21 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     // ---- tracks. Jellyfin numbers streams within the file, ExoPlayer groups them by type.
 
-    private class Choice(val group: Tracks.Group, val track: Int, val jellyfinIndex: Int)
+    private class Stream(val group: Tracks.Group, val track: Int, val jellyfinIndex: Int)
 
-    private fun choices(tracks: Tracks, type: Int): List<Choice> {
+    private fun streams(tracks: Tracks, type: Int): List<Stream> {
         val all = tracks.groups.filter { it.type == type }.flatMap { g -> (0 until g.length).map { g to it } }
         val embedded = request.getJSONArray(if (type == C.TRACK_TYPE_AUDIO) "audio" else "embeddedSubtitles").objects().map { it.getInt("index") }
         var next = 0
         return all.map { (group, track) ->
             val external = group.getTrackFormat(track).id?.substringAfter(EXTERNAL, "")?.toIntOrNull()
-            Choice(group, track, external ?: embedded.getOrElse(next++) { -1 })
+            Stream(group, track, external ?: embedded.getOrElse(next++) { -1 })
         }
     }
 
     private fun selected(type: Int): Int {
         if (request.getBoolean("transcoding") && type == C.TRACK_TYPE_AUDIO) return request.number("audioIndex")
-        return choices(player.currentTracks, type).firstOrNull { it.group.isTrackSelected(it.track) }?.jellyfinIndex ?: -1
+        return streams(player.currentTracks, type).firstOrNull { it.group.isTrackSelected(it.track) }?.jellyfinIndex ?: -1
     }
 
     override fun onTracksChanged(tracks: Tracks) {
@@ -222,9 +189,9 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             val lacks = { type: Int -> tracks.containsType(type) && !tracks.isTypeSupported(type) }
             if (lacks(C.TRACK_TYPE_VIDEO) || lacks(C.TRACK_TYPE_AUDIO)) return end(FAILED_DECODER)
             val wanted = request.number("audioIndex")
-            val audio = choices(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.jellyfinIndex == wanted }
+            val audio = streams(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.jellyfinIndex == wanted }
             if (audio != null && !audio.group.isTrackSupported(audio.track)) return end(FAILED_DECODER)
-            val text = choices(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.jellyfinIndex == request.number("subtitleIndex") }
+            val text = streams(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.jellyfinIndex == request.number("subtitleIndex") }
             val change = player.trackSelectionParameters.buildUpon()
             if (audio != null && !request.getBoolean("transcoding")) {
                 change.setOverrideForType(TrackSelectionOverride(audio.group.mediaTrackGroup, audio.track))
@@ -238,21 +205,45 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (started) report(PROGRESS)
     }
 
-    private fun chooseAudio() {
-        val tracks = request.getJSONArray("audio").objects()
-        val current = tracks.indexOfFirst { it.getInt("index") == request.number("audioIndex") }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.audio)
-            .setSingleChoiceItems(tracks.map { it.getString("label") }.toTypedArray(), current) { dialog, i ->
-                dialog.dismiss()
-                if (i != current) end(SWITCH_TRACK, audio = tracks[i].getInt("index"))
+    /** Jellyfin's names where it knows the stream, else what the file says. */
+    private fun name(s: Stream, vararg lists: String): String =
+        lists.flatMap { request.getJSONArray(it).objects() }.firstOrNull { it.getInt("index") == s.jellyfinIndex }?.optString("label")?.takeIf { it.isNotEmpty() }
+            ?: DefaultTrackNameProvider(resources).getTrackName(s.group.getTrackFormat(s.track))
+
+    private fun audioChoices(): List<Choice> {
+        val current = selected(C.TRACK_TYPE_AUDIO)
+        if (request.getBoolean("transcoding")) {
+            // A converted stream has one audio track; the others need a new stream.
+            return request.getJSONArray("audio").objects().map {
+                val index = it.getInt("index")
+                Choice(it.getString("label"), index, index == current) { if (index != current) end(SWITCH_TRACK, audio = index) }
             }
-            .show()
+        }
+        return playable(C.TRACK_TYPE_AUDIO).map { s -> Choice(name(s, "audio"), s.jellyfinIndex, s.group.isTrackSelected(s.track)) { select(C.TRACK_TYPE_AUDIO, s) } }
     }
 
-    /** Play and pause keys of keyboards and headsets, whichever view has the focus. */
+    private fun subtitleChoices(): List<Choice> {
+        val all = playable(C.TRACK_TYPE_TEXT)
+        val off = Choice(getString(R.string.off), -1, all.none { it.group.isTrackSelected(it.track) }) { select(C.TRACK_TYPE_TEXT, null) }
+        return listOf(off) + all.map { s ->
+            Choice(name(s, "embeddedSubtitles", "externalSubtitles"), s.jellyfinIndex, s.group.isTrackSelected(s.track)) { select(C.TRACK_TYPE_TEXT, s) }
+        }
+    }
+
+    private fun playable(type: Int) = streams(player.currentTracks, type).filter { it.group.isTrackSupported(it.track) }
+
+    private fun select(type: Int, s: Stream?) {
+        val change = player.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, s == null)
+        if (s != null) change.setOverrideForType(TrackSelectionOverride(s.group.mediaTrackGroup, s.track))
+        player.trackSelectionParameters = change.build()
+    }
+
+    /** Keys that no button took: media keys of keyboards and headsets, and the first arrow key. */
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean =
-        (::view.isInitialized && view.dispatchMediaKeyEvent(event)) || super.onKeyDown(code, event)
+        (::controls.isInitialized && controls.key(code, event.repeatCount > 0)) || super.onKeyDown(code, event)
+
+    override fun onKeyUp(code: Int, event: KeyEvent): Boolean =
+        (::controls.isInitialized && code in PlayerControls.MEDIA_KEYS) || super.onKeyUp(code, event)
 
     override fun onPlayerError(error: PlaybackException) {
         Log.w("Jellyglass", "player: ${error.errorCodeName}")
@@ -319,6 +310,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (::player.isInitialized) {
             // Otherwise Android only took the window away and will ask for it again.
             if (isFinishing) end(STOPPED)
+            controls.release()
             player.release()
         }
         super.onDestroy()

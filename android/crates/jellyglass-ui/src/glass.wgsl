@@ -107,7 +107,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let blurred = mix(soften(at), wide_at(at), g.melt);
     // Only a thin band at the rim stays sharp, which is what makes it read as a lens. Anywhere
     // further in, text from the page would collide with the labels on the glass.
-    let clear = 0.75 * pow(edge, 7.0) * (1.0 - step(1.0, g.frost)) * (1.0 - 0.6 * g.melt);
+    let clear = 0.75 * pow(edge, 7.0) * (1.0 - step(1.0, g.frost)) * (1.0 - g.melt);
     let c = finish(mix(vec3f(r, gb, b), blurred, g.frost * (1.0 - clear)), pos.xy / g.screen, n, d, edge);
 
     let a = cover * g.opacity;

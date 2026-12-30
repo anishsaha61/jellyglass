@@ -262,11 +262,16 @@ pick the wrong winner; accepted.
 - Memory LRU of GPU textures (limit by bytes, about 96 MB) -> disk cache -> server. Fixed widths (`bucket_width`).
 - Deduplicate requests in flight; cancel queued ones for off-screen cells; decode off the UI thread; limit uploads per frame.
 - Radarr/Sonarr posters go through the same pipeline via a source enum, with `X-Api-Key` as a header.
-- Clear iOS 26 style: glass only on floating chrome (tab bar, header buttons, sheets, player controls). Pass 1 draws content
-  to a texture; pass 2 draws the glass, sampling a downscaled blur with edge refraction and a thin rim.
-- Budget: at most 3 glass surfaces, one shared blur, reused when nothing behind it changed. Below 55 fps or in battery
-  saver: tinted translucent panel. Glass must never block a feature milestone.
-- `PlayerActivity` is Android views, so its controls are plain translucent, not refracting.
+- Clear iOS 26 style on every control and all floating chrome; posters, artwork and text are not glass, and cards that hold
+  text are flat panes with a rim. Three levels (`gpu.rs`): the page; its controls, which refract the page; floating chrome,
+  which refracts both.
+- One blur per level, shared by all of its panels. A screen without controls in the page skips the middle level. Controls use
+  a cheaper shader without colour fringes or shadow. "Less glass" draws controls as flat shapes.
+- All controls go through `widgets::control` (tints: `Tone`) and `gpu::glass`. Draw them with the painter from `widgets::over`,
+  or they end up under their own glass.
+- `PlayerActivity` is Android views, and the video has a surface that views cannot read. While controls are visible,
+  `Backdrop` copies a thumbnail of it up to 12 times per second (`PixelCopy`), blurs it once, and `GlassDrawable` bends it at
+  the edge. An approximation of the lens, not the same shader. If the copy fails: a dark translucent slab.
 
 ## 10. Offline first
 

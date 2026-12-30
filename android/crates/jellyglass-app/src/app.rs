@@ -144,10 +144,12 @@ impl App {
         f(&lock(&self.state))
     }
 
-    /// JSON for the player: core's `PlayRequest` plus `v` and `sessionId`. Contains the access
+    /// JSON for the player: core's `PlayRequest` plus `v`, `sessionId` and `lessGlass`. Contains the access
     /// token: hand it over through JNI only. `None`: unknown (anymore), send `Msg::PlayerRestored`.
     pub fn play_request(&self, session_id: &str) -> Option<String> {
-        self.runner.play_request(session_id)
+        let mut request: serde_json::Value = serde_json::from_str(&self.runner.play_request(session_id)?).ok()?;
+        request["lessGlass"] = self.read(|s| s.settings.reduce_glass).into();
+        Some(request.to_string())
     }
 
     /// For the image pipeline. `None` when signed out.
