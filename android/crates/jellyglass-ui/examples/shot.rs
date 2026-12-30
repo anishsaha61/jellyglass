@@ -165,7 +165,6 @@ impl Phone {
         }
     }
 
-    #[allow(dead_code)]
     fn send(&mut self, m: Msg) {
         self.ui.app().send(m);
         self.settle(0.3);
@@ -389,6 +388,15 @@ fn requests(p: &mut Phone) {
     p.press("section Calendar");
     p.until("calendar", |s| s.requests.sonarr.calendar.value.is_some());
     p.shot("47-calendar");
+    p.press("Search");
+    p.settle(0.4);
+    p.press("Glass Horizon");
+    p.until("managed", |s| s.requests.managed.values().any(|m| m.value.is_some()));
+    p.press("Find releases");
+    p.ui.back();
+    p.settle(0.5);
+    p.shot("48-managed");
+    p.ui.back();
 }
 
 fn downloads(p: &mut Phone) {
@@ -429,4 +437,10 @@ fn downloads(p: &mut Phone) {
     p.scroll(380.0);
     p.scroll(380.0);
     p.shot("27-downloads-end");
+    p.send(Msg::SignOut { delete_downloads: false });
+    p.shot("28-signed-out");
+    p.press("Watch downloads");
+    p.shot("29-downloads-signed-out");
+    p.press("play The Quiet Orbit");
+    p.settle(0.5);
 }

@@ -251,7 +251,7 @@ if [ "$SDK" -ge 35 ]; then
   echo "== Android's time limit"
   adb shell device_config put activity_manager data_sync_fgs_timeout_duration 15000
   touch "$SRV/slow"
-  press "Home"; press "Test Film 3"; press "download Test Film 3"
+  press "Home"; press "Home"; press "Test Film 3"; press "download Test Film 3"
   until_ok "service" serving
   until_ok "stopped by the limit" not serving
   sleep 12; alive "time limit" # Android would crash an app that did not stop in time
