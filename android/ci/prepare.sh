@@ -15,4 +15,10 @@ done > s.srt
 ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=24:d=180 -f lavfi -i sine=440:d=180 -f lavfi -i sine=880:d=180 -i s.srt \
   -map 0:v -map 1:a -map 2:a -map 3:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 48 -c:a aac -ac 2 -c:s srt \
   -metadata:s:a:0 language=eng -metadata:s:a:1 language=hin -metadata:s:s:0 language=eng video.mkv
+# Thumbnails for scrubbing: one sheet of 10 x 10, every ten seconds.
+ffmpeg -v error -y -i video.mkv -vf fps=1/10,scale=320:180,tile=10x10 -frames:v 1 -q:v 4 sheet.jpg
+# What the server would send after converting the sound. Like Jellyfin's, its addresses hold the token.
+mkdir -p hls
+ffmpeg -v error -y -i video.mkv -map 0:v -map 0:a:0 -c copy -t 60 -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_type fmp4 hls/main.m3u8
+printf '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS="avc1.42c01e,mp4a.40.2",RESOLUTION=640x360,FRAME-RATE=24\nmain.m3u8?ApiKey=ci-token\n' > hls/master.m3u8
 convert -size 400x600 gradient:'#ff5a3c-#24106e' -fill '#ffd36b' -draw 'circle 280,180 280,90' poster.jpg

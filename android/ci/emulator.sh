@@ -60,6 +60,14 @@ player_press() {
   done
   screen JellyglassPlayer:D; fail "not in the player: $1"
 }
+# What the player has logged since the last `fresh_log`: hints, stats, subtitles.
+player_log() { adb logcat -d -s JellyglassPlayer:D | tr -d '\r' | sed -n 's/.*JellyglassPlayer: //p'; }
+said() { player_log | grep -qE -- "$1"; }
+await_said() { for _ in $(seq "${3:-20}"); do said "$2" && { echo "ok: $1"; return; }; sleep 1; done; player_log | grep -v ^UI | tail -40; fail "the player did not say: $1"; }
+key() { adb shell input keyevent "KEYCODE_$1"; }
+# How late subtitles come, in ms, on average: line n of the file is due at (n - 1) * 3 s.
+lag() { player_log | awk '/^CUE .* from the file/{n=$4; s+=$2-(n-1)*3000; c++} END{print c ? int(s/c) : "none"}'; }
+within() { [ "$2" != none ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && echo "ok: $1 ($2)" || fail "$1: $2 is not in $3..$4"; }
 # Type into a field: wait for the keyboard first, or the slow emulator loses the beginning.
 fill() { press "$1"; sleep 3; adb shell input text "$2"; sleep 1; enter; sleep 1; }
 down() { touch "$SRV/down"; }
@@ -178,6 +186,79 @@ up; press "Offline"
 await "the position is sent with its date" '.path=="/UserItems/m1/UserData" and .body.PlaybackPositionTicks>650000000 and (.body.LastPlayedDate|length)>10'
 sleep 2; showing "Offline" && fail "still says offline"
 
+echo "== player: what it knows about the film"
+: > "$REQ"; press "Home"; press "Home"; press "Test Film 5"; press "Play"
+await "playing" '.path=="/Sessions/Playing"'; await "asked for segments" '.path=="/MediaSegments/m5" and .auth'
+sleep 5; key MEDIA_PAUSE; sleep 2; shot 40-player-tools
+player_press "Skip"; await "the intro is skipped" '.path=="/Sessions/Playing/Progress" and .body.PositionTicks>=250000000'
+player_press "Sleep timer"; shot 41-sleep-menu; player_press "Sleep timer 5"; SLEEP=$SECONDS
+fresh_log; player_press "Stats for nerds"; key MEDIA_PLAY; sleep 9; shot 42-stats
+await_said "direct play" "^STATS Play: Direct play"
+await_said "the file" "^STATS File: MKV"
+await_said "the picture at the decoder" "^STATS Video: avc1.*640.360"
+await_said "a decoder and its kind" "^STATS : (c2|OMX)[^ ]+ (hardware|software)"
+await_said "frames" "^STATS Frames: [0-9.]+ fps, [1-9][0-9]* shown, [0-9]+ dropped"
+await_said "buffer" "^STATS Buffer: [1-9]"
+key MEDIA_PAUSE; sleep 2; shot 43-stats-and-buttons
+
+echo "== player: single frames"
+fresh_log; player_press "One frame on"; player_press "One frame on"; player_press "One frame back"; shot 44-frame
+FRAMES=$(player_log | sed -nE 's/^HINT ([0-9]+):([0-9]+)\.([0-9]+)$/\1 \2 \3/p' | awk '{print ($1*60+$2)*1000+$3}' | tr '\n' ' '); echo "frames: $FRAMES"
+read -r F1 F2 F3 <<< "$FRAMES"
+within "one frame on is 1/24 s" $((F2 - F1)) 41 43; within "and back is the same frame" $((F3 - F1)) -1 1
+
+echo "== player: subtitles"
+fresh_log; key MEDIA_PLAY; sleep 12; BEFORE=$(lag); key MEDIA_PAUSE; sleep 2
+within "subtitles in time" "$BEFORE" -50 400
+player_press "Subtitles"
+steps() { local x y; read -r x y < <(place "$1" JellyglassPlayer:D); adb shell "for i in \$(seq $2); do input tap $x $y; done"; sleep 2; }
+steps "Delay more" 10; steps "Size more" 5; shot 45-subtitle-menu; back
+fresh_log; key MEDIA_PLAY; sleep 13; shot 46-subtitle-late; LATE=$(lag); key MEDIA_PAUSE; sleep 2
+within "a second later" $((LATE - BEFORE)) 800 1200
+player_press "Subtitles"; steps "Delay less" 20; back
+fresh_log; key MEDIA_PLAY; sleep 13; EARLY=$(lag); key MEDIA_PAUSE; sleep 2
+within "a second earlier" $((EARLY - BEFORE)) -1200 -800
+player_press "Subtitles"; steps "Delay reset" 1; steps "Size reset" 1; back
+
+echo "== player: speed, chapters"
+player_press "Speed"; steps "Fine more" 2; shot 47-speed-menu; back
+fresh_log; key RIGHT_BRACKET; await_said "fine speed" "^HINT 1.15"
+player_press "Speed"; player_press "Speed 100"
+player_press "Chapters"; shot 48-chapters; : > "$REQ"; player_press "Chapters 2"
+await "at the third chapter" '.path=="/Sessions/Playing/Progress" and .body.PositionTicks>=900000000 and .body.PositionTicks<950000000'
+
+echo "== player: gestures"
+gesture() { adb shell input swipe $((H * $1 / 100)) $((W * $2 / 100)) $((H * $3 / 100)) $((W * $4 / 100)) "$5"; }
+fresh_log; key MEDIA_PLAY; sleep 5
+for _ in $(seq 6); do adb shell "input tap $((H * 85 / 100)) $((W / 2)); input tap $((H * 85 / 100)) $((W / 2))"; sleep 1; said "^HINT .10 s" && break; done
+await_said "double tap" "^HINT .[0-9]+ s"; key MEDIA_PAUSE; sleep 1; key MEDIA_PLAY; sleep 5
+gesture 20 70 20 40 700; await_said "brightness" "^HINT Brightness"
+gesture 80 40 80 70 700; await_said "volume" "^HINT Volume"
+gesture 80 50 80 50 5000 & sleep 3; shot 49-hold; wait $!; await_said "double speed" "^HINT 2"
+gesture 40 55 70 55 6000 & sleep 4; shot 50-scrub; wait $!
+await "a sheet of thumbnails, with the header" '.path=="/Videos/m5/Trickplay/320/0.jpg" and .auth'
+key Z; await_said "fills the screen" "^HINT Fill"; sleep 2; shot 51-fill; key Z; key Z
+key MEDIA_PAUSE; sleep 2; player_press "Lock"; gesture 50 50 50 50 100; back; shot 52-locked
+[ -z "$(place Pause JellyglassPlayer:D)$(place Play JellyglassPlayer:D)" ] || fail "the lock does not lock"
+gesture 50 50 50 50 100; player_press "Unlock"
+
+echo "== player: repeats from A to B until the sleep timer ends it"
+player_press "Chapters"; player_press "Chapters 1"; fresh_log
+key L; await_said "A" "^HINT A at"; key MEDIA_PLAY; sleep 6; key L; await_said "B" "^HINT Repeats"
+await_said "twice around" "^LOOP" 40; sleep 7; [ "$(player_log | grep -c ^LOOP)" -ge 2 ] || fail "went around only once"
+key MEDIA_PAUSE; sleep 2; shot 53-loop; key MEDIA_PLAY
+await_said "sleep timer" "^HINT Sleep timer: paused" $((330 - (SECONDS - SLEEP)))
+key L
+
+echo "== player: small window, which makes room for the next film"
+player_press "Small window"; await_said "in the window" "^WINDOW true"; key MEDIA_PLAY; sleep 4; shot 54-window
+: > "$REQ"; open_app; press "Home"; press "Home"; press "Test Film 4"; shot 55-window-over-app; press "Play"
+await "the first film is stopped" '.path=="/Sessions/Playing/Stopped" and .body.ItemId=="m5"'
+await "the converted stream plays" '.path=="/Sessions/Playing" and .body.ItemId=="m4" and .body.PlayMethod=="Transcode"'
+sleep 5; key I; sleep 4; shot 56-converted
+await_said "how" "^STATS Play: Transcoding: sound only"; await_said "why" "^STATS Why: audio codec not supported"
+key MEDIA_PAUSE; sleep 2; player_press "Audio"; shot 57-audio-menu; back; back; alive "player extras"; await_ui "Resume"
+
 echo "== downloads with a notification, pauses and continues"
 touch "$SRV/slow"; : > "$REQ"
 reach "Test Film 2"; await_ui "download Test Film 2"
@@ -213,6 +294,7 @@ DB="/data/data/$PKG/files/jellyglass.db"
 state() { adb shell "sqlite3 $DB 'select local, audio_index, subtitle_index from playback_session'" | tr -d '\r'; }
 [ "$(state)" = "1|2|3" ] || fail "expected the local file with Hindi audio and the embedded subtitle, got $(state)"
 shot 17-player-controls
+player_press "Stats for nerds"; sleep 2; await_said "from the file" "^STATS Play: Downloaded file"; shot 17-offline-stats; player_press "Stats for nerds"
 player_press "Subtitles"; shot 18-subtitle-menu
 player_press "Subtitles 4"; [ "$(state)" = "1|2|4" ] || fail "expected the separate subtitle, got $(state)"
 player_press "Audio"; shot 18-audio-menu

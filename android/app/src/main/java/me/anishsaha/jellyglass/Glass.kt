@@ -165,9 +165,10 @@ class Backdrop(private val root: View, private val video: SurfaceView, private v
 
 /**
  * Clear glass for a view's background: the blurred video, bent inwards at the edge, under a thin
- * bright rim. [veil], 0 to 255, darkens it for text. Without a [backdrop] ("Less glass", or a phone that cannot copy) a dark translucent slab.
+ * bright rim. [veil], 0 to 255, darkens it for text. Without a [backdrop] ("Less glass", a phone that cannot copy, or
+ * something that stays on the video and must cost nothing) a dark translucent [slab].
  */
-class GlassDrawable(context: Context, private val backdrop: Backdrop?, private val radiusDp: Float = 999f, private val veil: Int = 60) : Drawable() {
+class GlassDrawable(context: Context, private val backdrop: Backdrop?, private val radiusDp: Float = 999f, private val veil: Int = 60, private val slab: Int = 0xD9262830.toInt()) : Drawable() {
     private val dp = context.resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val lens = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -219,7 +220,7 @@ class GlassDrawable(context: Context, private val backdrop: Backdrop?, private v
             val behind = backdrop.brightness(x + area.centerX(), y + area.centerY())
             flat.color = Color.argb((veil + 100 * behind).toInt().coerceAtMost(255), 6, 7, 12)
         } else {
-            flat.color = if (backdrop == null) 0xD9262830.toInt() else 0x8C15161C.toInt()
+            flat.color = if (backdrop == null) slab else 0x8C15161C.toInt()
         }
         canvas.drawRoundRect(area, radius, radius, flat)
         flat.color = 0x12FFFFFF

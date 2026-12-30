@@ -17,14 +17,19 @@ def movie(i, resume=0):
         "Id": f"m{i}", "Name": f"Test Film {i}", "Type": "Movie", "ProductionYear": 2000 + i, "RunTimeTicks": (400 if i == 2 else 1000) * TICKS,
         "CommunityRating": 7.5, "OfficialRating": "PG-13", "Genres": ["Drama", "Science Fiction"], "Overview": "A film made of coloured bars. परीक्षण फ़िल्म, টেস্ট চলচ্চিত্র।", "ImageTags": {"Primary": "p"}, "BackdropImageTags": ["b"],
         "UserData": {"PlaybackPositionTicks": resume * TICKS, "Played": False}, "MediaSources": [source(i)],
+        "Chapters": [{"StartPositionTicks": s * TICKS, "Name": n} for s, n in ((0, "Bars"), (40, "More bars"), (90, "Even more bars"))],
+        "Trickplay": {f"s{i}": {"320": {"Width": 320, "Height": 180, "TileWidth": 10, "TileHeight": 10, "ThumbnailCount": 18, "Interval": 10000, "Bandwidth": 9}}},
     }
 
 
 def source(i):
-    audio = lambda n, lang, name, default: {"Type": "Audio", "Index": n, "Codec": "aac", "Channels": 2, "Language": lang, "DisplayTitle": name, "IsDefault": default}
+    audio = lambda n, lang, name, default: {"Type": "Audio", "Index": n, "Codec": "aac", "Profile": "LC", "Channels": 2, "SampleRate": 44100, "BitRate": 128000, "Language": lang, "DisplayTitle": name, "IsDefault": default}
+    # The fourth film cannot be played as it is: the server converts its sound.
+    hls = {"TranscodingUrl": f"/videos/m4/master.m3u8?ApiKey={TOKEN}&TranscodeReasons=AudioCodecNotSupported"} if i == 4 else {}
     return {
-        "Id": f"s{i}", "Container": "mkv", "SupportsDirectPlay": True, "SupportsTranscoding": True, "DefaultAudioStreamIndex": 2, "DefaultSubtitleStreamIndex": 3,
-        "MediaStreams": [{"Type": "Video", "Index": 0, "Codec": "h264", "Width": 640, "Height": 360}, audio(1, "eng", "English", True), audio(2, "hin", "Hindi", False),
+        **hls, "Size": os.path.getsize(os.path.join(DIR, "video.mkv")), "Bitrate": 2500000,
+        "Id": f"s{i}", "Container": "mkv", "SupportsDirectPlay": i != 4, "SupportsTranscoding": True, "DefaultAudioStreamIndex": 2, "DefaultSubtitleStreamIndex": 3,
+        "MediaStreams": [{"Type": "Video", "Index": 0, "Codec": "h264", "Profile": "Constrained Baseline", "Level": 30, "Width": 640, "Height": 360, "AverageFrameRate": 24, "BitDepth": 8, "VideoRange": "SDR", "VideoRangeType": "SDR", "BitRate": 2200000}, audio(1, "eng", "English", True), audio(2, "hin", "Hindi", False),
                          {"Type": "Subtitle", "Index": 3, "Codec": "subrip", "Language": "eng", "DisplayTitle": "English", "IsTextSubtitleStream": True}]
         # A file of its own next to every film but the first.
         + [{"Type": "Subtitle", "Index": 4, "Codec": "subrip", "Language": "ben", "DisplayTitle": "Bengali file", "IsTextSubtitleStream": True, "IsExternal": True}] * (i > 1),
@@ -106,9 +111,16 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"Items": MOVIES[a:a + n], "TotalRecordCount": len(MOVIES), "StartIndex": a})
         if "/Images/" in path:
             return self.file("poster.jpg", "image/jpeg")
+        if re.fullmatch(r"/Videos/m\d+/Trickplay/320/0\.jpg", path):
+            return self.file("sheet.jpg", "image/jpeg")
+        if m := re.fullmatch(r"/videos/m4/([\w.]+)", path):
+            return self.file("hls/" + m[1], "application/vnd.apple.mpegurl" if path.endswith(".m3u8") else "video/mp4")
+        if re.fullmatch(r"/MediaSegments/m\d+", path):
+            segment = lambda kind, a, b: {"Id": kind, "ItemId": "x", "Type": kind, "StartTicks": a * TICKS, "EndTicks": b * TICKS}
+            return page([segment("Intro", 3, 25), segment("Outro", 165, 180)])
         if re.fullmatch(r"/Videos/m\d+/stream(\.mkv)?", path):
             return self.file("video.mkv", "video/x-matroska")
-        if re.fullmatch(r"/Videos/m\d+/s\d+/Subtitles/4/0/Stream.vtt", path):
+        if re.fullmatch(r"/Videos/m\d+/s\d+/Subtitles/[34]/0/Stream.vtt", path):
             cue = lambda i: f"00:{i * 3 // 60:02}:{i * 3 % 60:02}.000 --> 00:{i * 3 // 60:02}:{i * 3 % 60 + 2:02}.900\nSeparate file {i + 1}\n\n"
             return self.reply(("WEBVTT\n\n" + "".join(cue(i) for i in range(60))).encode(), "text/vtt")
         if m := re.fullmatch(r"/Items/m(\d+)/PlaybackInfo", path):
