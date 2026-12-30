@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
 private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     private val imm = context.getSystemService(InputMethodManager::class.java)
     private var field = -1
+    private var input: RustInput? = null
 
     init {
         holder.addCallback(this)
@@ -91,6 +92,9 @@ private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.C
     /** [kind]: -1 none, 0 plain, 1 address, 2 password, 3 search. */
     fun keyboard(kind: Int, restart: Boolean) {
         field = kind
+        // Android lets the old connection finish its composition after the focus has moved in Rust.
+        // That text is already in the old field and must not be typed into the new one.
+        if (restart || kind < 0) input?.detached = true
         if (kind < 0) {
             imm.hideSoftInputFromWindow(windowToken, 0)
             return
@@ -118,7 +122,8 @@ private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.C
         }
         info.initialSelStart = 0
         info.initialSelEnd = 0
-        return RustInput(this)
+        input?.detached = true
+        return RustInput(this).also { input = it }
     }
 
     /** Hardware keys, and soft keyboards that send keys instead of text. */
@@ -143,6 +148,9 @@ private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.C
  * the field got focus, because keyboards ask for the text around the cursor.
  */
 private class RustInput(view: RustView) : BaseInputConnection(view, true) {
+    /** Belongs to a field that no longer has the focus. */
+    var detached = false
+
     private fun composing(): String {
         val e = editable ?: return ""
         val (a, b) = getComposingSpanStart(e) to getComposingSpanEnd(e)
@@ -150,24 +158,24 @@ private class RustInput(view: RustView) : BaseInputConnection(view, true) {
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
-        Native.text(0, text.toString())
+        if (!detached) Native.text(0, text.toString())
         return super.commitText(text, newCursorPosition)
     }
 
     override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
-        Native.text(1, text.toString())
+        if (!detached) Native.text(1, text.toString())
         return super.setComposingText(text, newCursorPosition)
     }
 
     override fun finishComposingText(): Boolean {
-        composing().takeIf { it.isNotEmpty() }?.let { Native.text(0, it) }
+        composing().takeIf { it.isNotEmpty() && !detached }?.let { Native.text(0, it) }
         return super.finishComposingText()
     }
 
     /** Take back text that Rust considers final, if it ends at the cursor. */
     override fun setComposingRegion(start: Int, end: Int): Boolean {
         val e = editable ?: return false
-        if (composing().isNotEmpty() || start !in 0..<end || end != e.length) return false
+        if (detached || composing().isNotEmpty() || start !in 0..<end || end != e.length) return false
         val text = e.substring(start, end)
         Native.deleteText(text.codePointCount(0, text.length), 0)
         Native.text(1, text)
@@ -175,7 +183,7 @@ private class RustInput(view: RustView) : BaseInputConnection(view, true) {
     }
 
     override fun deleteSurroundingText(before: Int, after: Int): Boolean {
-        Native.deleteText(before, after)
+        if (!detached) Native.deleteText(before, after)
         return super.deleteSurroundingText(before, after)
     }
 
@@ -187,6 +195,7 @@ private class RustInput(view: RustView) : BaseInputConnection(view, true) {
     }
 
     override fun performEditorAction(action: Int): Boolean {
+        if (detached) return true
         finishComposingText()
         Native.key(1)
         return true
