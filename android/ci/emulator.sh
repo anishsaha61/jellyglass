@@ -237,7 +237,9 @@ player_press "Subtitles"; steps "Delay reset" 1; steps "Size reset" 1; back
 
 echo "== player: speed, chapters"
 player_press "Speed"; steps "Fine more" 2; shot 47-speed-menu; back
-from_now; key RIGHT_BRACKET; await_said "fine speed" "^HINT 1.15"
+# A key that comes while the menu is still closing is lost.
+from_now; for i in 1 2 3; do key RIGHT_BRACKET; echo "] pressed ($i)"; sleep 4; said "^HINT 1" && break; done
+await_said "fine speed" "^HINT 1.15"
 player_choose "Speed" 100
 : > "$REQ"; player_choose "Chapters" 2 48-chapters
 await "at the third chapter" '.path=="/Sessions/Playing/Progress" and .body.PositionTicks>=900000000 and .body.PositionTicks<950000000'
