@@ -253,12 +253,15 @@ if [ "$SDK" -ge 35 ]; then
   touch "$SRV/slow"
   press "Home"; press "Home"; press "Test Film 3"; press "download Test Film 3"
   until_ok "service" serving
+  adb shell input keyevent KEYCODE_HOME # the time only counts in the background
   until_ok "stopped by the limit" not serving
   sleep 12; alive "time limit" # Android would crash an app that did not stop in time
-  press "Downloads"; await_ui "Continue all"; shot 30-time-limit
+  adb logcat -d -s Jellyglass:I | grep -q "download service: time limit" || fail "the service stopped for another reason"
+  adb shell dumpsys notification --noredact | grep -q "android.title=String (Downloads stopped)" || fail "no notification about the limit"
+  adb shell cmd statusbar expand-notifications; sleep 3; shot 30-time-limit; adb shell cmd statusbar collapse; sleep 1
   adb shell device_config delete activity_manager data_sync_fgs_timeout_duration
-  rm "$SRV/slow"; press "Continue all"
-  await_ui "play Test Film 3" 60
+  open_app; until_ok "goes on once the app is opened" serving
+  rm "$SRV/slow"; press "Downloads"; await_ui "play Test Film 3" 60; shot 31-after-limit
 fi
 
 echo "== log"
