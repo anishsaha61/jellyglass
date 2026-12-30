@@ -396,7 +396,9 @@ pub fn field(ui: &mut Ui, cx: &mut Cx, rect: Rect, id: &str, value: &mut String,
     ui.painter().rect_filled(rect, 17.0, Color32::from_white_alpha(24));
     ui.painter().rect_stroke(rect, 17.0, Stroke::new(1.0, if focused { ACCENT } else { Color32::from_white_alpha(46) }), StrokeKind::Inside);
     let offer = paste && value.is_empty();
-    let inner = Rect::from_min_max(rect.min + vec2(16.0, 0.0), rect.max - vec2(12.0 + if offer { 78.0 } else { 0.0 }, 0.0));
+    // Selecting text by touch is not possible here, so a filled field can be emptied at once.
+    let clear = !value.is_empty() && keyboard != Keyboard::Password;
+    let inner = Rect::from_min_max(rect.min + vec2(16.0, 0.0), rect.max - vec2(if offer { 90.0 } else if clear { 46.0 } else { 12.0 }, 0.0));
     let edit = TextEdit::singleline(value)
         .id(id)
         .password(keyboard == Keyboard::Password)
@@ -411,6 +413,15 @@ pub fn field(ui: &mut Ui, cx: &mut Cx, rect: Rect, id: &str, value: &mut String,
             cx.acts.push(Act::Paste(id));
         }
         centred(ui.painter(), p.center(), "Paste", LABEL, ACCENT, 70.0);
+    }
+    if clear {
+        let c = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(44.0, 44.0));
+        if tap(ui, cx, c, id.with("clear")).0 {
+            value.clear();
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        cx.mark(&format!("clear {hint}"), c);
+        icon(ui.painter(), c.center(), ph::X_CIRCLE, 19.0, TEXT_3, true);
     }
     // Consumed, or the next field would take the same key press as its own Enter.
     r.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))

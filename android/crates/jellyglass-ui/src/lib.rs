@@ -20,7 +20,7 @@ use jellyglass_app::{
     core::{images::Artwork, models::Item, models::Kind},
     Collection, Msg, PlayFrom, Route, State, Tab,
 };
-use screens::{library, login::Login, search::Search};
+use screens::{add::Add, library, login::Login, releases::Releases, requests::Requests, search::Search, settings::ArrForms};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -81,6 +81,8 @@ pub enum Menu {
 #[derive(Clone, Copy, Default)]
 pub struct View {
     opened: f64,
+    /// Whether Radarr or Sonarr was asked about the item on this screen.
+    pub asked: bool,
     pub expanded: bool,
 }
 
@@ -162,6 +164,10 @@ struct Forms {
     login: Login,
     search: Search,
     dialog: chrome::DialogForm,
+    requests: Requests,
+    add: Add,
+    releases: Releases,
+    arr: ArrForms,
 }
 
 pub struct Ui {

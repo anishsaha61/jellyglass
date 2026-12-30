@@ -10,7 +10,7 @@ mkdir -p "$OUT"; touch "$REQ"
 
 # Small copies in the job log, readable without downloading the artifact.
 print_shots() { local f; for f in "$OUT"/*.png; do echo "SHOT $(basename "$f") $(convert "$f" -resize 400x -quality 55 jpg:- | base64 -w0)"; done; }
-fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120; echo "--- requests"; tail -40 "$REQ"; print_shots; exit 1; }
+fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120; echo "--- requests"; tail -40 "$REQ"; tail -15 "$SRV/arr.jsonl"; print_shots; exit 1; }
 alive() { adb shell pidof "$PKG" >/dev/null || fail "app is not running after: $1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
 seen() { jq -se "any(.[]; $1)" "$REQ" >/dev/null 2>&1; }
@@ -46,7 +46,10 @@ press() {
 down() { touch "$SRV/down"; }
 fresh_log() { adb logcat -d >> "$OUT/logcat.txt"; adb logcat -c; }
 up() { rm -f "$SRV/down"; }
-resumed() { jq -se 'any(.[]; .path=="/Videos/m2/stream.mkv" and .auth and ((.range // "bytes=0-") | capture("bytes=(?<a>[0-9]+)").a | tonumber) as $a | $a > 0 and $a % 16777216 != 0)' "$REQ" >/dev/null 2>&1; } # 16 MiB: where parts begin
+# A request for m2 from the middle of one of the 16 MiB parts.
+resumed() { jq -r 'select(.path=="/Videos/m2/stream.mkv" and .auth) | .range // "bytes=0-"' "$REQ" 2>/dev/null | sed -E 's/bytes=([0-9]+)-.*/\1/' | awk '$1 % 16777216 {found=1} END {exit !found}'; }
+asked() { jq -se "any(.[]; $1)" "$SRV/arr.jsonl" >/dev/null 2>&1; }
+count() { screen | cut -d' ' -f3- | grep -cxF -- "$1" || true; }
 # Is the download service in the foreground?
 serving() { adb shell dumpsys activity services "$PKG" | grep -q 'isForeground=true'; }
 until_ok() { local what=$1; shift; for _ in $(seq 40); do "$@" && { echo "ok: $what"; return; }; sleep 1; done; fail "never happened: $what"; }
@@ -94,7 +97,9 @@ adb shell am start -W -n "$MAIN" --activity-clear-task; sleep 3; alive "activity
 [ "$PID" = "$(adb shell pidof "$PKG")" ] || fail "the process was restarted along the way"
 
 echo "== trusts the CA once the user has installed it"
-adb root; sleep 3; adb wait-for-device
+rooted() { [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ]; }
+for _ in $(seq 10); do adb root >/dev/null 2>&1 || true; sleep 3; timeout 20 adb wait-for-device || true; rooted && break; done
+rooted || fail "no root on this emulator"
 CA=$(basename "$(ls "$SRV"/*.0)")
 adb shell mkdir -p /data/misc/user/0/cacerts-added
 adb push "$SRV/$CA" /data/misc/user/0/cacerts-added/
@@ -197,6 +202,50 @@ press "Downloads"; press "Delete Test Film 2"; press "Delete"
 gone() { [ -z "$(adb shell "ls /data/data/$PKG/no_backup/downloads | grep m2")" ] && [ -z "$(adb shell "ls /data/data/$PKG/no_backup/artwork")" ]; }
 until_ok "files and artwork are gone" gone
 
+echo "== sets up Radarr and Sonarr"
+arr_up() { press "$1 address, e.g. 192.168.0.111:$2"; adb shell input text "https://10.0.2.2:$3"; enter; sleep 2; press "$1 API key"; adb shell input text "$4"; enter; }
+RADARR=0123456789abcdef0123456789abcdef SONARR=fedcba9876543210fedcba9876543210
+press "Settings"; arr_up Radarr 7878 8444 wrong; sleep 3; shot 21-wrong-key
+asked '.app=="Radarr" and (.auth|not)' || fail "Radarr was not asked"
+press "clear Radarr API key"; adb shell input text "$RADARR"; enter; await_ui "change Radarr"
+arr_up Sonarr 8989 8445 "$SONARR"; await_ui "change Sonarr"; sleep 1; shot 22-arr-ready
+
+echo "== searches and adds"
+press "Requests"; press "Film or series to add"; adb shell input text glass; enter
+await_ui "add Glass Onion Express"; await_ui "add Glass Planet"; sleep 2; shot 23-lookup
+press "add Glass Onion Express"; await_ui "Add to Radarr"; press "HD-1080p"; shot 24-add; press "Add to Radarr"
+until_ok "added with the chosen quality" asked '.app=="Radarr" and .method=="POST" and .path=="/api/v3/movie" and .body.tmdbId==904 and .body.qualityProfileId==4 and .body.addOptions.searchForMovie'
+await_ui "releases Glass Onion Express"
+
+echo "== queue, missing, calendar"
+press "section Queue"; await_ui "queue Neon Harbor"; sleep 2; shot 25-queue
+[ "$(count "queue Orbital Station")" = 1 ] || fail "a season pack is not one line"
+press "section Missing"; await_ui "Night Ferry"; sleep 2; shot 26-missing
+[ "$(count "Orbital Station") $(count "Night Ferry")" = "1 1" ] || fail "not one entry per series"
+press "search Night Ferry"
+until_ok "searches all twelve episodes" asked '.app=="Sonarr" and .path=="/api/v3/command" and .body.name=="EpisodeSearch" and (.body.episodeIds|length)==12'
+press "section Calendar"; until_ok "calendar" asked '.app=="Sonarr" and .path=="/api/v3/calendar"'; sleep 3; shot 27-calendar
+
+echo "== interactive search"
+press "section Missing"; press "releases Neon Harbor"
+until_ok "asked for releases" asked '.path=="/api/v3/release" and .method=="GET" and .query.movieId=="1"'
+await_ui "grab Good.Release.1080p"; sleep 1; shot 28-releases
+press "grab Good.Release.1080p"
+until_ok "grabbed" asked '.path=="/api/v3/release" and .method=="POST" and .body.guid=="g1"'
+press "grab Rejected.Release.1080p"; sleep 1; shot 29-reject
+asked '.body.guid=="g2"' && fail "a rejected release was grabbed without asking"
+press "Download"
+until_ok "grabbed after asking" asked '.path=="/api/v3/release" and .method=="POST" and .body.guid=="g2"'
+sleep 2; back
+
+echo "== remembers the servers, removes from the queue"
+adb shell am force-stop "$PKG"; fresh_log; open_app
+press "Requests"; press "section Queue"; press "remove Orbital Station"
+press "Delete it in the download client"; press "Remove"
+until_ok "removed" asked '.app=="Sonarr" and .method=="DELETE" and (.path|startswith("/api/v3/queue/5")) and .query.removeFromClient=="true" and .query.blocklist=="false"'
+adb shell "grep -rlE '$RADARR|$SONARR|ci-token' /data/data/$PKG" | grep . && fail "a secret is stored in plain text"
+asked '.auth|not' && [ "$(jq -s 'map(select(.auth|not))|length' "$SRV/arr.jsonl")" -gt 1 ] && fail "requests without the right key"
+
 if [ "$SDK" -ge 35 ]; then
   echo "== Android's time limit"
   adb shell device_config put activity_manager data_sync_fgs_timeout_duration 15000
@@ -205,7 +254,7 @@ if [ "$SDK" -ge 35 ]; then
   until_ok "service" serving
   until_ok "stopped by the limit" not serving
   sleep 12; alive "time limit" # Android would crash an app that did not stop in time
-  press "Downloads"; await_ui "Continue all"; shot 20-time-limit
+  press "Downloads"; await_ui "Continue all"; shot 30-time-limit
   adb shell device_config delete activity_manager data_sync_fgs_timeout_duration
   rm "$SRV/slow"; press "Continue all"
   await_ui "play Test Film 3" 60
@@ -216,6 +265,6 @@ fresh_log
 grep -E "GPU:|AndroidRuntime" "$OUT/logcat.txt" | tail -20 || true
 ! grep -qE "FATAL EXCEPTION|panic:|cannot draw" "$OUT/logcat.txt" || fail "crash or panic in the log"
 ! grep -q "ANR in $PKG" "$OUT/logcat.txt" || fail "the app stopped responding"
-! grep -q "ci-token" "$OUT/logcat.txt" || fail "the access token is in the log"
+! grep -qE "ci-token|$RADARR|$SONARR" "$OUT/logcat.txt" || fail "the access token is in the log"
 
 print_shots

@@ -121,6 +121,7 @@ jobs:
           sudo apt-get update -qq; sudo apt-get install -y -qq imagemagick ffmpeg jq bc >/dev/null
           ./ci/prepare.sh "$RUNNER_TEMP/server"
           nohup python3 ci/fake_jellyfin.py "$RUNNER_TEMP/server" 8443 > "$RUNNER_TEMP/server/out.txt" 2>&1 &
+          nohup python3 ci/fake_arr.py "$RUNNER_TEMP/server" 8444 8445 > "$RUNNER_TEMP/server/arr.txt" 2>&1 &
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2

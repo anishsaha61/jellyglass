@@ -3,8 +3,9 @@ use crate::{chrome, images::Art, now, scroll::Axis, theme::*, widgets::*, Cx};
 use egui::{pos2, vec2, Color32, Context, Id, Rect, Sense, Stroke, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_app::{
+    arr::{ActionState, Command, ReleaseTarget, Service},
     core::models::{ImageRef, Item, Kind},
-    Connection, Detail, Msg, PageData, PageKey, PlayFrom, Route, State,
+    ArrAction, Connection, Detail, Media, Msg, Overlay, PageData, PageKey, PlayFrom, Route, State,
 };
 
 fn art(item: &Item) -> Option<Art> {
@@ -123,6 +124,7 @@ fn draw_page(ui: &Ui, cx: &mut Cx, state: &State, item: &Item, top: f32, id: Id)
     if item.kind() == Kind::Series {
         y = seasons(ui, cx, state, d, y, id);
     }
+    y = managed(ui, cx, state, d, y, id);
     if !d.children.is_empty() {
         y = row(ui, cx, y, "In this collection", &d.children, false, id.with("members"));
     }
@@ -134,6 +136,61 @@ fn draw_page(ui: &Ui, cx: &mut Cx, state: &State, item: &Item, top: f32, id: Id)
         y = failure(ui, cx, y, &e.message);
     }
     y
+}
+
+/// The same title in Radarr or Sonarr, with its searches. Nothing if it is not there.
+fn managed(ui: &Ui, cx: &mut Cx, state: &State, d: &Detail, y: f32, id: Id) -> f32 {
+    let service = match d.item.kind() {
+        Kind::Movie => Service::Radarr,
+        Kind::Series => Service::Sonarr,
+        _ => return y,
+    };
+    if state.requests.server(service).config.is_none() {
+        return y;
+    }
+    if !std::mem::replace(&mut cx.view().asked, true) {
+        cx.send(Msg::LoadManaged { item_id: d.item.id.clone() });
+    }
+    let Some(Some(media)) = state.requests.managed.get(&d.item.id).and_then(|l| l.value.as_ref()) else { return y };
+    let Some(arr_id) = media.id() else { return y };
+    let monitored = match media {
+        Media::Movie(m) => m.monitored,
+        Media::Series(x) => x.monitored,
+    };
+    let season = state.seasons.get(&d.item.id).and_then(|s| d.seasons.iter().find(|x| x.id == *s)?.index_number).map(i64::from);
+    let (what, target, command) = match (service, season) {
+        (Service::Radarr, _) => (d.item.name.clone(), ReleaseTarget::Movie { movie_id: arr_id }, Command::MoviesSearch(vec![arr_id])),
+        (_, Some(n)) => (format!("{} \u{00b7} Season {n}", d.item.name), ReleaseTarget::Season { series_id: arr_id, season_number: n }, Command::SeasonSearch { series_id: arr_id, season_number: n }),
+        _ => return y,
+    };
+    let s = ui.max_rect();
+    let (left, w) = (s.left() + MARGIN, s.width() - 2.0 * MARGIN);
+    let r = Rect::from_min_size(pos2(left, y), vec2(w, 160.0));
+    ui.painter().rect_filled(r, 20.0, FILL);
+    let inner = Rect::from_min_size(r.min + vec2(16.0, 8.0), vec2(w - 32.0, SWITCH_ROW));
+    let on = monitored.unwrap_or(false);
+    if switch(ui, cx, inner, &format!("Monitored by {}", service.label()), on, id.with("monitored")) {
+        cx.send(Msg::Arr(service, ArrAction::SetMonitored { media: media.clone(), monitored: !on }));
+    }
+    let half = (w - 42.0) / 2.0;
+    let b = Rect::from_min_size(pos2(left + 16.0, inner.bottom() + 4.0), vec2(half, 42.0));
+    if button(ui, cx, b, "Find releases", None, Look::Secondary, id.with("releases")) {
+        cx.send(Msg::FindReleases { target, title: what });
+    }
+    let action = ArrAction::Command(command);
+    let label = if matches!(state.requests.sent.state(&action.key(service)), Some(ActionState::Sent)) { "Searching" } else { "Search now" };
+    if button(ui, cx, b.translate(vec2(half + 10.0, 0.0)), label, None, Look::Secondary, id.with("search")) {
+        cx.send(Msg::Arr(service, action));
+    }
+    let hint = Rect::from_min_size(pos2(left + 16.0, b.bottom() + 6.0), vec2(w - 32.0, 40.0));
+    let (tapped, _) = tap(ui, cx, hint, id.with("remove"));
+    let label = format!("Remove from {}", service.label());
+    cx.mark(&label, hint);
+    centred(ui.painter(), hint.center(), &label, LABEL, DANGER, hint.width());
+    if tapped {
+        cx.send(Msg::Show(Overlay::ConfirmDeleteMedia { service, id: arr_id, title: d.item.name.clone() }));
+    }
+    r.bottom() + 26.0
 }
 
 /// `t` is what plays: the item itself, or a series' next episode.

@@ -14,9 +14,10 @@ use jellyglass_app::{arr::releases::warning_reasons, ArrAction, DownloadCmd, Msg
 pub const BAR_SPACE: f32 = 86.0;
 const BAR_HEIGHT: f32 = 62.0;
 
-const TABS: [(Tab, &str, &str); 4] = [
+const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Home, "Home", ph::HOUSE),
     (Tab::Search, "Search", ph::MAGNIFYING_GLASS),
+    (Tab::Requests, "Requests", ph::STACK_PLUS),
     (Tab::Downloads, "Downloads", ph::DOWNLOAD_SIMPLE),
     (Tab::Settings, "Settings", ph::GEAR_SIX),
 ];
@@ -59,7 +60,7 @@ impl TabBar {
     pub fn draw(&mut self, ctx: &Context, cx: &mut Cx, tab: Tab, at_root: bool) {
         let selected = TABS.iter().position(|t| t.0 == tab).unwrap_or(0);
         let s = ctx.content_rect();
-        let width = (s.width() - 2.0 * 26.0).min(400.0);
+        let width = (s.width() - 2.0 * 18.0).min(440.0);
         let rect = Rect::from_center_size(pos2(s.center().x, s.bottom() - cx.insets.bottom.max(8.0) - 6.0 - BAR_HEIGHT / 2.0), vec2(width, BAR_HEIGHT));
 
         // Slightly bouncy spring, integrated in small steps.

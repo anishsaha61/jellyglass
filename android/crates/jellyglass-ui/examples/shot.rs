@@ -80,6 +80,8 @@ struct Phone {
     out: PathBuf,
     frames: u32,
     slowest: Duration,
+    /// Time between press and release, as on a struggling phone.
+    slow_frame: Duration,
 }
 
 impl Phone {
@@ -117,6 +119,7 @@ impl Phone {
 
     fn tap(&mut self, x: f32, y: f32) {
         self.button(pos2(x, y), true);
+        std::thread::sleep(self.slow_frame);
         self.button(pos2(x, y), false);
         self.frame(vec![Event::PointerGone]);
     }
@@ -132,12 +135,16 @@ impl Phone {
 
     /// Tap the button with this name, wherever it is.
     fn press(&mut self, name: &str) {
-        let end = Instant::now() + Duration::from_secs(8);
+        let end = Instant::now() + Duration::from_secs(12);
         loop {
             self.settle(0.3);
-            let screen = Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32) / PPP);
-            if let Some((_, r)) = self.ui.marks().iter().find(|(n, r)| n == name && screen.contains(r.center())) {
-                let c = r.center();
+            if let Some((_, r)) = self.ui.marks().iter().find(|(n, _)| n == name) {
+                let (c, h) = (r.center(), self.size[1] as f32 / PPP);
+                let fixed = r.height() > 53.0 && c.y > h - 100.0; // the tab bar
+                if !fixed && (c.y > h - 118.0 || c.y < 60.0) && self.insets.keyboard <= 0.0 {
+                    self.scroll((c.y - h * 0.5).clamp(-300.0, 300.0));
+                    continue;
+                }
                 self.tap(c.x, c.y);
                 return;
             }
@@ -216,7 +223,7 @@ fn main() {
     });
     let gpu = gpu::headless::gpu().expect("gpu");
     println!("{:?}", gpu.device.adapter_info());
-    let mut p = Phone { ui, gpu, size: SIZE, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO };
+    let mut p = Phone { ui, gpu, size: SIZE, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO, slow_frame: Duration::from_millis(1200) };
 
     p.until("ready", |s| s.ready);
     p.shot("01-connect");
@@ -243,6 +250,8 @@ fn main() {
     p.shot("05-home-scrolled");
     p.scroll(-900.0);
     browse(&mut p);
+    p.slow_frame = Duration::ZERO;
+    requests(&mut p);
     downloads(&mut p);
     println!("frames {}, slowest ui frame {:?}", p.frames, p.slowest);
     let _ = std::fs::remove_dir_all(state);
@@ -297,6 +306,89 @@ fn browse(p: &mut Phone) {
     p.ui.back();
     p.press("Home");
     p.settle(0.3);
+}
+
+/// Against the mocks of the web app's tests.
+fn requests(p: &mut Phone) {
+    use jellyglass_app::arr::Service;
+    p.press("Requests");
+    p.shot("30-requests-empty");
+    p.press("Set up");
+    p.settle(0.4);
+    p.shot("31-settings-arr");
+    let ports = [("Radarr", 7878, "http://127.0.0.1:17878", "0123456789abcdef0123456789abcdef"), ("Sonarr", 8989, "127.0.0.1:18989", "wrong"), ("Sonarr", 0, "", "fedcba9876543210fedcba9876543210")];
+    for (name, port, url, key) in ports {
+        if port > 0 {
+            p.press(&format!("{name} address, e.g. 192.168.0.111:{port}"));
+            p.type_text(url);
+        } else {
+            p.press(&format!("clear {name} API key"));
+        }
+        p.press(&format!("{name} API key"));
+        p.type_text(key);
+        p.enter();
+        p.until("answer", |s| !s.requests.radarr.test.refreshing && !s.requests.sonarr.test.refreshing);
+        p.settle(0.3);
+        p.shot(&format!("32-saved-{name}-{port}"));
+    }
+    assert!(p.ui.app().read(|s| s.requests.radarr.config.is_some() && s.requests.sonarr.config.is_some()));
+    p.press("Requests");
+    p.press("Film or series to add");
+    p.type_text("glass");
+    p.until("found", |s| s.requests.radarr.lookup.value.is_some() && s.requests.sonarr.lookup.value.is_some());
+    p.enter();
+    p.shot("33-lookup");
+    p.scroll(330.0);
+    p.shot("34-lookup-series");
+    let new = |service, p: &Phone| p.ui.app().read(|s| s.requests.server(service).lookup.value.as_ref().unwrap().iter().find(|m| m.id().is_none()).map(|m| m.title().to_owned())).unwrap();
+    let series = new(Service::Sonarr, p);
+    p.press(&format!("add {series}"));
+    p.until("choices", |s| s.requests.sonarr.choices.value.is_some());
+    p.shot("35-add-series");
+    p.scroll(300.0);
+    p.shot("36-add-series-end");
+    p.press("Add to Sonarr");
+    p.until("added", |s| s.requests.sonarr.lookup.value.iter().flatten().any(|m| m.title() == series && m.id().is_some()));
+    p.shot("37-added");
+    p.scroll(-600.0);
+    let film = new(Service::Radarr, p);
+    p.press(&format!("add {film}"));
+    p.shot("38-add-film");
+    p.ui.back();
+    p.press("section Queue");
+    p.until("queue", |s| s.requests.sonarr.queue.value.is_some());
+    p.shot("40-queue");
+    let first = p.ui.app().read(|s| s.requests.radarr.queue.value.as_ref().unwrap().items[0].title.clone());
+    p.press(&format!("remove {first}"));
+    p.shot("41-remove");
+    p.ui.back();
+    p.press("section Missing");
+    p.until("missing", |s| s.requests.sonarr.missing.value.is_some() && s.requests.radarr.missing.value.is_some());
+    p.shot("42-missing");
+    let first = p.ui.app().read(|s| s.requests.sonarr.missing.value.as_ref().unwrap().items[0].title.clone());
+    p.press(&first);
+    p.shot("43-missing-open");
+    let film = p.ui.app().read(|s| s.requests.radarr.missing.value.as_ref().unwrap().items[0].title.clone());
+    p.press(&format!("releases {film}"));
+    p.until("releases", |s| s.requests.releases.as_ref().is_some_and(|r| r.1.value.is_some()));
+    p.shot("44-releases");
+    p.scroll(300.0);
+    let (good, bad) = p.ui.app().read(|s| {
+        let list = s.requests.releases.as_ref().unwrap().1.value.clone().unwrap();
+        (list.iter().find(|r| !r.rejected).unwrap().title.clone(), list.iter().find(|r| r.rejected).unwrap().title.clone())
+    });
+    p.scroll(-600.0);
+    p.press(&format!("grab {good}"));
+    p.settle(0.6);
+    p.shot("45-grabbed");
+    p.scroll(250.0);
+    p.press(&format!("grab {bad}"));
+    p.shot("46-confirm");
+    p.ui.back();
+    p.ui.back();
+    p.press("section Calendar");
+    p.until("calendar", |s| s.requests.sonarr.calendar.value.is_some());
+    p.shot("47-calendar");
 }
 
 fn downloads(p: &mut Phone) {

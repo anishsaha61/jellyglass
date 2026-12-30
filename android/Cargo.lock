@@ -1160,6 +1160,7 @@ name = "jellyglass-ui"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "chrono",
  "egui",
  "egui-phosphor",
  "egui-wgpu",
