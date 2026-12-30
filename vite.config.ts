@@ -67,51 +67,17 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
         cleanupOutdatedCaches: true,
         // Background Fetch handlers (optional feature, feature-detected in the page): public/bgfetch-sw.js
+        // Worker-side test fetch for Settings > Diagnostics: public/diag-sw.js
         // Offline media byte-range route for downloads (player fallback + Diagnostics): public/offline-media-sw.js
-        importScripts: ['bgfetch-sw.js', 'offline-media-sw.js'],
+        importScripts: ['bgfetch-sw.js', 'offline-media-sw.js', 'diag-sw.js'],
         clientsClaim: true, // skipWaiting is NOT set: updates activate when the user accepts the prompt
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/sw\.js$/, /^\/workbox-.*\.js$/, /^\/manifest\.webmanifest$/],
-        // Only Jellyfin IMAGE requests from an https origin are runtime-cached. Plain-http (cross-origin) image
-        // requests bypass the worker entirely: a worker (https context) fetching http:// is mixed content and
-        // fails, so those are loaded and persisted by the page instead (src/lib/jellyImage.ts, same cache name).
-        // Only Jellyfin IMAGE requests are runtime-cached. Everything else (API, /Videos/, /Audio/,
-        // /Sessions/, HLS playlists/segments, the `jellyglass-media-v1` offline cache)
-        // matches no route, so the browser handles it natively (Range requests stay intact).
-        runtimeCaching: [
-          {
-            urlPattern: ({ request, url, sameOrigin }) => {
-              if (sameOrigin) return false;
-              if (url.protocol !== 'https:') return false; // http cross-origin: let the page handle it (mixed content)
-              if (request.method !== 'GET' || request.headers.has('range')) return false;
-              const p = url.pathname;
-              if (!p.includes('/Items/') || !p.includes('/Images/')) return false;
-              if (/\/(Videos|Audio|Sessions)\//i.test(p) || /\.(m3u8|ts|m4s)$/i.test(p)) return false;
-              return true;
-            },
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'jellyfin-images-v2',
-              // Jellyfin 12 requires auth on image requests, so <img> URLs carry `ApiKey=<token>` (legacy `api_key` on
-              // old servers). Strip it from the cache key: the token is never stored and cached images survive re-login.
-              plugins: [
-                {
-                  cacheKeyWillBeUsed: async ({ request }: { request: Request }) => {
-                    const u = new URL(request.url);
-                    for (const k of [...u.searchParams.keys()]) {
-                      if (k.toLowerCase() === 'apikey' || k.toLowerCase() === 'api_key') u.searchParams.delete(k);
-                    }
-                    return u.href;
-                  },
-                },
-              ],
-              expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30, purgeOnQuotaError: true },
-              // Only cache real 200s. Opaque (status 0) responses can hide a 401/404 and, CacheFirst + token-stripped key,
-              // would then be served forever. Opaque <img> responses simply fall through to network / HTTP cache.
-              cacheableResponse: { statuses: [200] },
-            },
-          },
-        ],
+        // NO runtimeCaching on purpose: Jellyfin requests must not go through the worker. Chrome refuses worker-made
+        // requests to a server whose certificate was only accepted by tapping through the warning (Caddy's own CA not
+        // installed on the phone), and a worker can never show the Local Network Access prompt. The same requests made
+        // by the page work. An earlier CacheFirst image route broke every poster that way, and never cached any: <img>
+        // responses are opaque and only 200s were stored. Browser HTTP cache + src/lib/jellyImage.ts do the caching.
       },
       devOptions: { enabled: false },
     }),

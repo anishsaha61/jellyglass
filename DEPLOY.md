@@ -46,6 +46,26 @@ Put Jellyfin behind HTTPS (Coolify/Caddy/Traefik/nginx reverse proxy with a cert
 Conversely, if you open Jellyglass over plain HTTP on a LAN, an HTTP Jellyfin works but service workers and
 installation will not.
 
+### Jellyfin over https on the LAN (Caddy with its own CA)
+```caddyfile
+https://192.168.1.10:18096 {
+	tls internal
+	reverse_proxy 192.168.1.10:8096
+}
+```
+- **Install Caddy's root certificate on every device**: `pki/authorities/local/root.crt` in Caddy's data directory (`/data/caddy` in the
+  official image). Android: Settings > Security > Encryption & credentials > Install a certificate > CA certificate (names vary by phone).
+  Tapping through the warning is a temporary, browser-only exception; other apps do not see it.
+- **External player apps** do their own certificate checks. Many Android apps ignore user-installed CAs, so "Open in external player"
+  may refuse this server even when Chrome accepts it. A publicly trusted certificate (for example a DNS-01 certificate for a real
+  domain that points to the LAN address) avoids both problems.
+- **Local Network Access**: Chrome asks before a public site may reach a private address. Allow it for the Jellyglass site
+  (site settings > Local network access). Without it every request to the server fails.
+- Do not add CORS headers in Caddy: Jellyfin already sends them, and duplicates are rejected.
+- After switching from http, use Settings > Change server address (or the link on the Home error screen).
+
+The Caddyfile above follows Caddy's documented syntax; it was not run against a real Caddy here.
+
 ### CORS
 Jellyfin sends CORS headers itself. In **Dashboard -> Networking**:
 - **Known proxies**: add your reverse proxy IP if Jellyfin sits behind one, so client IPs and schemes are detected correctly.
@@ -65,11 +85,10 @@ directives with your exact Jellyfin origin in `nginx.conf`.
 
 ### What the service worker caches
 - Precached: the app shell (JS/CSS/HTML/icons).
-- Runtime: Jellyfin **image** requests (path contains `/Items/` and `/Images/`) are cached CacheFirst in
-  `jellyfin-images-v2` (max 500 entries, 30 days). Only status-200 responses are cached; opaque (no-CORS `<img>`) responses
-  are not, so they come from the network / HTTP cache. The legacy `jellyfin-images-v1` cache is deleted on app start. Image URLs carry `ApiKey=<token>`; the SW strips it from the cache key, so tokens are never
-  stored and cached images survive re-login. The cache is deleted on logout.
-- Never cached by the SW: API calls, `/Videos/`, `/Audio/`, `/Sessions/`, HLS (`.m3u8`, `.ts`, `.m4s`), and the offline downloads cache `jellyglass-media-v1` (managed by the app itself).
+- Nothing from Jellyfin: images, API and media all bypass the worker (why: ARCHITECTURE.md, "Jellyfin over https and the service
+  worker"). Images use the browser's HTTP cache. The ones loaded through fetch()+blob: are also kept by the page in
+  `jellyfin-images-v2`, keyed without the token and deleted on logout.
+- The offline downloads cache `jellyglass-media-v1` is managed by the app itself.
 
 ### Radarr / Sonarr (optional)
 Settings > Integrations connects Jellyglass straight from the browser to Radarr and Sonarr (`/api/v3`, `X-Api-Key` header).

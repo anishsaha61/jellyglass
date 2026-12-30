@@ -8,7 +8,7 @@ import { forwardRef, useEffect, useRef, useState, type HTMLAttributes } from 're
 import { cx } from '@/lib/cx';
 import { useGlass } from '@/lib/glass';
 import { useAmbient } from '@/lib/glass/ambient';
-import { acquireImage, needsBlob } from '@/lib/jellyImage';
+import { acquireImage, canRetryAsBlob, needsBlob } from '@/lib/jellyImage';
 import '@/styles/glass/wallpaper.css';
 
 export type GlassBackdropProps = HTMLAttributes<HTMLDivElement>;
@@ -65,19 +65,18 @@ function AmbientLayer() {
     } else {
       // Mixed content (https page, http Jellyfin): fetch the tiny image and use a blob: URL for the CSS background.
       const resolved: Promise<{ src: string; release?: () => void }> = needsBlob(url) ? acquireImage(url, ctrl.signal) : Promise.resolve({ src: url });
-      resolved.then(
-        (h) => {
-          const img = new Image();
-          img.decoding = 'async';
-          img.onload = () => add(h.src, h.release);
-          img.onerror = () => {
-            h.release?.();
-            add(null);
-          };
-          img.src = h.src;
-        },
-        () => add(null),
-      );
+      const show = (h: { src: string; release?: () => void }) => {
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = () => add(h.src, h.release);
+        img.onerror = () => {
+          h.release?.();
+          if (canRetryAsBlob(h.src) && !cancelled) acquireImage(url, ctrl.signal).then(show, () => add(null));
+          else add(null);
+        };
+        img.src = h.src;
+      };
+      resolved.then(show, () => add(null));
     }
     return () => {
       cancelled = true;

@@ -5,7 +5,7 @@ import { useArrStore } from '@/arr/store';
 import { api, tokenParamName, fetchPublicSystemInfo } from '@/api/jellyfin';
 import type { BaseItemDto } from '@/api/types';
 import { useImageErrors } from '@/store/imageErrors';
-import { IMAGE_CACHE_NAME, needsBlob, swRouteWouldIntercept } from '@/lib/jellyImage';
+import { IMAGE_CACHE_NAME, needsBlob } from '@/lib/jellyImage';
 import { getGlassState } from '@/lib/glass/prefs';
 import { NAV_LENSES, navLensParams, defaultMode as navDefaultMode } from '@/lib/glass/navLens';
 
@@ -154,6 +154,37 @@ async function probeBlobImage(url: string): Promise<ImageProbe> {
     clearTimeout(timer);
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
+}
+
+interface WorkerProbe {
+  ok: boolean;
+  detail: string;
+  /** The active worker is from a build without the test handler. */
+  unanswered?: boolean;
+}
+
+/** Ask the service worker (public/diag-sw.js) to fetch `url` itself. */
+function probeWorker(worker: ServiceWorker, url: string, credentials: RequestCredentials): Promise<WorkerProbe> {
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    const finish = (r: WorkerProbe) => {
+      clearTimeout(timer);
+      ch.port1.close();
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ ok: false, unanswered: true, detail: 'no answer from the worker' }), TIMEOUT_MS + 2000);
+    ch.port1.onmessage = (e: MessageEvent<{ ok: boolean; type?: string; error?: string }>) =>
+      finish({ ok: e.data.ok, detail: e.data.ok ? `ok (${e.data.type})` : (e.data.error ?? 'failed') });
+    worker.postMessage({ type: 'jg-diag-fetch', url, credentials }, [ch.port2]);
+  });
+}
+
+let bust = 0;
+/** The same image under a URL no cache has seen, so only a real network load can succeed. */
+function uncached(url: string): string {
+  const u = new URL(url);
+  u.searchParams.set('jgdiag', `${Date.now()}-${++bust}`);
+  return u.href;
 }
 
 function describeProbe(p: FetchProbe): string {
@@ -315,11 +346,11 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
     add(
       G1,
       'sw-controller',
-      hasController ? 'warn' : 'pass',
+      'pass',
       'Service worker controlling this page',
       hasController
-        ? `yes (script ${scriptURL}). Image requests from this page pass through the worker's image route.`
-        : `no (registration: ${scriptURL}). Images go straight to the network.`,
+        ? `yes (script ${scriptURL}). Jellyfin requests do not go through it.`
+        : `no (registration: ${scriptURL}). The offline app shell is not active yet.`,
     );
     add(
       G1,
@@ -400,7 +431,7 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
     add(
       G2,
       'lna',
-      /denied/.test(lna) ? 'fail' : /prompt/.test(lna) && publicToPrivate ? 'warn' : 'pass',
+      /denied/.test(lna) ? 'fail' : /(?:local-network|local-network-access)=prompt/.test(lna) && publicToPrivate ? 'warn' : 'pass',
       'Local network permission',
       lna + (/prompt/.test(lna) && !publicToPrivate ? ' (not relevant: this is not a public-to-private request)' : ''),
     );
@@ -430,6 +461,7 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
   let headerProbe: FetchProbe | null = null;
   let lowerProbe: FetchProbe | null = null;
   let upgradedOk: boolean | null = null;
+  let workerBlocked = false; // the worker cannot fetch an image that this page can
   let blobOk: boolean | null = null; // fetch -> blob: URL -> <img>
   let blobActive = false; // the app itself uses the blob path for this URL
   let cacheHit: string | null = null;
@@ -472,6 +504,33 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
         add(G3, 'imgcache', 'warn', `Entry in ${IMAGE_CACHE}`, `lookup failed: ${errText(e)}`);
       }
 
+      // Worker first: the page's own probes below open connections that the worker could then reuse.
+      const worker = hasController ? navigator.serviceWorker.controller : null;
+      if (!worker) {
+        add(G3, 'sw-path', 'pass', 'Service worker image path', 'not tested: no worker controls this page');
+      } else {
+        const viaWorker = [
+          { creds: 'include' as const, ...(await probeWorker(worker, uncached(sampleUrl), 'include')) },
+          { creds: 'omit' as const, ...(await probeWorker(worker, uncached(sampleUrl), 'omit')) },
+        ];
+        const page = await probeImage(uncached(sampleUrl));
+        const lines = `worker: ${viaWorker.map((w) => `credentials ${w.creds}: ${w.detail}`).join('; ')}. Same image loaded by the page: ${page.detail}.`;
+        if (viaWorker.some((w) => w.unanswered)) {
+          add(G3, 'sw-path', 'warn', 'Service worker image path', `not tested: ${lines} The active worker may be from an older build.`);
+        } else if (viaWorker.every((w) => w.ok)) {
+          add(G3, 'sw-path', 'pass', 'Service worker image path', `${lines} This does not prove that the certificate is trusted: the worker can reuse a connection the page opened. For a strict test, force-stop Chrome, then open /settings/diagnostics directly.`);
+        } else {
+          workerBlocked = page.ok;
+          add(
+            G3,
+            'sw-path',
+            page.ok ? 'warn' : 'fail',
+            'Service worker image path',
+            lines + (page.ok ? ' Only the worker is blocked. The app loads images from the page, so they still work.' : ''),
+          );
+        }
+      }
+
       corsProbe = await probeFetch(sampleUrl, { mode: 'cors' });
       add(G3, 'fetch-cors', okImage(corsProbe) ? 'pass' : 'fail', 'fetch (cors) with ApiKey', describeProbe(corsProbe));
 
@@ -496,7 +555,11 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
 
       const img = await probeImage(sampleUrl);
       imageOk = img.ok;
-      add(G3, 'img', img.ok ? 'pass' : 'fail', '<img> load of the exact URL', img.detail);
+      add(G3, 'img', img.ok ? 'pass' : 'fail', '<img> load of the exact URL', `${img.detail} (may come from the browser cache)`);
+
+      const fresh = await probeImage(uncached(sampleUrl));
+      imageOk = img.ok && fresh.ok;
+      add(G3, 'img-fresh', fresh.ok ? 'pass' : 'fail', '<img> load bypassing every cache', fresh.detail);
 
       const imgNoRef = await probeImage(sampleUrl, 'no-referrer');
       add(G3, 'img-noref', imgNoRef.ok ? 'pass' : 'fail', '<img> load with referrerPolicy no-referrer', imgNoRef.detail);
@@ -505,18 +568,7 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
       blobOk = blobProbe.ok;
       blobActive = needsBlob(sampleUrl);
       add(G3, 'img-blob', blobProbe.ok ? 'pass' : 'fail', 'Image via fetch->blob', blobProbe.detail);
-      const intercepts = swRouteWouldIntercept(sampleUrl);
-      add(
-        G3,
-        'sw-route',
-        intercepts ? 'warn' : 'pass',
-        'Service worker image route would intercept this image',
-        (intercepts
-          ? 'yes: the image route (CacheFirst, https cross-origin Jellyfin images) handles this URL.'
-          : 'no: this build\'s image route only handles https cross-origin images, so this URL bypasses the worker.') +
-          ` The app loads it ${blobActive ? 'with fetch->blob (mixed-content workaround active)' : 'as a plain <img src>'}.` +
-          (hasController ? ' (A page controlled by an OLDER worker build still routes http images through it until the update is applied.)' : ''),
-      );
+      add(G3, 'img-path', 'pass', 'How the app loads this image', blobActive ? 'fetch->blob (mixed-content workaround active)' : 'plain <img src>, then fetch->blob if that fails');
 
       if (serverHttp) {
         const up = sampleUrl.replace(/^http:/i, 'https:');
@@ -535,6 +587,7 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
 
   // ---- d. Image error counter ---------------------------------------------
   const ie = useImageErrors.getState();
+  if (ie.recovered > 0) add('Live app', 'img-recovered', 'warn', 'Images that needed the fallback', `${ie.recovered} failed as a plain <img> and then loaded through fetch->blob`);
   add(
     'Live app',
     'img-errors',
@@ -552,6 +605,13 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
       severity: 'likely',
       title: 'This device is running an OLD build',
       fix: 'Press "Reset app" below (it unregisters the service worker, clears caches and reloads), then run the checks again. Fixes shipped later will not reach the phone until the update is applied.',
+    });
+  }
+  if (workerBlocked && server?.protocol === 'https:') {
+    causes.push({
+      severity: 'likely',
+      title: 'The Jellyfin certificate is probably not trusted by this device',
+      fix: 'The page reaches the server but the service worker does not. Chrome behaves like this when the certificate warning was tapped through instead of the certificate being trusted. Install the root certificate of your certificate authority on this phone (Caddy "tls internal": root.crt in its data folder, pki/authorities/local; Android: Settings > Security > Encryption & credentials > Install a certificate > CA certificate), then fully close and reopen the app.',
     });
   }
   if (imgFailing && blobOk === true) {
@@ -619,15 +679,6 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
         severity: 'possible',
         title: 'CORS: the server answers but does not allow this origin',
         fix: 'Add this site to the allowed CORS origins in Jellyfin (Dashboard > Networking > Known proxies / CORS), or serve both over the same origin through a reverse proxy.',
-      });
-    }
-    if (hasController && corsProbe && okImage(corsProbe)) {
-      causes.push({
-        severity: cacheHit ? 'likely' : 'possible',
-        title: cacheHit
-          ? 'Service worker image cache holds a bad entry for this image'
-          : 'Service worker is handling cross-origin image requests and failing',
-        fix: 'The server returns the image fine over fetch, but the <img> load fails while a service worker is in control. Press "Reset app" to clear the image cache. If it returns, the worker\'s image route must stop caching opaque (status 0) responses, because an opaque response can hide an earlier 401.',
       });
     }
     if (!causes.length) {

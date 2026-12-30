@@ -9,6 +9,7 @@ import { GlassButton, GlassSettingsPicker, GlassSheet } from '@/components/glass
 import { usePlaybackPrefs } from '@/hooks/usePlaybackPrefs';
 import { MAX_CONNECTIONS, MIN_CONNECTIONS, useDownloadPrefs } from '@/hooks/useDownloadPrefs';
 import { cx } from '@/lib/cx';
+import { ServerAddressSheet } from '@/components/ServerAddressSheet';
 import { IntegrationsSection } from '@/arr/IntegrationsSection';
 import { useGesturePrefs } from '@/lib/gestures/prefs';
 import { PLAYERS, isValidPackage, type PlayerId } from '@/external/intent';
@@ -181,6 +182,7 @@ export default function Settings() {
   const [dlPrefs, setDlPrefs] = useDownloadPrefs();
   const [gestures, setGestures] = useGesturePrefs();
   const [confirm, setConfirm] = useState(false);
+  const [editServer, setEditServer] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   const avatar = userId ? api.userImageUrl(userId, userImageTag ?? undefined, { maxWidth: 160 }) : undefined;
@@ -215,6 +217,9 @@ export default function Settings() {
         <Fact label="Address" wrap>
           {serverUrl ?? '-'}
         </Fact>
+        <button type="button" className="settings__row settings__row--button" onClick={() => setEditServer(true)}>
+          Change server address
+        </button>
         <button type="button" className="settings__row settings__row--button settings__row--danger" onClick={() => setConfirm(true)}>
           Sign out
         </button>
@@ -325,6 +330,8 @@ export default function Settings() {
           <Chevron />
         </Link>
       </Section>
+
+      <ServerAddressSheet open={editServer} onClose={() => setEditServer(false)} />
 
       <GlassSheet open={confirm} onClose={() => !signingOut && setConfirm(false)} title="Sign out?" aria-label="Confirm sign out">
         <p className="jg-muted">You will need to enter your password again to sign back in.</p>

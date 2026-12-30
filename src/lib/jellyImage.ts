@@ -3,13 +3,14 @@
 // Why: on https://app with http://192.168.x.x:8096 as Jellyfin, Chrome blocks/auto-upgrades `<img src="http://...">`
 // subresources, while fetch()/XHR to the same server work. So for exactly that situation (https page + http image URL)
 // we fetch() the bytes ourselves and hand the <img> a `blob:` URL, which is never mixed content and never taints a
-// canvas. Every other situation (https server, same origin, http page) keeps using plain <img src>: see `needsBlob`.
+// canvas. Every other situation (https server, same origin, http page) starts with plain <img src> (see `needsBlob`) and
+// falls back to this loader when that fails (see JellyImg).
 //
 // Features: in-flight dedupe, concurrency limit (6), AbortController cancel, in-memory LRU of object URLs (cap 300,
 // evicted URLs are revoked, URLs still in use are never evicted), and a persistent copy in the Cache API
 // (`jellyfin-images-v2`, keyed by the URL WITHOUT its ApiKey so tokens are never stored).
 
-/** Cache API name; shared with the service worker's runtime image route and wiped on logout. */
+/** Cache API name; wiped on logout. */
 export const IMAGE_CACHE_NAME = 'jellyfin-images-v2';
 const MAX_ENTRIES = 300;
 const MAX_CONCURRENT = 6;
@@ -56,16 +57,12 @@ export function imageKey(url: string): string {
   }
 }
 
-/** Would the service worker's runtime image route intercept this URL? Mirrors the predicate in vite.config.ts. */
-export function swRouteWouldIntercept(url: string): boolean {
+/** Can a failed plain <img src=url> be retried through fetch()+blob? Only for http(s) images on another origin. */
+export function canRetryAsBlob(url: string | null | undefined): url is string {
+  if (!url || typeof location === 'undefined') return false;
   try {
     const u = new URL(url, location.href);
-    if (u.origin === location.origin) return false;
-    if (u.protocol !== 'https:') return false;
-    const p = u.pathname;
-    if (!p.includes('/Items/') || !p.includes('/Images/')) return false;
-    if (/\/(Videos|Audio|Sessions)\//i.test(p) || /\.(m3u8|ts|m4s)$/i.test(p)) return false;
-    return true;
+    return /^https?:$/.test(u.protocol) && u.origin !== location.origin;
   } catch {
     return false;
   }
@@ -182,12 +179,25 @@ async function fetchImage(url: string, signal: AbortSignal): Promise<Response> {
   }
 }
 
+const RETRY_DELAY_MS = 1200;
+/** One more try after a network failure (Wi-Fi waking up, server restarting), skipping the HTTP cache. */
+async function fetchWithRetry(url: string, signal: AbortSignal): Promise<Response> {
+  try {
+    return await fetchImage(url, signal);
+  } catch (err) {
+    if (signal.aborted || navigator.onLine === false) throw err;
+    await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+    if (signal.aborted) throw err;
+    return fetch(url, { credentials: 'omit', signal, cache: 'reload' });
+  }
+}
+
 async function run(e: Entry): Promise<string> {
   const ctrl = (e.ctrl = new AbortController());
   let blob = await persistedGet(e.key);
   if (ctrl.signal.aborted) throw new DOMException('aborted', 'AbortError');
   if (!blob) {
-    const res = await fetchImage(e.url, ctrl.signal);
+    const res = await fetchWithRetry(e.url, ctrl.signal);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     blob = await res.blob();
     if (blob.size === 0 || (blob.type && !blob.type.startsWith('image/'))) throw new Error(`not an image (${blob.type || 'empty'})`);

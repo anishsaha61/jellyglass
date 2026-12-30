@@ -17,6 +17,8 @@ import {
 } from '@/components/media';
 import { GearIcon } from '@/components/media/icons';
 import { cx } from '@/lib/cx';
+import { isMixedContent, isNetworkError } from '@/api/jellyfin';
+import { ServerAddressSheet } from '@/components/ServerAddressSheet';
 import { useOnlineStatus } from '@/offline/useOnlineStatus';
 import { useAmbientFromItem } from '@/hooks/useAmbientFromItem';
 import { useBoxSets } from '@/hooks/useCollections';
@@ -101,6 +103,7 @@ export default function Home() {
   useAmbientFromItem(heroItems.length ? (heroActive ?? heroItems[0]) : resume.isLoading || latest.some((q) => q.isLoading) ? undefined : null);
 
   const online = useOnlineStatus();
+  const [editServer, setEditServer] = useState(false);
   const chipsRef = useRef<HTMLElement | null>(null);
   useSwipeHandoff(chipsRef, views.data?.Items.length ?? -1);
   const initialLoading = views.isLoading;
@@ -108,20 +111,36 @@ export default function Home() {
 
   // Offline, react-query pauses fetches (no error, endless skeletons): show the offline state instead.
   if (views.isError || (!online && !views.data)) {
+    const unreachable = online && isNetworkError(views.error);
+    const url = api.serverUrl ?? 'your server';
     return (
       <div className="jg-page home">
         <StateMessage
           tone="error"
           title={online ? "Couldn't load your libraries" : "You're offline"}
-          message={online ? (views.error instanceof Error ? views.error.message : undefined) : 'Your server cannot be reached right now.'}
+          message={
+            unreachable
+              ? `No answer from ${url}.${isMixedContent(url) ? ' If the server now uses https, update its address.' : ''}`
+              : online
+                ? views.error instanceof Error
+                  ? views.error.message
+                  : undefined
+                : 'Your server cannot be reached right now.'
+          }
           onRetry={online ? () => void views.refetch() : undefined}
         >
-          {!online ? (
+          {unreachable ? (
+            <button type="button" className="link-button" onClick={() => setEditServer(true)}>
+              Change server address
+            </button>
+          ) : null}
+          {!online || unreachable ? (
             <Link to="/downloads" className="state-message__link">
               Open your downloads
             </Link>
           ) : null}
         </StateMessage>
+        <ServerAddressSheet open={editServer} onClose={() => setEditServer(false)} />
       </div>
     );
   }

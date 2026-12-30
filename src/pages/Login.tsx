@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { GlassButton, GlassInput, GlassPanel } from '@/components/glass';
 import { useAuth } from '@/store/auth';
 import { isMixedContent, resolveServer, serverUrlCandidates, supportsModernRoutes } from '@/api/jellyfin';
+import { httpsCandidates } from '@/lib/serverAddress';
 import './Login.css';
 
 const REMEMBER_KEY = 'jellyglass.rememberServer';
@@ -79,6 +80,24 @@ export default function Login() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Saved/typed http address that no longer answers: look for the same host on https.
+  async function tryHttps() {
+    const seq = ++checkSeq.current;
+    setCheck({ state: 'checking' });
+    for (const candidate of httpsCandidates(server.trim())) {
+      try {
+        const { url } = await resolveServer(candidate);
+        if (seq !== checkSeq.current) return;
+        setServer(url);
+        return void runCheck(url);
+      } catch {
+        /* next candidate */
+      }
+    }
+    if (seq !== checkSeq.current) return;
+    setCheck({ state: 'error', kind: 'network', message: 'No https answer on the usual ports. Type the full https address, including its port.' });
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -152,6 +171,11 @@ export default function Login() {
                 Retry
               </button>
             ) : null}
+            {check.state === 'error' && httpsCandidates(server.trim()).length ? (
+              <button type="button" className="link-button" onClick={() => void tryHttps()}>
+                Try https
+              </button>
+            ) : null}
           </div>
 
           <GlassInput
@@ -195,8 +219,8 @@ export default function Login() {
           <div className="login__hints" role="note">
             {mixedContent ? (
               <p className="jg-warning">
-                This app is loaded over HTTPS but the server address is HTTP. Browsers block that (mixed content), so
-                sign-in will fail. Use an HTTPS address for Jellyfin, for example behind a reverse proxy.
+                This app is loaded over HTTPS but the server address is HTTP. Browsers usually block that (mixed content).
+                Chrome can allow it for a local IP address. Otherwise use an HTTPS address, for example behind a reverse proxy.
               </p>
             ) : null}
             {check.state === 'error' && check.kind === 'network' && !mixedContent ? (
@@ -213,6 +237,7 @@ export default function Login() {
           <ul>
             <li>Use the full address, for example https://jellyfin.example.com or http://192.168.1.10:8096.</li>
             <li>If Jellyglass is installed from an HTTPS site, your server must also be reachable over HTTPS.</li>
+            <li>Own certificate authority (Caddy "tls internal"): install its root certificate on this phone. Tapping past the browser warning is temporary and breaks some features.</li>
             <li>Your server must allow cross-origin (CORS) requests from this app's origin.</li>
           </ul>
         </details>

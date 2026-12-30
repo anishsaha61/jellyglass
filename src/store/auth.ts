@@ -2,7 +2,8 @@
 import { clearImageCaches } from '@/lib/jellyImage';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { api, resolveServer, type JellyfinClient } from '@/api/jellyfin';
+import { ApiError, api, resolveServer, type JellyfinClient } from '@/api/jellyfin';
+import { sameServerId } from '@/lib/serverAddress';
 import { getDeviceId } from '@/lib/device';
 import { queryClient } from '@/lib/queryClient';
 
@@ -22,6 +23,11 @@ export interface AuthState {
 
   /** Resolve server, authenticate, persist session. Throws Error with a user-facing message. */
   login: (serverInput: string, username: string, password: string) => Promise<void>;
+  /**
+   * Point the session at a new address of the SAME server (checked by server id) without signing out. The first
+   * address that answers wins. Downloads are keyed by item id, so they are unaffected. Throws a user-facing Error.
+   */
+  changeServer: (addresses: string[]) => Promise<void>;
   /** Clear the session (best-effort server logout unless `remote` is false) and cached queries. */
   logout: (opts?: { remote?: boolean }) => Promise<void>;
 }
@@ -78,11 +84,37 @@ export const useAuth = create<AuthState>()(
         queryClient.clear();
       },
 
+      async changeServer(addresses) {
+        let found: Awaited<ReturnType<typeof resolveServer>> | null = null;
+        let lastErr: unknown;
+        for (const a of addresses) {
+          try {
+            found = await resolveServer(a);
+            break;
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        if (!found) throw lastErr instanceof Error ? lastErr : new Error('Could not reach the server.');
+        const { url, info } = found;
+        // Checked before the token is ever sent to the new address.
+        if (!sameServerId(info.Id, get().serverId)) {
+          throw new Error(`${info.ServerName ?? 'That address'} is a different Jellyfin server. Sign out first, then sign in there.`);
+        }
+        const auth = api.authHeader();
+        const res = await fetch(`${url}/Users/Me`, { headers: { Accept: 'application/json', Authorization: auth, 'X-Emby-Authorization': auth } });
+        if (!res.ok) {
+          throw new ApiError(res.status, url, res.status === 401 ? 'The server no longer accepts this sign-in. Sign out and sign in again.' : `Server responded ${res.status}`);
+        }
+        set({ serverUrl: url, serverName: info.ServerName ?? get().serverName, serverVersion: info.Version ?? get().serverVersion, lastServerInput: url });
+        await queryClient.resetQueries();
+      },
+
       async logout(opts) {
         if (opts?.remote !== false && get().token) await api.logout();
         set({ ...signedOut });
         queryClient.clear();
-        // Cached poster/backdrop images (service worker + in-page blob loader) belong to the signed-out user.
+        // Cached poster/backdrop images (in-page blob loader) belong to the signed-out user.
         clearImageCaches();
       },
     }),

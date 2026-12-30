@@ -6,15 +6,20 @@ import { create } from 'zustand';
 interface ImageErrorState {
   count: number;
   firstUrl: string | null;
+  /** Plain <img> loads that failed but then worked through the fetch()+blob fallback. */
+  recovered: number;
   record: (url: string) => void;
+  recordRecovered: () => void;
   reset: () => void;
 }
 
 export const useImageErrors = create<ImageErrorState>((set) => ({
   count: 0,
   firstUrl: null,
+  recovered: 0,
   record: (url) => set((s) => ({ count: s.count + 1, firstUrl: s.firstUrl ?? url })),
-  reset: () => set({ count: 0, firstUrl: null }),
+  recordRecovered: () => set((s) => ({ recovered: s.recovered + 1 })),
+  reset: () => set({ count: 0, firstUrl: null, recovered: 0 }),
 }));
 
 /** Shared `onError` handler for <img> elements that show Jellyfin artwork. */

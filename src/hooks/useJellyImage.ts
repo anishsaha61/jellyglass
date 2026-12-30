@@ -23,9 +23,10 @@ interface Resolved {
 /**
  * @param url     Jellyfin image URL (undefined -> idle).
  * @param enabled Set false to postpone loading (e.g. until scrolled near the viewport). Ignored for plain URLs.
+ * @param force   Use fetch()+blob: even where a plain URL is the default (retry after a failed <img>).
  */
-export function useImageSrc(url: string | null | undefined, enabled = true): ImageSrc {
-  const blob = needsBlob(url);
+export function useImageSrc(url: string | null | undefined, enabled = true, force = false): ImageSrc {
+  const blob = needsBlob(url) || (force && !!url);
   const [state, setState] = useState<Resolved | null>(null);
 
   useEffect(() => {

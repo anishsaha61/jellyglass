@@ -1,0 +1,3 @@
+.server-address { display: grid; gap: var(--jg-space-3); }
+.server-address p { margin: 0; }
+.server-address__actions { display: flex; justify-content: flex-end; gap: var(--jg-space-2); margin-top: var(--jg-space-2); }

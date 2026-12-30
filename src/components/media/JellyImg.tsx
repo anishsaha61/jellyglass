@@ -1,10 +1,10 @@
 // <img> for Jellyfin artwork. Plain <img src> everywhere except mixed content (https page + http image URL), where the
-// bytes are fetched and shown via a blob: URL (see src/lib/jellyImage.ts). Failures are counted in the shared image-error
+// bytes are fetched and shown via a blob: URL (see src/lib/jellyImage.ts). A plain <img> that fails is retried that way once. Failures are counted in the shared image-error
 // store and reported through `onFail` so callers can keep their placeholder / fallback letter.
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type SyntheticEvent } from 'react';
 import { useImageSrc } from '@/hooks/useJellyImage';
-import { needsBlob } from '@/lib/jellyImage';
-import { onImgError } from '@/store/imageErrors';
+import { canRetryAsBlob, needsBlob } from '@/lib/jellyImage';
+import { onImgError, useImageErrors } from '@/store/imageErrors';
 
 export interface JellyImgProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onError'> {
   src: string | undefined;
@@ -29,8 +29,9 @@ function pickFromSrcSet(srcSet: string | undefined, fallback: string): string {
 }
 
 export function JellyImg({ src, srcSet, onFail, onLoad, loading, ...rest }: JellyImgProps) {
-  const blobMode = needsBlob(src);
-  if (!blobMode) {
+  const [failedPlain, setFailedPlain] = useState<string | null>(null);
+  const retrying = !!src && failedPlain === src;
+  if (!needsBlob(src) && !retrying) {
     return (
       <img
         {...rest}
@@ -39,19 +40,20 @@ export function JellyImg({ src, srcSet, onFail, onLoad, loading, ...rest }: Jell
         loading={loading}
         onLoad={onLoad}
         onError={(e: SyntheticEvent<HTMLImageElement>) => {
+          if (canRetryAsBlob(src)) return setFailedPlain(src); // counted only if the retry fails too
           onImgError(e);
           onFail?.();
         }}
       />
     );
   }
-  return <BlobImg {...rest} src={pickFromSrcSet(srcSet, src!)} lazy={loading === 'lazy'} onFail={onFail} onLoad={onLoad} />;
+  return <BlobImg {...rest} src={pickFromSrcSet(srcSet, src!)} lazy={!retrying && loading === 'lazy'} retrying={retrying} onFail={onFail} onLoad={onLoad} />;
 }
 
-function BlobImg({ src, lazy, onFail, onLoad, alt, ...rest }: Omit<JellyImgProps, 'srcSet' | 'loading'> & { src: string; lazy: boolean }) {
+function BlobImg({ src, lazy, retrying, onFail, onLoad, alt, ...rest }: Omit<JellyImgProps, 'srcSet' | 'loading'> & { src: string; lazy: boolean; retrying: boolean }) {
   const ref = useRef<HTMLImageElement | null>(null);
   const [near, setNear] = useState(!lazy);
-  const { src: blobSrc, status } = useImageSrc(src, near);
+  const { src: blobSrc, status } = useImageSrc(src, near, retrying);
 
   // Native loading="lazy" does not apply to blob URLs: only start fetching when the element is near the viewport.
   useEffect(() => {
@@ -70,6 +72,10 @@ function BlobImg({ src, lazy, onFail, onLoad, alt, ...rest }: Omit<JellyImgProps
     io.observe(el);
     return () => io.disconnect();
   }, [near]);
+
+  useEffect(() => {
+    if (retrying && status === 'ready') useImageErrors.getState().recordRecovered();
+  }, [retrying, status]);
 
   const failedRef = useRef<string | null>(null);
   useEffect(() => {

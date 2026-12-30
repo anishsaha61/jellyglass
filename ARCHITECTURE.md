@@ -158,7 +158,7 @@ getSimilar(itemId, limit?, signal?): Promise<QueryResult<BaseItemDto>>
 search(term, { limit?, includeItemTypes?, startIndex? }?, signal?): Promise<QueryResult<BaseItemDto>>
 
 // images (URLs carry `ApiKey=<token>` because <img> can't send headers and Jellyfin 12 rejects unauthenticated
-// image requests; `tag` param enables long-term caching; the SW strips the token from its cache key)
+// image requests; `tag` param enables long-term caching; loaded by the page, never through the service worker)
 imageUrl(item, 'Primary'|'Backdrop'|'Logo'|'Thumb'|..., { maxWidth?, maxHeight?, fillWidth?, fillHeight?, quality?, index?, format? }): string | undefined
 imageUrlById(itemId, type, opts?, tag?): string
 personImageUrl(personId, tag?, opts?): string | undefined
@@ -579,7 +579,7 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 | `jellyglass.offlineTrackChoice` | `offline/sidecars` | last audio / subtitle stream picked per downloaded item (max 200) |
 | `jellyglass.audioServerPerf` | `offline/audioExtract` | measured server speed for extra audio tracks (conversion x real time, copy MB/s) |
 | Cache `jellyglass-media-v1` | `offline/downloads.ts` | media bytes of LEGACY downloads (app-managed; read by `getDownloadBlob` and the SW play route) |
-| Cache `jellyfin-images-v2` | service worker (workbox) | Jellyfin images, CacheFirst |
+| Cache `jellyfin-images-v2` | `src/lib/jellyImage.ts` | Images fetched through fetch()+blob: (http server on an https page, or a retried plain `<img>`) |
 
 ## Coding conventions
 
@@ -596,3 +596,24 @@ radii, spacing, font, motion, safe areas, `--jg-tabbar-height`, `--jg-rail-width
 - Ticks: always convert with `src/lib/time.ts`.
 - Accessibility: real `<button>`/`<a>`, `aria-label` on icon-only buttons, respect `prefers-reduced-motion`.
 - Keep `npm run typecheck` and `npm run build` green.
+
+## Jellyfin over https and the service worker
+
+**Jellyfin requests never go through the service worker** (no workbox `runtimeCaching`). Keep it that way:
+
+- If the server's certificate was only accepted by tapping through Chrome's warning (own CA such as Caddy `tls internal`, root
+  not installed on the device), Chrome honours that for requests made by the page but refuses requests made by a worker.
+  An earlier CacheFirst image route therefore broke every poster on https servers while the API kept working. A worker request
+  can still succeed by reusing a connection that the page opened, so single probes look fine.
+- A worker cannot show the Local Network Access prompt.
+- `<img>` responses are opaque, so that route never stored anything either.
+
+Image loading: plain `<img>`, then one retry through fetch()+blob: (`JellyImg`, `canRetryAsBlob`), with one delayed network retry in
+`jellyImage.ts`. Only a final failure is counted in `useImageErrors`; recovered ones are counted separately.
+
+Server moved (http to https, new port): `useAuth().changeServer(addresses)` keeps the session if the new address reports the same
+server id, which is checked before the token is sent. UI: `ServerAddressSheet` (Settings > Account, Home error state); Login has
+"Try https". Downloads are keyed by item id and are unaffected.
+
+Diagnostics > "Service worker image path" asks the worker (`public/diag-sw.js`) to fetch an uncached image. A failure while the page
+loads the same image points to an untrusted certificate. A pass is not proof of trust, because of connection reuse.

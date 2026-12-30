@@ -61,5 +61,9 @@ Browsers block an HTTPS page from calling an HTTP API. If Jellyglass is served o
 installing it as a PWA), your Jellyfin server must also be HTTPS. During local development
 (`http://localhost:5173`) an HTTP Jellyfin address such as `http://192.168.1.10:8096` works fine.
 
+A LAN-only setup with Caddy and its own certificate authority works too. See "Jellyfin over https on the LAN" in DEPLOY.md;
+the CA's root certificate has to be installed on every device. If the address changes later, use Settings > Change server
+address: you stay signed in and keep your downloads.
+
 You can type the server address with or without a scheme, and pasting the Jellyfin web URL
 (`.../web/index.html#/home`) also works.
