@@ -26,6 +26,10 @@ enter() { adb shell input keyevent KEYCODE_ENTER; }
 curl -sf --cacert "$SRV/ca.crt" --connect-to 10.0.2.2:8443:127.0.0.1:8443 "$URL/System/Info/Public" || { cat "$SRV/out.txt"; echo "::error::the fake server is not running"; exit 1; }
 echo; : > "$REQ"
 adb install -r "$APK"
+# The slow emulator's launcher likes to stop responding; its dialog would take our taps. ANRs of the
+# app itself are looked for in the log at the end.
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null || true
 adb logcat -c
 
 echo "== starts and draws"
@@ -84,6 +88,7 @@ echo "== log"
 adb logcat -d > "$OUT/logcat.txt"
 grep -E "GPU:|AndroidRuntime" "$OUT/logcat.txt" | tail -20 || true
 ! grep -qE "FATAL EXCEPTION|panic:|cannot draw" "$OUT/logcat.txt" || fail "crash or panic in the log"
+! grep -q "ANR in $PKG" "$OUT/logcat.txt" || fail "the app stopped responding"
 ! grep -q "ci-token" "$OUT/logcat.txt" || fail "the access token is in the log"
 
 print_shots
