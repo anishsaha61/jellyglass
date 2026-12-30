@@ -142,15 +142,23 @@ impl Phone {
 
     /// Tap the button with this name, wherever it is.
     fn press(&mut self, name: &str) {
-        let end = Instant::now() + Duration::from_secs(12);
-        loop {
+        let end = Instant::now() + Duration::from_secs(20);
+        for i in 0.. {
             self.settle(0.3);
-            if let Some((_, r)) = self.ui.marks().iter().find(|(n, _)| n == name) {
+            if i % 4 == 3 && self.has("hero play") && !self.has(name) {
+                self.scroll(250.0); // further down the home page
+            }
+            if let Some(r) = self.ui.marks().iter().find(|(n, _)| n == name).map(|m| m.1) {
                 let (c, h) = (r.center(), self.size[1] as f32 / self.ppp);
-                let fixed = r.height() > 53.0 && c.y > h - 100.0; // the tab bar
+                let fixed = ["Home", "Search", "Requests", "Downloads", "Settings"].contains(&name);
                 if !fixed && (c.y > h - 118.0 || c.y < 60.0) && self.insets.keyboard <= 0.0 {
                     self.scroll((c.y - h * 0.5).clamp(-300.0, 300.0));
                     continue;
+                }
+                let before = r;
+                self.settle(0.2);
+                if !self.ui.marks().iter().any(|m| m.0 == name && m.1 == before) {
+                    continue; // still moving
                 }
                 self.tap(c.x, c.y);
                 return;
@@ -159,7 +167,6 @@ impl Phone {
         }
     }
 
-    #[allow(dead_code)]
     fn has(&self, name: &str) -> bool {
         self.ui.marks().iter().any(|m| m.0 == name)
     }
@@ -286,7 +293,7 @@ fn home(p: &mut Phone, only: &str) {
         ("tablet-land", [2560, 1600], 2.0, bars(24.0, 0.0)),
         ("small-tablet", [1200, 1920], 2.0, bars(24.0, 0.0)),
     ];
-    for (name, size, ppp, insets) in screens.into_iter().filter(|s| only.is_empty() || only == s.0) {
+    for (name, size, ppp, insets) in screens.iter().copied().filter(|s| only.is_empty() || only == s.0) {
         (p.size, p.ppp, p.insets) = (size, ppp, insets);
         p.settle(1.5);
         let n = p.ui.app().read(|s| s.home().unwrap().latest.len());
@@ -301,6 +308,32 @@ fn home(p: &mut Phone, only: &str) {
             p.shot(&format!("{name}-rows-{i}"));
         }
         p.press_tab_home();
+    }
+    if only == "offline" {
+        println!("stop the server now");
+        while p.ui.app().read(|s| s.connection != jellyglass_app::Connection::Offline) {
+            std::thread::sleep(Duration::from_secs(1));
+            p.send(Msg::Refresh);
+        }
+        p.shot("offline");
+        (p.size, p.ppp, p.insets) = (screens[4].1, screens[4].2, screens[4].3);
+        p.shot("offline-tablet-land");
+    }
+    if only == "play" {
+        // A series that was never opened: plays its first episode.
+        let series = p.ui.app().read(|s| s.home().unwrap().latest[1].1[0].name.clone());
+        for _ in 0..6 {
+            if p.has(&format!("hero {series}")) {
+                break;
+            }
+            p.swipe(pos2(380.0, 300.0), pos2(80.0, 300.0));
+            p.settle(1.5);
+        }
+        assert!(p.has(&format!("hero {series}")));
+        p.press("hero play");
+        p.until("playback", |s| s.playing.is_some());
+        p.shot("after-play");
+        return;
     }
     if only == "idle" {
         p.settle(3.0);

@@ -43,7 +43,7 @@ the glass. winit is not used: it allows one event loop per process, and its Andr
 
 ## What it does
 
-- Browse, search, resume and mark watched. Pages seen before open without the server.
+- Home: large cards for what to continue and what is new, then rows. Browse, search, resume and mark watched. Pages seen before open without the server.
 - Play in ExoPlayer with audio and subtitle choice; converts audio, or after asking video, if the phone can't decode it.
 - Download films, episodes and seasons over several connections, in the background, and play them offline. Progress made
   offline is sent later with its original date, unless the server has something newer.
@@ -56,6 +56,9 @@ that the app has to be opened again. After a restart of the phone or a kill, dow
 
     cargo test --workspace
     cargo run -p jellyglass-ui --example shot -- http://SERVER OUTDIR   # screenshots of every screen, no phone needed
+
+With `home` as a third argument it shows only the home page, on phones and tablets both ways up (a fourth picks one, or
+`offline`, `play`, `idle`).
 
 `shot` signs in as demo / demo and expects a mock server's titles; for the request screens also a Radarr on port 17878 and a
 Sonarr on 18989, e.g. `ci/fake_arr.py DIR 17878 18989` (DIR with a `poster.jpg` and no `server.pem`).

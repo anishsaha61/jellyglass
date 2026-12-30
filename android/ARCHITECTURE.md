@@ -265,6 +265,10 @@ pick the wrong winner; accepted.
 - Clear iOS 26 style on every control and all floating chrome; posters, artwork and text are not glass, and cards that hold
   text are flat panes with a rim. Three levels (`gpu.rs`): the page; its controls, which refract the page; floating chrome,
   which refracts both.
+- Home cards (`screens/hero.rs`): the sharp picture melts into a 48x96 blurred copy of itself, made once by the image worker,
+  so text is readable over any art without a blur per frame. Only the card shown and its neighbours are fetched, at the size
+  of what is seen of them. The carousel is a paged region of `scroll.rs`: a swipe locks to one axis, so it cannot scroll the
+  page and turn a card at once. Between turns (8 s) no frame is drawn.
 - One blur per level, shared by all of its panels. A screen without controls in the page skips the middle level. Controls use
   a cheaper shader without colour fringes or shadow. "Less glass" draws controls as flat shapes.
 - All controls go through `widgets::control` (tints: `Tone`) and `gpu::glass`. Draw them with the painter from `widgets::over`,

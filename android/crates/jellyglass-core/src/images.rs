@@ -9,8 +9,10 @@ use std::{
 };
 
 /// Server-side sizes. Using a few fixed widths keeps the cache hit rate high.
+const BUCKETS: [u32; 7] = [160, 240, 360, 540, 800, 1280, 1920];
+
+/// The size to ask for to fill `px` pixels.
 pub fn bucket_width(px: f32) -> u32 {
-    const BUCKETS: [u32; 7] = [160, 240, 360, 540, 800, 1280, 1920];
     BUCKETS.into_iter().find(|b| *b as f32 >= px * 0.9).unwrap_or(1920)
 }
 
@@ -95,16 +97,21 @@ pub fn cache_key(base: &str, image: &ImageRef, width: u32) -> String {
     format!("{base}|{}|{}|{}|{width}", image.item_id, image.kind, image.tag)
 }
 
-/// From disk if possible, else from the server.
+/// From disk if possible, else from the server. Without the server any size will do, e.g. after the
+/// screen was turned.
 pub fn fetch(client: &Client, cache: &DiskCache, image: &ImageRef, width: u32) -> Result<Vec<u8>> {
     let base = client.base()?;
     let key = cache_key(base, image, width);
     if let Some(bytes) = cache.get(&key) {
         return Ok(bytes);
     }
-    let bytes = client.get_bytes(&url(base, image, width))?;
-    cache.put(&key, &bytes);
-    Ok(bytes)
+    match client.get_bytes(&url(base, image, width)) {
+        Ok(bytes) => {
+            cache.put(&key, &bytes);
+            Ok(bytes)
+        }
+        Err(e) => BUCKETS.iter().rev().find_map(|w| cache.get(&cache_key(base, image, *w))).ok_or(e),
+    }
 }
 
 /// Pictures of downloaded items: one size, kept until nothing needs them any more.

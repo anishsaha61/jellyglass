@@ -45,6 +45,9 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, top: f32, id: Id) -> f32
     let slides = hero::pick(home);
     if !slides.is_empty() {
         y = hero::draw(ui, cx, s, &slides, y, size, id.with("hero")) + 14.0;
+    } else if let Some(l) = home.libraries.first() {
+        cx.wallpaper = l.wide().map(Into::into);
+        y = note(ui, y, "Nothing to continue yet. Pick a library to start.");
     }
     if !home.resume.is_empty() {
         y = row(ui, cx, y, "Continue watching", &home.resume, true, id.with("resume")) + BREATH;
@@ -120,7 +123,7 @@ fn libraries(ui: &Ui, cx: &mut Cx, y: f32, all: &[Item], id: Id) -> f32 {
     // A few share the width; many scroll.
     let n = all.len() as f32;
     let shared = (s.width() - 2.0 * MARGIN - (n - 1.0) * POSTER_GAP) / n;
-    let width = if shared >= 160.0 { shared.min(card_width(ui, true)) } else { 168.0 };
+    let width = if shared >= 150.0 { shared.min(card_width(ui, true)) } else { 168.0 };
     let size = vec2(width, width * 0.5625);
     let area = Rect::from_min_size(pos2(s.left(), y + 36.0), vec2(s.width(), size.y + 26.0));
     if ui.is_rect_visible(area.expand2(vec2(0.0, 40.0))) {
