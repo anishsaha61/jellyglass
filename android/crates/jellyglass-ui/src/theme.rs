@@ -76,7 +76,11 @@ pub fn install(ctx: &egui::Context, system: &[PathBuf]) {
         s.visuals.text_cursor.stroke = egui::Stroke::new(2.0, ACCENT);
     });
     // A finger is less steady than a mouse; must match the slop in scroll.rs.
-    ctx.options_mut(|o| o.input_options.max_click_dist = crate::scroll::SLOP);
+    ctx.options_mut(|o| {
+        o.input_options.max_click_dist = crate::scroll::SLOP;
+        // Measured between frames: a short tap during one slow frame must still count.
+        o.input_options.max_click_duration = 2.0;
+    });
 }
 
 pub fn font(t: T) -> FontId {
