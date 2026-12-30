@@ -54,7 +54,10 @@ impl From<rusqlite::Error> for MigrateError {
 
 pub(crate) fn run(conn: &mut Connection, steps: &[&str]) -> Result<(), MigrateError> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let done = usize::try_from(version).ok().filter(|v| *v <= steps.len()).ok_or(MigrateError::TooNew(version))?;
+    let done = usize::try_from(version)
+        .ok()
+        .filter(|v| *v <= steps.len())
+        .ok_or(MigrateError::TooNew(version))?;
     for (i, sql) in steps.iter().enumerate().skip(done) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;

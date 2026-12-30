@@ -103,7 +103,9 @@ impl Store {
         match Self::try_open(path, steps) {
             Ok(store) => Ok((store, Some(Reset { reason, kept_as }))),
             Err(MigrateError::Sql(e)) => Err(e.into()),
-            Err(MigrateError::TooNew(v)) => Err(Error::Database(format!("schema {v} in a new file"))),
+            Err(MigrateError::TooNew(v)) => {
+                Err(Error::Database(format!("schema {v} in a new file")))
+            }
         }
     }
 
@@ -111,7 +113,9 @@ impl Store {
         match Self::prepare(Connection::open_in_memory()?, migrations::STEPS) {
             Ok(store) => Ok(store),
             Err(MigrateError::Sql(e)) => Err(e.into()),
-            Err(MigrateError::TooNew(v)) => Err(Error::Database(format!("schema {v} in a new file"))),
+            Err(MigrateError::TooNew(v)) => {
+                Err(Error::Database(format!("schema {v} in a new file")))
+            }
         }
     }
 
@@ -138,7 +142,14 @@ impl Store {
             .optional()?)
     }
 
-    pub fn put_page(&self, server_id: &str, user_id: &str, key: &str, json: &str, fetched_at: i64) -> Result<()> {
+    pub fn put_page(
+        &self,
+        server_id: &str,
+        user_id: &str,
+        key: &str,
+        json: &str,
+        fetched_at: i64,
+    ) -> Result<()> {
         self.conn
             .prepare_cached("INSERT OR REPLACE INTO page_cache(server_id, user_id, key, json, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5)")?
             .execute(params![server_id, user_id, key, json, fetched_at])?;
@@ -158,7 +169,10 @@ impl Store {
     /// that unsynced progress reaches the server when the same user signs in again.
     pub fn sign_out(&mut self, server_id: &str, user_id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM page_cache WHERE server_id = ?1 AND user_id = ?2", [server_id, user_id])?;
+        tx.execute(
+            "DELETE FROM page_cache WHERE server_id = ?1 AND user_id = ?2",
+            [server_id, user_id],
+        )?;
         tx.execute("DELETE FROM playback_session", [])?;
         Ok(tx.commit()?)
     }
@@ -178,7 +192,8 @@ impl Store {
             if let Some(p) = progress {
                 insert_progress(tx, p)?;
             }
-            tx.execute("DELETE FROM playback_session WHERE id = ?1", [session_id]).map(|_| ())
+            tx.execute("DELETE FROM playback_session WHERE id = ?1", [session_id])
+                .map(|_| ())
         })
     }
 
@@ -195,11 +210,17 @@ impl Store {
     /// Remove a row the server has (or does not want). If newer progress replaced it while the
     /// request was running, the id no longer exists, the newer row stays, and this returns false.
     pub fn outbox_delete(&self, id: i64) -> Result<bool> {
-        Ok(self.conn.execute("DELETE FROM outbox WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn
+            .execute("DELETE FROM outbox WHERE id = ?1", [id])?
+            > 0)
     }
 
     pub fn outbox_failed(&self, id: i64) -> Result<()> {
-        self.conn.execute("UPDATE outbox SET attempts = attempts + 1 WHERE id = ?1", [id])?;
+        self.conn.execute(
+            "UPDATE outbox SET attempts = attempts + 1 WHERE id = ?1",
+            [id],
+        )?;
         Ok(())
     }
 
@@ -230,12 +251,21 @@ impl Store {
     }
 
     pub fn playback(&self, id: &str) -> Result<Option<PlaybackSession>> {
-        Ok(self.conn.query_row(&format!("{SELECT_PLAYBACK} WHERE id = ?1"), [id], playback_row).optional()?)
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{SELECT_PLAYBACK} WHERE id = ?1"),
+                [id],
+                playback_row,
+            )
+            .optional()?)
     }
 
     /// Oldest first. At startup these are the playbacks a process kill cut short.
     pub fn playbacks(&self) -> Result<Vec<PlaybackSession>> {
-        let mut stmt = self.conn.prepare(&format!("{SELECT_PLAYBACK} ORDER BY updated_at, id"))?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{SELECT_PLAYBACK} ORDER BY updated_at, id"))?;
         let rows = stmt.query_map([], playback_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -243,16 +273,25 @@ impl Store {
     // ---- settings -------------------------------------------------------------------------------
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
     }
 
     pub fn put_setting(&self, key: &str, value: &str) -> Result<()> {
-        self.conn.execute("INSERT OR REPLACE INTO setting(key, value) VALUES (?1, ?2)", [key, value])?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO setting(key, value) VALUES (?1, ?2)",
+            [key, value],
+        )?;
         Ok(())
     }
 
     pub fn delete_setting(&self, key: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM setting WHERE key = ?1", [key])?;
+        self.conn
+            .execute("DELETE FROM setting WHERE key = ?1", [key])?;
         Ok(())
     }
 }
@@ -300,7 +339,10 @@ fn insert_progress(tx: &Connection, p: &Progress) -> rusqlite::Result<bool> {
     }
     let played = p.played.or(old.and_then(|(played, _)| played));
     // Delete and insert, not update: the new id is what protects this row from outbox_delete.
-    tx.execute("DELETE FROM outbox WHERE server_id = ?1 AND user_id = ?2 AND item_id = ?3", key)?;
+    tx.execute(
+        "DELETE FROM outbox WHERE server_id = ?1 AND user_id = ?2 AND item_id = ?3",
+        key,
+    )?;
     tx.execute(
         "INSERT INTO outbox(server_id, user_id, item_id, position_ticks, played, occurred_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![p.server_id, p.user_id, p.item_id, p.position_ticks, played, p.occurred_at],
@@ -313,7 +355,16 @@ fn is_transient(e: &rusqlite::Error) -> bool {
     use ErrorCode::*;
     matches!(
         e.sqlite_error_code(),
-        Some(DiskFull | DatabaseBusy | DatabaseLocked | CannotOpen | PermissionDenied | ReadOnly | OutOfMemory | SystemIoFailure)
+        Some(
+            DiskFull
+                | DatabaseBusy
+                | DatabaseLocked
+                | CannotOpen
+                | PermissionDenied
+                | ReadOnly
+                | OutOfMemory
+                | SystemIoFailure
+        )
     )
 }
 
@@ -324,7 +375,10 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
-    let target = (1..).map(|n| sibling(path, &format!(".broken-{n}"))).find(|p| !p.exists()).expect("unbounded range");
+    let target = (1..)
+        .map(|n| sibling(path, &format!(".broken-{n}")))
+        .find(|p| !p.exists())
+        .expect("unbounded range");
     std::fs::rename(path, &target)?;
     // A leftover WAL would be replayed into the new database.
     for suffix in ["-wal", "-shm"] {

@@ -1,0 +1,20 @@
+[package]
+name = "jellyglass-app"
+description = "State, messages, effects and the pure update function where Jellyfin, downloads and Sonarr/Radarr meet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jellyglass-arr = { path = "../jellyglass-arr" }
+jellyglass-core = { path = "../jellyglass-core" }
+jellyglass-downloads = { path = "../jellyglass-downloads" }
+jellyglass-store = { path = "../jellyglass-store" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
