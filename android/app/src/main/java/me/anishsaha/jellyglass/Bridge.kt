@@ -1,0 +1,89 @@
+package me.anishsaha.jellyglass
+
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
+import androidx.annotation.Keep
+import java.lang.ref.WeakReference
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Rust -> Kotlin. Called from Rust threads; anything about views goes to the main thread. */
+@Keep
+object Bridge {
+    lateinit var app: Application
+    var activity = WeakReference<MainActivity>(null)
+
+    private val main = Handler(Looper.getMainLooper())
+    private const val KEY = "jellyglass-secrets"
+    private const val AES = "AES/GCM/NoPadding"
+    private const val IV_BYTES = 12
+
+    @JvmStatic
+    fun keyboard(kind: Int, restart: Boolean) {
+        main.post { activity.get()?.keyboard(kind, restart) }
+    }
+
+    @JvmStatic
+    fun startPlayer(id: Int) {
+        main.post {
+            activity.get()?.let { it.startActivity(Intent(it, PlayerActivity::class.java).putExtra("id", id)) }
+        }
+    }
+
+    @JvmStatic
+    fun leave() {
+        main.post { activity.get()?.moveTaskToBack(true) }
+    }
+
+    @JvmStatic
+    fun clipboard(): String? =
+        app.getSystemService(ClipboardManager::class.java).primaryClip
+            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
+
+    @JvmStatic
+    fun encrypt(plain: String): String? = try {
+        val cipher = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        Base64.encodeToString(cipher.iv + cipher.doFinal(plain.toByteArray()), Base64.NO_WRAP)
+    } catch (e: GeneralSecurityException) {
+        Log.e("Jellyglass", "encrypt: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** Null when the key is gone, e.g. after a restore to another phone: signed out, not an error. */
+    @JvmStatic
+    fun decrypt(sealed: String): String? = try {
+        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(AES)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_BYTES))
+        String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES))
+    } catch (e: GeneralSecurityException) {
+        Log.w("Jellyglass", "decrypt: ${e.javaClass.simpleName}")
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(KEY, null) as? SecretKey)?.let { return it }
+        val spec = KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            .apply { init(spec) }
+            .generateKey()
+    }
+}

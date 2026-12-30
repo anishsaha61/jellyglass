@@ -1,0 +1,194 @@
+package me.anishsaha.jellyglass
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.addCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.lang.ref.WeakReference
+
+/** A window for Rust to draw in. Holds no state of its own. */
+class MainActivity : ComponentActivity() {
+    private lateinit var view: RustView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val clear = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(clear, clear)
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        view = RustView(this)
+        setContentView(view)
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, all ->
+            val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val keyboard = all.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            Native.insets(bars.top, bars.bottom, keyboard)
+            all
+        }
+        onBackPressedDispatcher.addCallback(this) { Native.back() }
+        Bridge.activity = WeakReference(this)
+        view.requestFocus()
+    }
+
+    fun keyboard(kind: Int, restart: Boolean) = view.keyboard(kind, restart)
+}
+
+private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
+    private val imm = context.getSystemService(InputMethodManager::class.java)
+    private var field = -1
+
+    init {
+        holder.addCallback(this)
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    // ---- surface
+
+    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            display?.let { holder.surface.setFrameRate(it.mode.refreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+        }
+        Native.surfaceChanged(holder.surface, width, height, resources.displayMetrics.density)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) = Native.surfaceDestroyed()
+
+    // ---- touch: one finger
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val action = when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> 0
+            MotionEvent.ACTION_MOVE -> 1
+            MotionEvent.ACTION_UP -> 2
+            MotionEvent.ACTION_CANCEL -> 3
+            else -> return true
+        }
+        Native.touch(action, e.x, e.y)
+        return true
+    }
+
+    // ---- keyboard
+
+    /** [kind]: -1 none, 0 plain, 1 address, 2 password, 3 search. */
+    fun keyboard(kind: Int, restart: Boolean) {
+        field = kind
+        if (kind < 0) {
+            imm.hideSoftInputFromWindow(windowToken, 0)
+            return
+        }
+        requestFocus()
+        if (restart) imm.restartInput(this)
+        imm.showSoftInput(this, 0)
+    }
+
+    override fun onCheckIsTextEditor() = field >= 0
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
+        if (field < 0) return null
+        info.inputType = InputType.TYPE_CLASS_TEXT or when (field) {
+            1 -> InputType.TYPE_TEXT_VARIATION_URI
+            2 -> InputType.TYPE_TEXT_VARIATION_PASSWORD
+            0 -> InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            else -> InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or when (field) {
+            1 -> EditorInfo.IME_ACTION_GO
+            2 -> EditorInfo.IME_ACTION_DONE
+            0 -> EditorInfo.IME_ACTION_NEXT
+            else -> EditorInfo.IME_ACTION_SEARCH
+        }
+        info.initialSelStart = 0
+        info.initialSelEnd = 0
+        return RustInput(this)
+    }
+
+    /** Hardware keys, and soft keyboards that send keys instead of text. */
+    override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
+        when (code) {
+            KeyEvent.KEYCODE_DEL -> Native.key(0)
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> Native.key(1)
+            KeyEvent.KEYCODE_DPAD_LEFT -> Native.key(2)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> Native.key(3)
+            else -> {
+                val c = e.unicodeChar
+                if (field < 0 || c == 0 || c and android.view.KeyCharacterMap.COMBINING_ACCENT != 0) return super.onKeyDown(code, e)
+                Native.text(0, String(Character.toChars(c)))
+            }
+        }
+        return true
+    }
+}
+
+/**
+ * Passes the keyboard's edits on to Rust. The base class keeps its own copy of what was typed since
+ * the field got focus, because keyboards ask for the text around the cursor.
+ */
+private class RustInput(view: RustView) : BaseInputConnection(view, true) {
+    private fun composing(): String {
+        val e = editable ?: return ""
+        val (a, b) = getComposingSpanStart(e) to getComposingSpanEnd(e)
+        return if (a in 0..<b) e.substring(a, b) else ""
+    }
+
+    override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+        Native.text(0, text.toString())
+        return super.commitText(text, newCursorPosition)
+    }
+
+    override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
+        Native.text(1, text.toString())
+        return super.setComposingText(text, newCursorPosition)
+    }
+
+    override fun finishComposingText(): Boolean {
+        composing().takeIf { it.isNotEmpty() }?.let { Native.text(0, it) }
+        return super.finishComposingText()
+    }
+
+    /** Take back text that Rust considers final, if it ends at the cursor. */
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+        val e = editable ?: return false
+        if (composing().isNotEmpty() || start !in 0..<end || end != e.length) return false
+        val text = e.substring(start, end)
+        Native.deleteText(text.codePointCount(0, text.length), 0)
+        Native.text(1, text)
+        return super.setComposingRegion(start, end)
+    }
+
+    override fun deleteSurroundingText(before: Int, after: Int): Boolean {
+        Native.deleteText(before, after)
+        return super.deleteSurroundingText(before, after)
+    }
+
+    override fun sendKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN) {
+            super.deleteSurroundingText(1, 0)
+        }
+        return super.sendKeyEvent(event)
+    }
+
+    override fun performEditorAction(action: Int): Boolean {
+        finishComposingText()
+        Native.key(1)
+        return true
+    }
+}

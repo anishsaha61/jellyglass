@@ -1,0 +1,261 @@
+//! Artwork: background fetch and decode, texture upload within a frame budget, and eviction.
+
+use crate::tasks::Wake;
+use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions, Vec2};
+use image::{imageops::FilterType, RgbImage};
+use jellyglass_core::{
+    images::{bucket_width, cache_key, fetch, DiskCache},
+    models::ImageRef,
+    Client,
+};
+use std::{
+    collections::HashMap,
+    sync::{mpsc, Arc, Condvar, Mutex, OnceLock},
+};
+
+const THREADS: usize = 4;
+const UPLOADS_PER_FRAME: usize = 4;
+const TEXTURE_BUDGET: usize = 96 << 20;
+const DISK_BUDGET: u64 = 250 << 20;
+const RETRY_AFTER: f64 = 15.0;
+const FADE: f64 = 0.22;
+
+/// What to make of a fetched picture.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Use {
+    Picture(u32),
+    /// A small, dark, very soft version for the wallpaper.
+    Ambient,
+}
+
+type Key = (ImageRef, Use);
+
+enum State {
+    Wanted,
+    Loading,
+    Ready(TextureHandle, f64),
+    Failed(f64),
+}
+
+struct Entry {
+    state: State,
+    last_used: u64,
+}
+
+struct Work {
+    key: Key,
+    client: Client,
+}
+
+#[derive(Default)]
+struct Shared {
+    /// Taken from the back. A key leaves the queue and enters `busy` under one lock, so the UI
+    /// thread can never queue the same picture twice.
+    queue: Mutex<(Vec<Work>, Vec<Key>)>,
+    ready: Condvar,
+    cache: OnceLock<DiskCache>,
+}
+
+pub struct Picture {
+    pub texture: egui::TextureId,
+    pub size: Vec2,
+    /// 0..1 while fading in.
+    pub alpha: f32,
+}
+
+pub struct Images {
+    entries: HashMap<Key, Entry>,
+    shared: Arc<Shared>,
+    results: mpsc::Receiver<(Key, Option<ColorImage>)>,
+    frame: u64,
+    now: f64,
+    uploads: usize,
+    animating: bool,
+}
+
+impl Images {
+    pub fn new(cache_dir: std::path::PathBuf, wake: Wake) -> Self {
+        let shared: Arc<Shared> = Default::default();
+        let (tx, results) = mpsc::channel();
+        for i in 0..THREADS {
+            let (shared, tx, wake, dir) = (shared.clone(), tx.clone(), wake.clone(), cache_dir.clone());
+            std::thread::Builder::new()
+                .name(format!("jg-image-{i}"))
+                .spawn(move || {
+                    // Opening the cache may trim it, so that happens here, off the UI thread.
+                    let cache = shared.cache.get_or_init(|| DiskCache::new(dir, DISK_BUDGET));
+                    loop {
+                        let work = {
+                            let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                            loop {
+                                if let Some(w) = q.0.pop() {
+                                    q.1.push(w.key.clone());
+                                    break w;
+                                }
+                                q = shared.ready.wait(q).unwrap_or_else(|e| e.into_inner());
+                            }
+                        };
+                        let image = load(&work, cache);
+                        if tx.send((work.key, image)).is_err() {
+                            return;
+                        }
+                        wake();
+                    }
+                })
+                .expect("spawn image worker");
+        }
+        Self { entries: HashMap::new(), shared, results, frame: 0, now: 0.0, uploads: 0, animating: false }
+    }
+
+    pub fn begin_frame(&mut self, ctx: &Context) {
+        self.frame += 1;
+        self.now = ctx.input(|i| i.time);
+        self.animating = false;
+        self.uploads = 0;
+        while self.uploads < UPLOADS_PER_FRAME {
+            let Ok((key, image)) = self.results.try_recv() else { break };
+            self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|k| *k != key);
+            let Some(e) = self.entries.get_mut(&key) else { continue };
+            e.state = match image {
+                Some(image) => {
+                    self.uploads += 1;
+                    State::Ready(ctx.load_texture("art", image, TextureOptions::LINEAR), self.now)
+                }
+                None => State::Failed(self.now),
+            };
+        }
+        self.evict();
+    }
+
+    /// Queue exactly what this frame asked for and nobody is loading yet: scrolled-past artwork is
+    /// dropped before it costs anything. Returns whether another frame is needed.
+    pub fn end_frame(&mut self, client: &Client) -> bool {
+        let frame = self.frame;
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        for (key, e) in &mut self.entries {
+            if matches!(e.state, State::Wanted) && q.1.contains(key) {
+                e.state = State::Loading;
+            }
+        }
+        self.entries.retain(|_, e| !matches!(e.state, State::Wanted) || e.last_used == frame);
+        q.0 = self.entries.iter().filter(|(_, e)| matches!(e.state, State::Wanted)).map(|(k, _)| Work { key: k.clone(), client: client.clone() }).collect();
+        // Small jobs (posters) before big ones.
+        q.0.sort_by_key(|w| std::cmp::Reverse(if let Use::Picture(px) = w.key.1 { px } else { 0 }));
+        if !q.0.is_empty() {
+            self.shared.ready.notify_all();
+        }
+        self.animating || self.uploads == UPLOADS_PER_FRAME
+    }
+
+    /// `width` in physical pixels.
+    pub fn get(&mut self, image: &ImageRef, width: f32) -> Option<Picture> {
+        self.lookup((image.clone(), Use::Picture(bucket_width(width))))
+    }
+
+    pub fn ambient(&mut self, image: &ImageRef) -> Option<Picture> {
+        self.lookup((image.clone(), Use::Ambient))
+    }
+
+    fn lookup(&mut self, key: Key) -> Option<Picture> {
+        let (frame, now) = (self.frame, self.now);
+        let e = self.entries.entry(key).or_insert(Entry { state: State::Wanted, last_used: frame });
+        e.last_used = frame;
+        match &e.state {
+            State::Ready(t, since) => {
+                let alpha = ((now - since) / FADE).clamp(0.0, 1.0) as f32;
+                self.animating |= alpha < 1.0;
+                Some(Picture { texture: t.id(), size: t.resolution_vec2(), alpha })
+            }
+            State::Failed(at) if now - at > RETRY_AFTER => {
+                e.state = State::Wanted;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn evict(&mut self) {
+        let bytes = |e: &Entry| if let State::Ready(t, _) = &e.state { t.byte_size() } else { 0 };
+        let mut total: usize = self.entries.values().map(bytes).sum();
+        if total <= TEXTURE_BUDGET {
+            return;
+        }
+        let mut old: Vec<_> = self.entries.iter().filter(|(_, e)| bytes(e) > 0 && e.last_used + 1 < self.frame).map(|(k, e)| (e.last_used, bytes(e), k.clone())).collect();
+        old.sort_by_key(|o| o.0);
+        for (_, size, key) in old {
+            if total <= TEXTURE_BUDGET * 3 / 4 {
+                break;
+            }
+            self.entries.remove(&key);
+            total -= size;
+        }
+    }
+}
+
+fn load(work: &Work, cache: &DiskCache) -> Option<ColorImage> {
+    let (image, usage) = &work.key;
+    let width = if let Use::Picture(w) = usage { *w } else { 160 };
+    let bytes = fetch(&work.client, cache, image, width).map_err(|e| log::debug!("image: {e}")).ok()?;
+    let decoded = match image::load_from_memory(&bytes) {
+        Ok(i) => i.into_rgb8(),
+        Err(e) => {
+            log::warn!("undecodable image: {e}");
+            if let Some(s) = work.client.session() {
+                cache.remove(&cache_key(&s.server_url, image, width));
+            }
+            return None;
+        }
+    };
+    Some(to_egui(&if *usage == Use::Ambient { ambient(&decoded) } else { decoded }))
+}
+
+fn to_egui(i: &RgbImage) -> ColorImage {
+    ColorImage::from_rgb([i.width() as usize, i.height() as usize], i.as_raw())
+}
+
+/// The colours of a picture as a soft field dark enough for white text.
+fn ambient(i: &RgbImage) -> RgbImage {
+    let mut tiny = image::imageops::resize(i, 4, 7, FilterType::Triangle);
+    for p in tiny.pixels_mut() {
+        let c = p.0.map(|v| v as f32 / 255.0);
+        let l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        // Bright art is compressed towards a ceiling, dark art keeps a little glow.
+        let k = (0.06 + 0.34 * l / (l + 0.35)) / l.max(0.04);
+        p.0 = c.map(|v| ((l + (v - l) * 1.25) * k * 255.0).clamp(0.0, 150.0) as u8);
+    }
+    let big = image::imageops::resize(&tiny, 48, 96, FilterType::CatmullRom);
+    image::imageops::blur(&big, 7.0)
+}
+
+/// The part of `image` that covers `rect` without distortion, as UV coordinates.
+pub fn cover_uv(image: Vec2, rect: Vec2) -> egui::Rect {
+    let (a, b) = (image.x / image.y.max(1.0), rect.x / rect.y.max(1.0));
+    let size = if a > b { egui::vec2(b / a, 1.0) } else { egui::vec2(1.0, a / b) };
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), size)
+}
+
+pub fn fade(alpha: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply(alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambient_is_always_dark_enough_for_white_text() {
+        for c in [[255, 255, 255], [255, 240, 0], [120, 30, 200], [0, 0, 0]] {
+            let out = ambient(&RgbImage::from_pixel(160, 240, image::Rgb(c)));
+            for p in out.pixels() {
+                let l = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+                assert!(l < 105.0, "{c:?} -> {l}");
+            }
+        }
+    }
+
+    #[test]
+    fn cover_crops_the_long_side() {
+        let uv = cover_uv(Vec2::new(200.0, 100.0), Vec2::new(50.0, 50.0));
+        assert_eq!((uv.width(), uv.height()), (0.5, 1.0));
+    }
+}

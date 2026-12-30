@@ -1,0 +1,49 @@
+# Jellyglass for Android
+
+A Jellyfin client whose interface, networking and state are Rust; Kotlin provides the window, the keyboard connection and
+the ExoPlayer screen. Design: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Install
+
+Open the repository's **Releases** page on the phone, pick **Android (latest build)** and download the APK.
+
+`jellyglass-debug.apk` means that no signing key is set up yet: it installs as a separate app and every new build needs
+the old one uninstalled. `jellyglass.apk` updates in place.
+
+### Set up signing (once)
+
+On a computer with Java:
+
+    keytool -genkeypair -v -keystore jellyglass.jks -alias jellyglass -keyalg RSA -keysize 4096 -validity 10000
+    base64 -w0 jellyglass.jks > jellyglass.b64      # macOS: base64 -i jellyglass.jks -o jellyglass.b64
+
+In GitHub: Settings > Secrets and variables > Actions > New repository secret, four times:
+
+| Name | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | the contents of `jellyglass.b64` |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | `jellyglass` |
+| `ANDROID_KEY_PASSWORD` | the key password (same as the keystore's unless you chose another) |
+
+Then run Actions > Android > Run workflow. Keep `jellyglass.jks` and its password somewhere safe, and never commit them:
+without them no later build can update the installed app.
+
+## Why egui
+
+| | Text input on Android | Glass (reading the page behind) | Nested touch scrolling | Licence |
+|---|---|---|---|---|
+| **egui 0.38 + egui-wgpu** (chosen) | none usable of its own; we feed it from an Android `InputConnection` | full control of the render passes: real refraction | nested areas fight; own scroller | MIT/Apache |
+| Slint 1.19 | built in, best of the group | callbacks only before and after the whole scene, so chrome cannot refract content and keep sharp labels | built in | GPL, commercial, or royalty-free with attribution |
+| Makepad 1.0 | not examined in depth; its Java side is not in the published crate | custom shaders | not examined | MIT/Apache |
+| Dioxus Native / Blitz 0.3, Freya 0.6 | alpha/beta | limited | varies | MIT/Apache |
+
+Checked in the crates' sources, December 2026. Slint would be the choice if native-feeling text input mattered more than
+the glass. winit is not used: it allows one event loop per process, and its Android backend has no text composition.
+
+## Develop
+
+    cargo test --workspace
+    cargo run -p jellyglass-ui --example shot -- http://SERVER OUTDIR   # screenshots of every screen, no phone needed
+
+CI builds the APK (`build-native.sh`, then Gradle) and starts it in an emulator (`ci-smoke.sh`).
