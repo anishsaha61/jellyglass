@@ -382,7 +382,7 @@ asked '.auth|not' && [ "$(jq -s 'map(select(.auth|not))|length' "$SRV/arr.jsonl"
 echo "== player on a tablet"
 adb shell am force-stop "$PKG"; adb shell wm size 1600x2560; adb shell wm density 320; sleep 3
 PHONE="$W $H $DPI"; W=1600 H=2560 DPI=320
-fresh_log; open_app; sleep 3; shot 32-tablet-home; reach "Test Film 1"; : > "$REQ"; press "Resume"; await "playing" '.path=="/Sessions/Playing"'
+fresh_log; open_app; sleep 3; shot 32-tablet-home; press "Home"; press "Home"; reach "Test Film 1"; : > "$REQ"; press "Resume"; await "playing" '.path=="/Sessions/Playing"'
 sleep 4; key I; sleep 3; key MEDIA_PAUSE; sleep 2; shot 58-tablet-player; player_press "Chapters"; shot 59-tablet-menu; back; back
 adb shell am force-stop "$PKG"; adb shell wm size reset; adb shell wm density reset; sleep 3
 read -r W H DPI <<< "$PHONE"; fresh_log; open_app; sleep 3
