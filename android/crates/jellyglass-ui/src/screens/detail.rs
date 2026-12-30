@@ -167,6 +167,8 @@ fn play_buttons(ui: &Ui, cx: &mut Cx, state: &State, item: &Item, t: &Item, mut 
         if round(ui, cx, r, if watched { "Not watched" } else { "Watched" }, ph::CHECK, watched, id.with("played")) {
             cx.send(Msg::SetWatched { item_id: item.id.clone(), watched: !watched, at: now() });
         }
+        let r = r.translate(vec2(58.0, 0.0));
+        super::downloads::button_for(ui, cx, state, item, r, id.with("download"));
     }
     y += 60.0;
     if let (Some(p), Some(rest)) = (t.progress(), t.remaining_label()) {
@@ -249,6 +251,17 @@ fn episode_list(ui: &Ui, cx: &mut Cx, state: &State, key: &PageKey, mut y: f32, 
     if list.is_empty() {
         return note(ui, y, "No episodes here yet.");
     }
+    let new: Vec<&Item> = list.iter().filter(|e| state.downloads.job_for(&e.id).is_none() && !state.downloads.adding.contains(&e.id)).collect();
+    if !new.is_empty() {
+        let label = if new.len() == list.len() { "Download season".to_owned() } else { format!("Download {} more", new.len()) };
+        let r = Rect::from_min_size(pos2(ui.max_rect().left() + MARGIN, y), vec2(button_width(ui, &label, true), 42.0));
+        if button(ui, cx, r, &label, Some((ph::DOWNLOAD_SIMPLE, false)), Look::Secondary, id.with("download-season")) {
+            for e in new {
+                cx.send(Msg::AddDownload { item_id: e.id.clone() });
+            }
+        }
+        y += 58.0;
+    }
     for e in list {
         y = episode_row(ui, cx, state, y, e, id.with(&e.id)) + 14.0;
     }
@@ -263,7 +276,7 @@ pub(crate) fn draw_season(ui: &Ui, cx: &mut Cx, s: &State, series: &str, season:
     episode_list(ui, cx, s, &key, y, id)
 }
 
-pub(crate) fn episode_row(ui: &Ui, cx: &mut Cx, _state: &State, y: f32, e: &Item, id: Id) -> f32 {
+pub(crate) fn episode_row(ui: &Ui, cx: &mut Cx, state: &State, y: f32, e: &Item, id: Id) -> f32 {
     let s = ui.max_rect();
     let left = s.left() + MARGIN;
     let (w, h) = (132.0, 74.0);
@@ -280,7 +293,9 @@ pub(crate) fn episode_row(ui: &Ui, cx: &mut Cx, _state: &State, y: f32, e: &Item
         if let Some(p) = e.progress() {
             progress_bar(ui, Rect::from_min_max(art.left_bottom() + vec2(8.0, -9.0), art.right_bottom() + vec2(-8.0, -6.0)), p);
         }
-        let (x, tw) = (left + w + 13.0, r.width() - w - 13.0);
+        let (x, tw) = (left + w + 13.0, r.width() - w - 13.0 - 42.0);
+        let small = Rect::from_center_size(pos2(r.right() - 17.0, r.top() + 24.0), vec2(34.0, 34.0));
+        super::downloads::button_for(ui, cx, state, e, small, id.with("download"));
         let title = match e.index_number {
             Some(n) => format!("{n}. {}", e.name),
             None => e.name.clone(),

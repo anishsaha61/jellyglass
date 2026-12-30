@@ -98,6 +98,9 @@ pub fn collapsed_hero(ui: &Ui, cx: &mut Cx, full: Rect, height: f32, image: Opti
 pub fn progress_bar(ui: &Ui, rect: Rect, progress: f32) {
     let p = ui.painter();
     p.rect_filled(rect, 2.0, Color32::from_white_alpha(70));
+    if progress <= 0.0 {
+        return;
+    }
     let mut done = rect;
     done.set_width((rect.width() * progress).max(rect.height()));
     p.rect_filled(done, 2.0, ACCENT);

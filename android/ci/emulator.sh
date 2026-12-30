@@ -46,8 +46,22 @@ press() {
 down() { touch "$SRV/down"; }
 fresh_log() { adb logcat -d >> "$OUT/logcat.txt"; adb logcat -c; }
 up() { rm -f "$SRV/down"; }
+resumed() { jq -se 'any(.[]; .path=="/Videos/m2/stream.mkv" and .auth and ((.range // "bytes=0-") | capture("bytes=(?<a>[0-9]+)").a | tonumber) as $a | $a > 0 and $a % 16777216 != 0)' "$REQ" >/dev/null 2>&1; } # 16 MiB: where parts begin
+# Is the download service in the foreground?
+serving() { adb shell dumpsys activity services "$PKG" | grep -q 'isForeground=true'; }
+until_ok() { local what=$1; shift; for _ in $(seq 40); do "$@" && { echo "ok: $what"; return; }; sleep 1; done; fail "never happened: $what"; }
+not() { ! "$@"; }
+# Tap in the player, whose controls are ordinary Android views, by id or text.
+tap_view() {
+  local b
+  adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 || true
+  b=$(adb shell cat /data/local/tmp/ui.xml | tr '>' '\n' | grep -E "$1" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  [ -n "$b" ] || fail "no view $1"
+  set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
+}
 
-up
+up; rm -f "$SRV/slow"
+SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 curl -sf --cacert "$SRV/ca.crt" --connect-to 10.0.2.2:8443:127.0.0.1:8443 "$URL/System/Info/Public" || { cat "$SRV/out.txt"; echo "::error::the fake server is not running"; exit 1; }
 echo; : > "$REQ"
 adb install -r "$APK"
@@ -132,6 +146,70 @@ press "Home"; await_ui "Offline" 60; await_ui "Test Film 1"; sleep 2; shot 11-of
 up; press "Offline"
 await "the position is sent with its date" '.path=="/UserItems/m1/UserData" and .body.PlaybackPositionTicks>650000000 and (.body.LastPlayedDate|length)>10'
 sleep 2; showing "Offline" && fail "still says offline"
+
+echo "== downloads with a notification, pauses and continues"
+touch "$SRV/slow"; : > "$REQ"
+press "Test Film 2"; await_ui "download Test Film 2"
+press "download Test Film 2"
+await "the original file is requested with the header" '.path=="/Videos/m2/stream.mkv" and .auth and .query.static=="true"'
+until_ok "foreground service" serving
+sleep 3; shot 12-downloading
+adb shell cmd statusbar expand-notifications; sleep 3; shot 13-notification
+adb shell cmd statusbar collapse; sleep 2
+adb shell dumpsys notification --noredact | grep -q "android.title=String (Test Film 2)" || fail "no notification"
+press "Pause Test Film 2"; await_ui "Continue Test Film 2"
+until_ok "no service while paused" not serving
+sleep 2; press "Downloads"; await_ui "Continue Test Film 2"; shot 14-paused
+: > "$REQ"; press "Continue Test Film 2"
+until_ok "continues where it was" resumed
+until_ok "service again" serving
+
+echo "== goes on after the process was killed"
+sleep 8; shot 15-continued
+adb shell am force-stop "$PKG"; fresh_log; : > "$REQ"; open_app
+until_ok "continues by itself" resumed
+until_ok "service after a restart" serving
+adb shell input keyevent KEYCODE_HOME; rm "$SRV/slow"
+await "the separate subtitle too" '.path=="/Videos/m2/s2/Subtitles/4/0/Stream.vtt" and .auth'
+until_ok "finished in the background, service gone" not serving
+
+echo "== plays offline, with tracks"
+down; adb shell am force-stop "$PKG"; fresh_log; open_app
+press "Downloads"; await_ui "play Test Film 2"; sleep 2; shot 16-offline-library
+press "play Test Film 2"; sleep 14; shot 17-offline-player
+adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 2
+DB="/data/data/$PKG/files/jellyglass.db"
+state() { adb shell "sqlite3 $DB 'select local, audio_index, subtitle_index from playback_session'" | tr -d '\r'; }
+[ "$(state)" = "1|2|3" ] || fail "expected the local file with Hindi audio and the embedded subtitle, got $(state)"
+tap_view 'resource-id="[^"]*exo_subtitle"'; shot 18-subtitle-menu
+tap_view 'text="[^"]*(Bengali|ben)[^"]*"'
+adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14
+[ "$(state)" = "1|2|4" ] || fail "expected the separate subtitle, got $(state)"
+shot 19-offline-subtitle
+adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 1; adb shell am force-stop "$PKG"; fresh_log; : > "$REQ"
+
+echo "== the offline position arrives"
+up; open_app
+await "synced after a kill" '.path=="/UserItems/m2/UserData" and .body.PlaybackPositionTicks>200000000'
+
+echo "== deletes"
+press "Downloads"; press "Delete Test Film 2"; press "Delete"
+gone() { [ -z "$(adb shell "ls /data/data/$PKG/no_backup/downloads | grep m2")" ] && [ -z "$(adb shell "ls /data/data/$PKG/no_backup/artwork")" ]; }
+until_ok "files and artwork are gone" gone
+
+if [ "$SDK" -ge 35 ]; then
+  echo "== Android's time limit"
+  adb shell device_config put activity_manager data_sync_fgs_timeout_duration 15000
+  touch "$SRV/slow"
+  press "Home"; press "Test Film 3"; press "download Test Film 3"
+  until_ok "service" serving
+  until_ok "stopped by the limit" not serving
+  sleep 12; alive "time limit" # Android would crash an app that did not stop in time
+  press "Downloads"; await_ui "Continue all"; shot 20-time-limit
+  adb shell device_config delete activity_manager data_sync_fgs_timeout_duration
+  rm "$SRV/slow"; press "Continue all"
+  await_ui "play Test Film 3" 60
+fi
 
 echo "== log"
 fresh_log

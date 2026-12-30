@@ -99,6 +99,8 @@ pub(crate) struct Runner {
     /// One thread each, because order matters.
     report: Lane<()>,
     downloads: Lane<()>,
+    /// Asks the server first, so it must not hold up a tap on "Pause".
+    adding: Lane<()>,
     store: Lane<Store>,
     timers: Timers,
 }
@@ -141,6 +143,7 @@ impl Runner {
             slow: lane("jg-slow", 2),
             report: lane("jg-report", 1),
             downloads: lane("jg-downloads", 1),
+            adding: lane("jg-adding", 1),
             store: Lane::new("jg-store", vec![p.store], inbox.clone()),
             timers: Timers::new(inbox.clone()),
             signed_out: Client::new(p.device),
@@ -399,10 +402,15 @@ impl Runner {
                 }
             }),
 
-            Effect::AddDownload { item_id } => self.with_client(move |me, signed| {
-                let result = signed.and_then(|s| me.add_download(s, &item_id));
-                Msg::DownloadAdded { item_id, result }
-            }),
+            Effect::AddDownload { item_id } => {
+                let (me, signed) = (self.clone(), lock(&self.signed).clone());
+                self.adding.run(move |_| {
+                    let result = signed
+                        .ok_or_else(signed_out)
+                        .and_then(|s| me.add_download(&s, &item_id));
+                    me.inbox.push(Msg::DownloadAdded { item_id, result });
+                });
+            }
             Effect::Download(cmd) => {
                 let me = self.clone();
                 self.downloads.run(move |_| me.download(cmd));

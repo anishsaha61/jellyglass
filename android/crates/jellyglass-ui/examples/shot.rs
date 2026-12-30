@@ -243,6 +243,7 @@ fn main() {
     p.shot("05-home-scrolled");
     p.scroll(-900.0);
     browse(&mut p);
+    downloads(&mut p);
     println!("frames {}, slowest ui frame {:?}", p.frames, p.slowest);
     let _ = std::fs::remove_dir_all(state);
 }
@@ -288,9 +289,52 @@ fn browse(p: &mut Phone) {
     p.shot("12-search");
     p.press("Settings");
     p.shot("13-settings");
+    p.press("Less glass");
+    p.shot("13b-less-glass");
+    p.press("Less glass");
     p.press("Sign out");
     p.shot("14-sign-out");
     p.ui.back();
     p.press("Home");
     p.settle(0.3);
+}
+
+fn downloads(p: &mut Phone) {
+    use jellyglass_app::downloads::Status;
+    p.press("Downloads");
+    p.shot("20-downloads-empty");
+    p.press("Home");
+    p.press("Home");
+    p.scroll(-900.0);
+    p.press("The Quiet Orbit");
+    p.press("download The Quiet Orbit");
+    p.until("running", |s| s.downloads.jobs.first().is_some_and(|j| j.downloaded > 0 && j.bytes_per_second > 0));
+    p.shot("21-downloading");
+    p.ui.back();
+    p.settle(0.3);
+    let shows = p.ui.app().read(|s| s.home().unwrap().libraries.iter().find(|l| l.collection_type.as_deref() == Some("tvshows")).unwrap().name.clone());
+    p.press(&format!("library {shows}"));
+    p.settle(0.8);
+    p.press("Garden of Wires");
+    p.settle(0.8);
+    p.press("Download season");
+    p.until("queued", |s| s.downloads.jobs.len() > 5);
+    p.scroll(300.0);
+    p.shot("22-season");
+    p.press("Downloads");
+    p.shot("23-downloads");
+    let title = p.ui.app().read(|s| s.downloads.jobs.iter().find(|j| j.status == Status::Queued).unwrap().title.clone());
+    p.press(&format!("Pause {title}"));
+    p.until("paused", |s| s.downloads.jobs.iter().any(|j| j.status == Status::Paused));
+    p.press(&format!("Delete {title}"));
+    p.shot("24-delete");
+    p.press("Delete");
+    p.until("deleted", |s| s.downloads.jobs.iter().all(|j| j.title != title));
+    p.until("one done", |s| s.downloads.jobs.iter().any(|j| j.status == Status::Completed));
+    p.shot("25-downloads-later");
+    p.press("Pause all");
+    p.shot("26-paused");
+    p.scroll(380.0);
+    p.scroll(380.0);
+    p.shot("27-downloads-end");
 }

@@ -72,7 +72,7 @@ pub(crate) fn offline_note(ui: &Ui, cx: &mut Cx, s: &State, y: f32) -> f32 {
     let r = scaled(r, k);
     ui.painter().rect_filled(r, 15.0, FILL);
     icon(ui.painter(), pos2(r.left() + 22.0, r.center().y), ph::CLOUD_SLASH, 18.0, GOLD, false);
-    let label = "Can't reach the server. Showing saved pages.";
+    let label = "Offline. Showing saved pages.";
     let g = layout(ui.painter(), label, LABEL, TEXT, r.width() - 84.0, 1);
     ui.painter().galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
     let c = pos2(r.right() - 22.0, r.center().y);

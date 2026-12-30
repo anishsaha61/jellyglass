@@ -14,9 +14,10 @@ use jellyglass_app::{arr::releases::warning_reasons, ArrAction, DownloadCmd, Msg
 pub const BAR_SPACE: f32 = 86.0;
 const BAR_HEIGHT: f32 = 62.0;
 
-const TABS: [(Tab, &str, &str); 3] = [
+const TABS: [(Tab, &str, &str); 4] = [
     (Tab::Home, "Home", ph::HOUSE),
     (Tab::Search, "Search", ph::MAGNIFYING_GLASS),
+    (Tab::Downloads, "Downloads", ph::DOWNLOAD_SIMPLE),
     (Tab::Settings, "Settings", ph::GEAR_SIX),
 ];
 

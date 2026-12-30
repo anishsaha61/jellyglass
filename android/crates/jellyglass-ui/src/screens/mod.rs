@@ -1,4 +1,5 @@
 pub mod detail;
+pub mod downloads;
 pub mod home;
 pub mod library;
 pub mod login;
@@ -46,6 +47,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: I
         (Some(Route::Season { series_id, season_id }), _) => detail::draw_season(ui, cx, s, series_id, season_id, top, id),
         (None, Tab::Home) => home::draw(ui, cx, s, top, id),
         (None, Tab::Search) => forms.search.draw(ui, cx, s, top, id),
+        (None, Tab::Downloads) => downloads::draw(ui, cx, s, top),
         (None, Tab::Settings) => settings::draw(ui, cx, s, top),
         (None, _) => note(ui, top + cx.insets.top + 22.0, "Coming soon."),
     };
@@ -61,6 +63,7 @@ pub(crate) fn draw_chrome(ctx: &Context, cx: &mut Cx, s: &State, forms: &mut For
         (Some(Route::Library { id: library, .. }), _) => library::draw_chrome(ctx, cx, s, library),
         (Some(Route::Item { id: item }), _) => detail::draw_chrome(ctx, cx, s, item, id),
         (None, Tab::Search) => forms.search.draw_chrome(ctx, cx, s),
+        (None, Tab::Downloads) => downloads::draw_chrome(ctx, cx, s),
         _ => {}
     }
 }

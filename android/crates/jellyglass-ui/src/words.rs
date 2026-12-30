@@ -46,6 +46,7 @@ pub fn job(s: &State, j: &Snapshot) -> (String, bool) {
             _ if j.downloaded > 0 => format!("Waiting \u{00b7} {}", amount(j.downloaded, j.total)),
             _ => "Waiting for its turn".into(),
         },
+        Status::Paused if j.downloaded == 0 => "Paused".into(),
         Status::Paused => format!("Paused \u{00b7} {}", amount(j.downloaded, j.total)),
         Status::Failed => {
             let e = j.error.clone().map(AppError::from);

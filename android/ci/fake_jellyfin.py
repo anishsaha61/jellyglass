@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A tiny Jellyfin behind TLS for the emulator test. Usage: fake_jellyfin.py DIR PORT
 DIR holds server.pem, video.mkv and poster.jpg; every request is appended to DIR/requests.jsonl.
-While DIR/down exists every connection is dropped."""
-import json, os, re, ssl, sys
+While DIR/down exists every connection is dropped; while DIR/slow exists media trickles."""
+import json, os, re, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -14,7 +14,7 @@ LOG = open(os.path.join(DIR, "requests.jsonl"), "a", buffering=1)
 
 def movie(i, resume=0):
     return {
-        "Id": f"m{i}", "Name": f"Test Film {i}", "Type": "Movie", "ProductionYear": 2000 + i, "RunTimeTicks": 1000 * TICKS,
+        "Id": f"m{i}", "Name": f"Test Film {i}", "Type": "Movie", "ProductionYear": 2000 + i, "RunTimeTicks": (400 if i == 2 else 1000) * TICKS,
         "CommunityRating": 7.5, "Overview": "A film made of coloured bars. परीक्षण फ़िल्म, টেস্ট চলচ্চিত্র।", "ImageTags": {"Primary": "p"}, "BackdropImageTags": ["b"],
         "UserData": {"PlaybackPositionTicks": resume * TICKS, "Played": False}, "MediaSources": [source(i)],
     }
@@ -25,7 +25,9 @@ def source(i):
     return {
         "Id": f"s{i}", "Container": "mkv", "SupportsDirectPlay": True, "SupportsTranscoding": True, "DefaultAudioStreamIndex": 2, "DefaultSubtitleStreamIndex": 3,
         "MediaStreams": [{"Type": "Video", "Index": 0, "Codec": "h264", "Width": 640, "Height": 360}, audio(1, "eng", "English", True), audio(2, "hin", "Hindi", False),
-                         {"Type": "Subtitle", "Index": 3, "Codec": "subrip", "Language": "eng", "DisplayTitle": "English", "IsTextSubtitleStream": True}],
+                         {"Type": "Subtitle", "Index": 3, "Codec": "subrip", "Language": "eng", "DisplayTitle": "English", "IsTextSubtitleStream": True}]
+        # A file of its own next to every film but the first.
+        + [{"Type": "Subtitle", "Index": 4, "Codec": "subrip", "Language": "ben", "DisplayTitle": "Bengali file", "IsTextSubtitleStream": True, "IsExternal": True}] * (i > 1),
     }
 
 
@@ -52,15 +54,27 @@ class H(BaseHTTPRequestHandler):
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            if kind.startswith("video/") and os.path.exists(os.path.join(DIR, "slow")):
+                for i in range(0, len(body), 32768):
+                    self.wfile.write(body[i:i + 32768])
+                    if os.path.exists(os.path.join(DIR, "slow")):
+                        time.sleep(0.1)
+                    if os.path.exists(os.path.join(DIR, "down")):
+                        break
+                self.wfile.flush()
+            else:
+                self.wfile.write(body)
+        except OSError:
+            self.close_connection = True  # the app hung up
 
     def file(self, name, kind):
         data = open(os.path.join(DIR, name), "rb").read()
         m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if not m:
-            return self.reply(data, kind, extra=[("Accept-Ranges", "bytes")])
+            return self.reply(data, kind, extra=[("Accept-Ranges", "bytes"), ("ETag", '"v1"')])
         a, b = int(m[1]), int(m[2] or len(data) - 1)
-        self.reply(data[a:b + 1], kind, 206, [("Accept-Ranges", "bytes"), ("Content-Range", f"bytes {a}-{b}/{len(data)}")])
+        self.reply(data[a:b + 1], kind, 206, [("Accept-Ranges", "bytes"), ("ETag", '"v1"'), ("Content-Range", f"bytes {a}-{b}/{len(data)}")])
 
     def handle_any(self):
         if os.path.exists(os.path.join(DIR, "down")):
@@ -92,8 +106,11 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"Items": MOVIES[a:a + n], "TotalRecordCount": len(MOVIES), "StartIndex": a})
         if "/Images/" in path:
             return self.file("poster.jpg", "image/jpeg")
-        if re.fullmatch(r"/Videos/m\d+/stream", path):
+        if re.fullmatch(r"/Videos/m\d+/stream(\.mkv)?", path):
             return self.file("video.mkv", "video/x-matroska")
+        if re.fullmatch(r"/Videos/m\d+/s\d+/Subtitles/4/0/Stream.vtt", path):
+            cue = lambda i: f"00:{i * 3 // 60:02}:{i * 3 % 60:02}.000 --> 00:{i * 3 // 60:02}:{i * 3 % 60 + 2:02}.900\nSeparate file {i + 1}\n\n"
+            return self.reply(("WEBVTT\n\n" + "".join(cue(i) for i in range(60))).encode(), "text/vtt")
         if m := re.fullmatch(r"/Items/m(\d+)/PlaybackInfo", path):
             return self.reply({"MediaSources": [source(int(m[1]))], "PlaySessionId": "ps"})
         if m := re.fullmatch(r"/UserItems/m(\d+)/UserData", path):
