@@ -1091,6 +1091,7 @@ dependencies = [
  "jellyglass-arr",
  "jellyglass-core",
  "jellyglass-downloads",
+ "jellyglass-qbit",
  "jellyglass-store",
  "log",
  "serde",
@@ -1143,6 +1144,17 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+]
+
+[[package]]
+name = "jellyglass-qbit"
+version = "0.1.0"
+dependencies = [
+ "jellyglass-core",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]
