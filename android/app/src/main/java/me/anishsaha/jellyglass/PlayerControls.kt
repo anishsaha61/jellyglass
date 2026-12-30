@@ -112,8 +112,8 @@ class PlayerControls(
         ellipsize = TextUtils.TruncateAt.END
     }
 
-    private fun <T : View> T.onGlass(radius: Float = 999f): T {
-        background = GlassDrawable(activity, backdrop, radius)
+    private fun <T : View> T.onGlass(radius: Float = 999f, veil: Int = 60): T {
+        background = GlassDrawable(activity, backdrop, radius, veil)
         glass += this
         return this
     }
@@ -240,7 +240,7 @@ class PlayerControls(
                 setPadding(px(16), 0, px(16), px(8))
             })
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
-        }.onGlass(28f)
+        }.onGlass(28f, veil = 125)
         val cover = FrameLayout(activity).apply {
             setOnClickListener { closeMenu() }
             setPadding(edges.paddingLeft, edges.paddingTop, edges.paddingRight, edges.paddingBottom)

@@ -108,9 +108,11 @@ impl Phone {
     }
 
     fn shot(&mut self, name: &str) {
+        let (frames, t) = (self.frames, Instant::now());
         let px = self.settle(1.2);
+        let each = t.elapsed().as_secs_f32() * 1000.0 / (self.frames - frames) as f32;
         image::save_buffer(self.out.join(format!("{name}.png")), &px, self.size[0], self.size[1], image::ColorType::Rgba8).unwrap();
-        println!("{name}");
+        println!("{name}: {each:.0} ms per frame");
     }
 
     fn button(&mut self, p: Pos2, pressed: bool) {

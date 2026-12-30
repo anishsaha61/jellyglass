@@ -9,7 +9,7 @@ REQ="$SRV/requests.jsonl"
 mkdir -p "$OUT"; touch "$REQ"
 
 # Small copies in the job log, readable without downloading the artifact.
-print_shots() { local f; for f in "$OUT"/*.png; do echo "SHOT $(basename "$f") $(convert "$f" -resize 400x -quality 55 jpg:- | base64 -w0)"; done; }
+print_shots() { local f; for f in "$OUT"/*.png; do echo "SHOT $(basename "$f") $(convert "$f" -resize 400x400^ -quality 60 jpg:- | base64 -w0)"; done; }
 fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120; echo "--- requests"; tail -40 "$REQ"; tail -15 "$SRV/arr.jsonl"; print_shots; exit 1; }
 alive() { adb shell pidof "$PKG" >/dev/null || fail "app is not running after: $1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
@@ -147,7 +147,8 @@ sleep 3; shot 09-player-restored; : > "$REQ"
 back
 await "stop is reported" '.path=="/Sessions/Playing/Stopped" and .body.PositionTicks>650000000'
 await "the page is refreshed after playback" '.path=="/Items/m1"'
-alive playback; await_ui "Resume"; shot 10-back
+alive playback; await_ui "Resume"; sleep 2; shot 10-back
+[ "$(convert "$OUT/10-back.png" -colorspace gray -format '%[fx:mean>0.03]' info:)" = 1 ] || fail "nothing is drawn after the player has closed"
 
 echo "== progress made without a connection arrives later"
 press "Resume"; await "playing again" '.path=="/Sessions/Playing"'; sleep 3
