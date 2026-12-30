@@ -46,4 +46,5 @@ the glass. winit is not used: it allows one event loop per process, and its Andr
     cargo test --workspace
     cargo run -p jellyglass-ui --example shot -- http://SERVER OUTDIR   # screenshots of every screen, no phone needed
 
-CI builds the APK (`build-native.sh`, then Gradle) and starts it in an emulator (`ci-smoke.sh`).
+CI builds the APK (`build-native.sh`, then Gradle) and runs it in an emulator against a small fake Jellyfin with a private CA
+(`ci/`): untrusted certificate, user-installed CA, sign-in, browsing, playback and reporting.

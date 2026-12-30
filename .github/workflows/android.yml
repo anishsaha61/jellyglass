@@ -96,7 +96,7 @@ jobs:
           gh release edit android-latest --prerelease --notes-file notes.md
           gh release upload android-latest "$NAME" --clobber
 
-  smoke:
+  emulator:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,7 +113,9 @@ jobs:
           export ANDROID_NDK_VERSION="$(basename "$ANDROID_NDK_HOME")"
           ./build-native.sh x86_64
           ./gradlew --no-daemon :app:assembleRelease
-          sudo apt-get install -y -qq imagemagick >/dev/null
+          sudo apt-get update -qq; sudo apt-get install -y -qq imagemagick ffmpeg jq bc >/dev/null
+          ./ci/prepare.sh "$RUNNER_TEMP/server"
+          nohup python3 ci/fake_jellyfin.py "$RUNNER_TEMP/server" 8443 > "$RUNNER_TEMP/server/out.txt" 2>&1 &
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -125,7 +127,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android
-          script: ./ci-smoke.sh app/build/outputs/apk/release/app-release.apk smoke me.anishsaha.jellyglass.debug
+          script: ./ci/emulator.sh app/build/outputs/apk/release/app-release.apk smoke me.anishsaha.jellyglass.debug ${{ runner.temp }}/server
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: smoke, path: android/smoke }
+        with: { name: emulator, path: android/smoke }
