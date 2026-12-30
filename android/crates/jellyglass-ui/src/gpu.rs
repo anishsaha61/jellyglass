@@ -27,9 +27,9 @@ pub struct Glass {
 
 impl Glass {
     /// Floating chrome: nearly clear, strong lens at the edge.
-    pub const CLEAR: Self = Self { radius: 999.0, bezel: 17.0, bend: 30.0, frost: 0.86, dim: 0.42, tint: Color32::from_rgba_premultiplied(3, 3, 5, 26), rim: 1.0, shadow: 0.42, opacity: 1.0 };
+    pub const CLEAR: Self = Self { radius: 999.0, bezel: 17.0, bend: 30.0, frost: 0.96, dim: 0.46, tint: Color32::from_rgba_premultiplied(4, 4, 7, 46), rim: 1.0, shadow: 0.42, opacity: 1.0 };
     /// A bead lying on another panel, e.g. the selected tab.
-    pub const BEAD: Self = Self { radius: 999.0, bezel: 12.0, bend: 20.0, frost: 0.86, dim: 0.46, tint: Color32::from_rgba_premultiplied(32, 32, 34, 34), rim: 0.9, shadow: 0.0, opacity: 1.0 };
+    pub const BEAD: Self = Self { radius: 999.0, bezel: 12.0, bend: 20.0, frost: 0.96, dim: 0.46, tint: Color32::from_rgba_premultiplied(32, 32, 34, 34), rim: 0.9, shadow: 0.0, opacity: 1.0 };
     /// Menus and dialogs, which carry text and need more separation.
     pub const SHEET: Self = Self { radius: 30.0, bezel: 20.0, bend: 34.0, frost: 1.0, dim: 0.55, tint: Color32::from_rgba_premultiplied(10, 10, 14, 120), rim: 0.9, shadow: 0.6, opacity: 1.0 };
 }
@@ -238,7 +238,7 @@ impl Gpu {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
         };
         let views = [1, 2, 4, 8, 16, 32].map(texture);
-        let page_group = group(&self.page_layout, &[&views[0], &views[3], &views[5]]);
+        let page_group = group(&self.page_layout, &[&views[0], &views[4], &views[5]]);
         let page_src = group(&self.blur_layout, &[&views[0]]);
         let sources: Vec<_> = views[..5].iter().map(|v| group(&self.blur_layout, &[v])).collect();
         let mut views = views.into_iter();

@@ -96,6 +96,9 @@ impl TabBar {
     }
 }
 
+/// Bottom of the row of floating header controls, below the status bar.
+pub const HEADER: f32 = 62.0;
+
 const SMALL: Glass = Glass { bezel: 13.0, bend: 24.0, shadow: 0.3, ..Glass::CLEAR };
 
 /// Round glass button, 44 points.
@@ -119,14 +122,17 @@ pub fn back_button(ctx: &Context, cx: &mut Cx) {
 }
 
 /// Page title in a glass capsule, between the round buttons.
-pub fn title_capsule(ctx: &Context, cx: &Cx, title: &str) {
+pub fn title_capsule(ctx: &Context, cx: &Cx, title: &str, alpha: f32) {
+    if alpha <= 0.01 {
+        return;
+    }
     let s = ctx.content_rect();
     let centre = pos2(s.center().x, cx.insets.top + 32.0);
     let max = s.width() - 2.0 * (MARGIN + 54.0);
-    let g = layout(&ctx.layer_painter(LayerId::background()), title, BODY_SEMI, TEXT, max - 36.0, 1);
+    let g = layout(&ctx.layer_painter(LayerId::background()), title, BODY_SEMI, TEXT.gamma_multiply(alpha), max - 36.0, 1);
     let rect = Rect::from_center_size(centre, vec2(g.size().x + 36.0, 44.0));
     float(ctx, "title", rect, Order::Foreground, |ui| {
-        glass(ui.painter(), rect, SMALL);
+        glass(ui.painter(), rect, Glass { opacity: alpha, ..SMALL });
         ui.painter().galley(rect.center() - g.size() / 2.0, g, TEXT);
     });
 }

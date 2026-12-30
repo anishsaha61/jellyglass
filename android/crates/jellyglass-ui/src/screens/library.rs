@@ -141,7 +141,7 @@ impl Library {
             Some(n) => format!("{}  \u{00b7}  {n}", self.library.name),
             None => self.library.name.clone(),
         };
-        chrome::title_capsule(ctx, cx, &title);
+        chrome::title_capsule(ctx, cx, &title, 1.0);
         if chrome::round_button(ctx, cx, "sort", pos2(ctx.content_rect().right() - MARGIN - 20.0, cx.insets.top + 32.0), ph::SORT_ASCENDING) {
             cx.act(Action::Show(Overlay::SortMenu(self.sort)));
         }

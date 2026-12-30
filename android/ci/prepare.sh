@@ -9,7 +9,9 @@ openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 
 cat server.key server.crt > server.pem
 # Android names user CAs by this hash.
 cp ca.crt "$(openssl x509 -in ca.crt -noout -subject_hash_old).0"
-printf '1\n00:00:00,000 --> 00:03:00,000\nSubtitle from the file\n' > s.srt
+for i in $(seq 0 59); do
+  printf '%d\n00:%02d:%02d,000 --> 00:%02d:%02d,900\nSubtitle %d from the file\n\n' $((i + 1)) $((i * 3 / 60)) $((i * 3 % 60)) $((i * 3 / 60)) $((i * 3 % 60 + 2)) $((i + 1))
+done > s.srt
 ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=24:d=180 -f lavfi -i sine=440:d=180 -f lavfi -i sine=880:d=180 -i s.srt \
   -map 0:v -map 1:a -map 2:a -map 3:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 48 -c:a aac -ac 2 -c:s srt \
   -metadata:s:a:0 language=eng -metadata:s:a:1 language=hin -metadata:s:s:0 language=eng video.mkv

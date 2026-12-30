@@ -78,8 +78,10 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let gb = textureSampleLevel(page, linear_clamp, (pos.xy - shift) / g.screen, 0.0).g;
     let b = textureSampleLevel(page, linear_clamp, (pos.xy - shift * 1.07) / g.screen, 0.0).b;
     let blurred = soften((pos.xy - shift) / g.screen);
-    // The bent edge stays sharper than the middle, which is what makes it read as a lens.
-    var c = mix(vec3f(r, gb, b), blurred, g.frost * (1.0 - 0.6 * edge * edge * (1.0 - step(1.0, g.frost))));
+    // Only a thin band at the rim stays sharp, which is what makes it read as a lens. Anywhere
+    // further in, text from the page would collide with the labels on the glass.
+    let clear = 0.75 * pow(edge, 7.0) * (1.0 - step(1.0, g.frost));
+    var c = mix(vec3f(r, gb, b), blurred, g.frost * (1.0 - clear));
 
     // Bright pages get darkened, dark pages do not, judged on a wide blur so it never flickers.
     let behind = luma(textureSampleLevel(wide, linear_clamp, pos.xy / g.screen, 0.0).rgb);

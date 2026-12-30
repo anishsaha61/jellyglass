@@ -55,6 +55,43 @@ pub fn hero(ui: &Ui, cx: &mut Cx, rect: Rect, image: &ImageRef) {
     ui.painter().add(Shape::mesh(mesh));
 }
 
+/// What remains of the artwork once a detail page has scrolled: a dim band behind the header
+/// controls, over the content, so that nothing readable ends up under them.
+pub fn collapsed_hero(ui: &Ui, cx: &mut Cx, full: Rect, height: f32, image: Option<&ImageRef>, alpha: f32) {
+    const FADE: f32 = 26.0;
+    let pic = image.and_then(|i| cx.images.get(i, full.width().max(full.height() * 0.9) * cx.ppp));
+    let ink = |k: f32, a: f32| {
+        let v = (k * a * 255.0) as u8;
+        Color32::from_rgba_premultiplied(v, v, v, (a * 255.0) as u8)
+    };
+    let band = |mesh: &mut Mesh, uv: Rect, k: f32| {
+        for (y, a) in [(0.0, 1.0), (height, 1.0), (height + FADE * 0.5, 0.55), (height + FADE, 0.0)] {
+            for x in [0.0, 1.0] {
+                let pos = full.min + vec2(full.width() * x, y);
+                // A slice from the middle of the picture, where the subject usually is.
+                let v = 0.25 + y / full.height();
+                mesh.vertices.push(egui::epaint::Vertex { pos, uv: uv.lerp_inside(vec2(x, v)), color: ink(k, a * alpha) });
+            }
+        }
+        for n in [0, 2, 4] {
+            mesh.add_triangle(n, n + 1, n + 2);
+            mesh.add_triangle(n + 1, n + 2, n + 3);
+        }
+    };
+    match pic {
+        Some(pic) => {
+            let mut mesh = Mesh::with_texture(pic.texture);
+            band(&mut mesh, cover_uv(pic.size, full.size()), 0.55);
+            ui.painter().add(Shape::mesh(mesh));
+        }
+        None => {
+            let mut mesh = Mesh::default();
+            band(&mut mesh, Rect::from_min_size(egui::epaint::WHITE_UV, egui::Vec2::ZERO), 0.06);
+            ui.painter().add(Shape::mesh(mesh));
+        }
+    }
+}
+
 pub fn progress_bar(ui: &Ui, rect: Rect, progress: f32) {
     let p = ui.painter();
     p.rect_filled(rect, 2.0, Color32::from_white_alpha(70));

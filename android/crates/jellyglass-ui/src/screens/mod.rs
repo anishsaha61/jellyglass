@@ -65,6 +65,7 @@ impl Page {
         match &mut self.screen {
             Screen::Library(l) => l.draw_chrome(ctx, cx),
             Screen::Search(s) => s.draw_chrome(ctx, cx),
+            Screen::Detail(d) => d.draw_chrome(ctx, cx, scroll_id(self.uid)),
             Screen::Home(_) => home::draw_chrome(ctx, cx, scroll_id(self.uid)),
             _ => {}
         }

@@ -1,6 +1,6 @@
 use super::Load;
-use crate::{scroll::Axis, theme::*, widgets::*, Action, Cx};
-use egui::{pos2, vec2, Color32, Id, Rect, Stroke, StrokeKind, Ui};
+use crate::{chrome, scroll::Axis, theme::*, widgets::*, Action, Cx};
+use egui::{pos2, vec2, Color32, Context, Id, Rect, Sense, Stroke, StrokeKind, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_core::{
     models::{ImageRef, Item, Kind},
@@ -78,7 +78,40 @@ impl Detail {
         }
     }
 
+    fn item(&self) -> &Item {
+        self.item.value.as_ref().unwrap_or(&self.seed)
+    }
+
+    fn art(item: &Item) -> Option<ImageRef> {
+        if item.kind() == Kind::Episode { item.wide() } else { item.backdrop().or_else(|| item.poster()) }
+    }
+
+    /// 0 while the artwork is open, 1 once the page has scrolled past the title.
+    fn collapse(screen: Rect, cx: &Cx, offset: f32) -> f32 {
+        let title_bottom = hero_height(screen) - 50.0;
+        ((offset - (title_bottom - cx.insets.top - chrome::HEADER)) / 40.0).clamp(0.0, 1.0)
+    }
+
     pub fn draw(&mut self, ui: &Ui, cx: &mut Cx, top: f32, id: Id) -> f32 {
+        let end = self.draw_page(ui, cx, top, id);
+        let s = ui.max_rect();
+        let t = Self::collapse(s, cx, cx.scroll.offset(id));
+        if t > 0.0 {
+            let height = cx.insets.top + chrome::HEADER;
+            let full = Rect::from_min_size(s.min, vec2(s.width(), hero_height(s)));
+            collapsed_hero(ui, cx, full, height, Self::art(self.item()).as_ref(), t);
+            // Buttons that have scrolled under the band must not react.
+            ui.interact(Rect::from_min_size(s.min, vec2(s.width(), height)), id.with("header"), Sense::click());
+        }
+        end
+    }
+
+    pub fn draw_chrome(&self, ctx: &Context, cx: &Cx, id: Id) {
+        let t = Self::collapse(ctx.content_rect(), cx, cx.scroll.offset(id));
+        chrome::title_capsule(ctx, cx, &self.item().name, t);
+    }
+
+    fn draw_page(&mut self, ui: &Ui, cx: &mut Cx, top: f32, id: Id) -> f32 {
         let s = ui.max_rect();
         let full = self.item.value.is_some();
         let item = self.item.value.clone().unwrap_or_else(|| self.seed.clone());
@@ -87,10 +120,9 @@ impl Detail {
         cx.wallpaper = item.poster().or_else(|| item.backdrop());
 
         // Artwork: moves slower than the page, grows when pulled.
-        let hero_h = (s.width() * 1.05).min(s.height() * 0.56);
+        let hero_h = hero_height(s);
         let off = cx.scroll.offset(id);
-        let art = if item.kind() == Kind::Episode { item.wide() } else { item.backdrop().or_else(|| item.poster()) };
-        if let Some(art) = art {
+        if let Some(art) = Self::art(&item) {
             let stretch = (-off).max(0.0);
             let y = if off > 0.0 { s.top() - off * 0.55 } else { s.top() };
             hero(ui, cx, Rect::from_min_size(pos2(s.left() - stretch / 2.0, y), vec2(s.width() + stretch, hero_h + stretch)), &art);
@@ -256,6 +288,10 @@ impl Detail {
         }
         y + 14.0
     }
+}
+
+fn hero_height(screen: Rect) -> f32 {
+    (screen.width() * 1.05).min(screen.height() * 0.56)
 }
 
 pub fn episode_row(ui: &Ui, cx: &mut Cx, y: f32, e: &Item, id: Id) -> f32 {

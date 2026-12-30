@@ -29,6 +29,8 @@ adb install -r "$APK"
 # The slow emulator's launcher likes to stop responding; its dialog would take our taps. ANRs of the
 # app itself are looked for in the log at the end.
 adb shell settings put global hide_error_dialogs 1
+# "Viewing full screen" is shown once per device and would take the Back key from the player.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null || true
 adb logcat -c
 
