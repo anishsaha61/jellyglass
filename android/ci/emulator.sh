@@ -68,8 +68,9 @@ from_now() { MARK=$(all_player_log | wc -l); }
 said() { player_log | grep -E -- "$1" >/dev/null; } # not -q: it would end the pipe early
 await_said() { for _ in $(seq "${3:-20}"); do said "$2" && { echo "ok: $1"; return; }; sleep 1; done; player_log | grep -vE '^UI' | tail -40; fail "the player did not say: $1"; }
 key() { adb shell input keyevent "KEYCODE_$1"; }
-# How late subtitles come, in ms, on average: line n of the file is due at (n - 1) * 3 s.
-lag() { player_log | awk '/^CUE .* from the file/{n=$4; s+=$2-(n-1)*3000; c++} END{print c ? int(s/c) : "none"}'; }
+# How late subtitles come, in ms, on average: line n of the file is due at (n - 1) * 3 s. Without the
+# first, which may have been due before playback went on.
+lag() { player_log | awk '/^CUE .* from the file/{if(c++) {n=$4; s+=$2-(n-1)*3000}} END{print c>1 ? int(s/(c-1)) : "none"}'; }
 within() { [ "$2" != none ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && echo "ok: $1 ($2)" || fail "$1: $2 is not in $3..$4"; }
 # Type into a field: wait for the keyboard first, or the slow emulator loses the beginning.
 fill() { press "$1"; sleep 3; adb shell input text "$2"; sleep 1; enter; sleep 1; }

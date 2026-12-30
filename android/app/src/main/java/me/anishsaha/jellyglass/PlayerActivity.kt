@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.annotation.OptIn
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -152,6 +153,14 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         })
         root.addView(controls)
         root.addView(overlay)
+        // Clear of the camera, like the buttons.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, all ->
+            val cut = all.getInsets(WindowInsetsCompat.Type.displayCutout())
+            overlay.setPadding(cut.left, cut.top, cut.right, cut.bottom)
+            stats.translationX = cut.left.toFloat()
+            stats.translationY = cut.top.toFloat()
+            all
+        }
         setContentView(root)
         tools.attach(controls, overlay, stats)
         controls.show()

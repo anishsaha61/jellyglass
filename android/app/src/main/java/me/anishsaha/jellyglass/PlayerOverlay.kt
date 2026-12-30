@@ -148,7 +148,7 @@ class PlayerOverlay(activity: Activity, skip: () -> Unit, unlock: () -> Unit) : 
         preview.visibility = VISIBLE
         preview.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
         val room = (width - preview.measuredWidth - px(20)).coerceAtLeast(px(20)).toFloat()
-        preview.translationX = ((x ?: (width / 2f)) - preview.measuredWidth / 2f).coerceIn(px(20).toFloat(), room)
+        preview.translationX = ((x ?: (width / 2f)) - preview.measuredWidth / 2f).coerceIn(px(20).toFloat(), room) - paddingLeft
         preview.translationY = -(PlayerControls.BAR + 34) * dp
     }
 
