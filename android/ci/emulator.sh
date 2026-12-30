@@ -54,14 +54,6 @@ count() { screen | cut -d' ' -f3- | grep -cxF -- "$1" || true; }
 serving() { adb shell dumpsys activity services "$PKG" | grep -q 'isForeground=true'; }
 until_ok() { local what=$1; shift; for _ in $(seq 40); do "$@" && { echo "ok: $what"; return; }; sleep 1; done; fail "never happened: $what"; }
 not() { ! "$@"; }
-# Tap in the player, whose controls are ordinary Android views, by id or text.
-tap_view() {
-  local b
-  adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 || true
-  b=$(adb shell cat /data/local/tmp/ui.xml | tr -d '\r' | tr '>' '\n' | grep -E "$1" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ' || true)
-  [ -n "$b" ] || { adb shell cat /data/local/tmp/ui.xml | tr '>' '\n' | grep -oE '(text|resource-id)="[^"]+"' | tail -40 || true; fail "no view $1"; }
-  set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 2
-}
 
 up; rm -f "$SRV/slow"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
@@ -188,8 +180,13 @@ adb shell input keyevent KEYCODE_MEDIA_PAUSE; sleep 2
 DB="/data/data/$PKG/files/jellyglass.db"
 state() { adb shell "sqlite3 $DB 'select local, audio_index, subtitle_index from playback_session'" | tr -d '\r'; }
 [ "$(state)" = "1|2|3" ] || fail "expected the local file with Hindi audio and the embedded subtitle, got $(state)"
-tap_view 'resource-id="[^"]*exo_subtitle"'; shot 18-subtitle-menu
-tap_view 'text="[^"]*(Bengali|ben)[^"]*"'
+# The player's own controls are Android views, which uiautomator cannot list while a video is open.
+# Places are for this emulator's screen, 2400 x 1080: the subtitle button, then the last entry of its menu.
+for y in 870 820 920 770; do
+  adb shell input tap 2196 1003; sleep 3; shot 18-subtitle-menu
+  adb shell input tap 2100 $y; sleep 3
+  [ "$(state)" = "1|2|4" ] && { echo "ok: chose the separate subtitle"; break; }
+done
 adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 14
 [ "$(state)" = "1|2|4" ] || fail "expected the separate subtitle, got $(state)"
 shot 19-offline-subtitle
