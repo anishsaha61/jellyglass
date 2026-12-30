@@ -1,5 +1,6 @@
 //! Drive the real app against a Jellyfin server and write PNGs of each screen at phone size.
 //! `cargo run -p jellyglass-ui --example shot -- http://127.0.0.1:8196 OUTDIR` (user demo / demo)
+//! With `home` as a third argument: only the home page, on phones and tablets, both ways up.
 
 use egui::{pos2, vec2, Event, Key, PointerButton, Pos2, RawInput, Rect};
 use jellyglass_app::{
@@ -15,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PPP: f32 = 2.0;
 const SIZE: [u32; 2] = [824, 1830]; // 412 x 915 points, like a Pixel
 
 /// Stands in for Android: notes what was asked, and says yes to everything.
@@ -75,6 +75,10 @@ struct Phone {
     ui: Ui,
     gpu: gpu::Gpu,
     size: [u32; 2],
+    ppp: f32,
+    /// Seconds per frame for the app, however long drawing takes here. Otherwise real time.
+    pace: Option<f64>,
+    clock: f64,
     start: Instant,
     insets: Insets,
     out: PathBuf,
@@ -86,22 +90,23 @@ struct Phone {
 
 impl Phone {
     fn frame(&mut self, events: Vec<Event>) -> (Frame, Vec<u8>) {
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32) / PPP);
-        let mut input = RawInput { screen_rect: Some(rect), time: Some(self.start.elapsed().as_secs_f64()), focused: true, max_texture_side: Some(4096), events, ..Default::default() };
-        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(PPP);
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32) / self.ppp);
+        self.clock = self.pace.map_or(self.start.elapsed().as_secs_f64(), |p| self.clock + p);
+        let mut input = RawInput { screen_rect: Some(rect), time: Some(self.clock), focused: true, max_texture_side: Some(4096), events, ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.ppp);
         let t = Instant::now();
         let mut f = self.ui.frame(input, self.insets);
         self.slowest = self.slowest.max(t.elapsed());
         self.frames += 1;
-        let pixels = gpu::headless::capture(&mut self.gpu, self.size, PPP, std::mem::take(&mut f.jobs), std::mem::take(&mut f.textures));
+        let pixels = gpu::headless::capture(&mut self.gpu, self.size, self.ppp, std::mem::take(&mut f.jobs), std::mem::take(&mut f.textures));
         (f, pixels)
     }
 
     fn settle(&mut self, seconds: f32) -> Vec<u8> {
-        let end = Instant::now() + Duration::from_secs_f32(seconds);
+        let (end, clock) = (Instant::now() + Duration::from_secs_f32(seconds), self.clock);
         loop {
             let (_, px) = self.frame(vec![]);
-            if Instant::now() > end {
+            if self.pace.map_or(Instant::now() > end, |_| self.clock > clock + seconds as f64) {
                 return px;
             }
         }
@@ -141,7 +146,7 @@ impl Phone {
         loop {
             self.settle(0.3);
             if let Some((_, r)) = self.ui.marks().iter().find(|(n, _)| n == name) {
-                let (c, h) = (r.center(), self.size[1] as f32 / PPP);
+                let (c, h) = (r.center(), self.size[1] as f32 / self.ppp);
                 let fixed = r.height() > 53.0 && c.y > h - 100.0; // the tab bar
                 if !fixed && (c.y > h - 118.0 || c.y < 60.0) && self.insets.keyboard <= 0.0 {
                     self.scroll((c.y - h * 0.5).clamp(-300.0, 300.0));
@@ -159,6 +164,13 @@ impl Phone {
         self.ui.marks().iter().any(|m| m.0 == name)
     }
 
+    /// Back to the top of the page.
+    fn press_tab_home(&mut self) {
+        let c = self.ui.marks().iter().find(|m| m.0 == "Home").expect("tab bar").1.center();
+        self.tap(c.x, c.y);
+        self.settle(2.5);
+    }
+
     fn until(&mut self, what: &str, f: impl Fn(&State) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !self.ui.app().read(&f) {
@@ -173,7 +185,7 @@ impl Phone {
     }
 
     fn scroll(&mut self, by: f32) {
-        let (w, h) = (self.size[0] as f32 / PPP, self.size[1] as f32 / PPP);
+        let (w, h) = (self.size[0] as f32 / self.ppp, self.size[1] as f32 / self.ppp);
         self.swipe(pos2(w * 0.5, h * 0.5 + by / 2.0), pos2(w * 0.5, h * 0.5 - by / 2.0));
         self.settle(0.8);
     }
@@ -224,7 +236,7 @@ fn main() {
     });
     let gpu = gpu::headless::gpu().expect("gpu");
     println!("{:?}", gpu.device.adapter_info());
-    let mut p = Phone { ui, gpu, size: SIZE, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO, slow_frame: Duration::from_millis(1200) };
+    let mut p = Phone { ui, gpu, size: SIZE, ppp: 2.0, pace: None, clock: 0.0, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0, ..Default::default() }, out, frames: 0, slowest: Duration::ZERO, slow_frame: Duration::from_millis(1200) };
 
     p.until("ready", |s| s.ready);
     p.shot("01-connect");
@@ -246,6 +258,12 @@ fn main() {
     p.insets.keyboard = 0.0;
     p.until("home", |s| s.home().is_some());
     p.settle(1.0);
+    if args.next().as_deref() == Some("home") {
+        p.pace = Some(0.05);
+        home(&mut p, &args.next().unwrap_or_default());
+        let _ = std::fs::remove_dir_all(state);
+        return;
+    }
     p.shot("04-home");
     p.scroll(300.0);
     p.shot("05-home-scrolled");
@@ -256,6 +274,49 @@ fn main() {
     downloads(&mut p);
     println!("frames {}, slowest ui frame {:?}", p.frames, p.slowest);
     let _ = std::fs::remove_dir_all(state);
+}
+
+fn home(p: &mut Phone, only: &str) {
+    let bars = |top, left| Insets { top, bottom: 20.0, left, ..Default::default() };
+    let screens = [
+        ("phone", [1080, 2400], 2.625, bars(36.0, 0.0)),
+        ("phone-land", [2400, 1080], 2.625, bars(24.0, 36.0)),
+        ("small-phone", [720, 1280], 2.0, bars(24.0, 0.0)),
+        ("tablet", [1600, 2560], 2.0, bars(24.0, 0.0)),
+        ("tablet-land", [2560, 1600], 2.0, bars(24.0, 0.0)),
+        ("small-tablet", [1200, 1920], 2.0, bars(24.0, 0.0)),
+    ];
+    for (name, size, ppp, insets) in screens.into_iter().filter(|s| only.is_empty() || only == s.0) {
+        (p.size, p.ppp, p.insets) = (size, ppp, insets);
+        p.settle(1.5);
+        let n = p.ui.app().read(|s| s.home().unwrap().latest.len());
+        for i in 0..if name.starts_with("small") { 1 } else { 6 } {
+            p.shot(&format!("{name}-{i}"));
+            let (w, y) = (size[0] as f32 / ppp, size[1] as f32 / ppp * 0.4);
+            p.swipe(pos2(w * 0.85, y), pos2(w * 0.35, y));
+            p.settle(0.8);
+        }
+        for i in 0..n + 1 {
+            p.scroll(size[1] as f32 / ppp * 0.55);
+            p.shot(&format!("{name}-rows-{i}"));
+        }
+        p.press_tab_home();
+    }
+    if only == "idle" {
+        p.settle(3.0);
+    }
+    // On its own, the page draws only when the cards turn.
+    p.settle(3.0);
+    let (start, mut frames, mut waits) = (p.clock, 0, Vec::new());
+    while p.clock < start + 30.0 {
+        let wait = p.frame(vec![]).0.repaint_after.as_secs_f64();
+        if wait > 0.1 {
+            waits.push(wait);
+            p.clock += wait;
+        }
+        frames += 1;
+    }
+    println!("idle: {frames} frames in {:.1} s, waited {waits:.1?}", p.clock - start);
 }
 
 fn browse(p: &mut Phone) {

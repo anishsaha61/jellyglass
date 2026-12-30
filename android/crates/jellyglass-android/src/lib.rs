@@ -43,7 +43,7 @@ struct Inbox {
     /// Sent one frame later: egui forgets the finger's speed when the pointer leaves.
     lifted: bool,
     backs: u32,
-    insets_px: [f32; 3],
+    insets_px: [f32; 5],
     size: [u32; 2],
     density: f32,
     window: Option<sys::Window>,
@@ -195,7 +195,7 @@ impl SecretStore for Secrets {
     }
 }
 
-pub(crate) fn insets(px: [f32; 3], density: f32) -> Insets {
-    let [top, bottom, keyboard] = px.map(|v| v / density.max(0.1));
-    Insets { top, bottom, keyboard }
+pub(crate) fn insets(px: [f32; 5], density: f32) -> Insets {
+    let [top, bottom, keyboard, left, right] = px.map(|v| v / density.max(0.1));
+    Insets { top, bottom, keyboard, left, right }
 }

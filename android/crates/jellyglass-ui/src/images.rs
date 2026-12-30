@@ -2,7 +2,7 @@
 
 use crate::Wake;
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions, Vec2};
-use image::{imageops::FilterType, RgbImage};
+use image::{imageops::FilterType, RgbImage, RgbaImage};
 use jellyglass_app::{
     arr::{Image, Service},
     core::{
@@ -172,6 +172,12 @@ impl Images {
         self.lookup((image.clone(), Use::Picture(bucket_width(width))))
     }
 
+    /// Whether asking for this picture has not worked, so that something else should be shown.
+    pub fn failed(&self, image: &Art, width: f32) -> bool {
+        let key = (image.clone(), Use::Picture(bucket_width(width)));
+        self.entries.get(&key).is_some_and(|e| matches!(e.state, State::Failed(_)))
+    }
+
     pub fn ambient(&mut self, image: &Art) -> Option<Picture> {
         self.lookup((image.clone(), Use::Ambient))
     }
@@ -236,6 +242,7 @@ fn load((art, usage): &Key, cache: &DiskCache, app: &App, artwork: &Artwork) -> 
         }
     };
     let mut decoded = match image::load_from_memory(&bytes) {
+        Ok(i) if matches!(art, Art::Jellyfin(i) if i.kind == "Logo") => return logo(i.into_rgba8()),
         Ok(i) => i.into_rgb8(),
         Err(e) => {
             log::warn!("undecodable image: {e}");
@@ -255,6 +262,29 @@ fn load((art, usage): &Key, cache: &DiskCache, app: &App, artwork: &Artwork) -> 
 
 fn to_egui(i: &RgbImage) -> ColorImage {
     ColorImage::from_rgb([i.width() as usize, i.height() as usize], i.as_raw())
+}
+
+/// A logo without its empty margins. One that is dark all over was made for light backgrounds and
+/// becomes white, because ours are dark.
+fn logo(mut i: RgbaImage) -> Option<ColorImage> {
+    const SOLID: u8 = 40;
+    let (mut min, mut max) = ((u32::MAX, u32::MAX), (0, 0));
+    let (mut solid, mut dark) = (0u32, 0u32);
+    for (x, y, p) in i.enumerate_pixels() {
+        if p[3] > SOLID {
+            (min, max) = ((min.0.min(x), min.1.min(y)), (max.0.max(x), max.1.max(y)));
+            solid += 1;
+            dark += u32::from(p.0[..3].iter().all(|c| *c < 80));
+        }
+    }
+    if solid == 0 {
+        return None;
+    }
+    if dark as f32 > solid as f32 * 0.92 {
+        i.pixels_mut().for_each(|p| p.0[..3].fill(255));
+    }
+    let i = image::imageops::crop_imm(&i, min.0, min.1, max.0 - min.0 + 1, max.1 - min.1 + 1).to_image();
+    Some(ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()))
 }
 
 /// The colours of a picture as a soft field dark enough for white text.
@@ -295,6 +325,22 @@ mod tests {
                 assert!(l < 105.0, "{c:?} -> {l}");
             }
         }
+    }
+
+    #[test]
+    fn logos_lose_their_margins_and_never_stay_black() {
+        let ink = |c: [u8; 3]| {
+            let mut i = RgbaImage::new(40, 20);
+            for x in 10..30 {
+                i.put_pixel(x, 5, image::Rgba([c[0], c[1], c[2], 255]));
+            }
+            let out = logo(i).unwrap();
+            assert_eq!(out.resolution(), [20, 1]);
+            out.pixels()[0]
+        };
+        assert_eq!(ink([10, 10, 10]), Color32::WHITE);
+        assert_eq!(ink([200, 30, 30]), Color32::from_rgb(200, 30, 30));
+        assert!(logo(RgbaImage::new(4, 4)).is_none());
     }
 
     #[test]

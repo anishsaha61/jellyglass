@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(view) { _, all ->
             val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val keyboard = all.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            Native.insets(bars.top, bars.bottom, keyboard)
+            Native.insets(bars.top, bars.bottom, keyboard, bars.left, bars.right)
             all
         }
         onBackPressedDispatcher.addCallback(this) { Native.back() }

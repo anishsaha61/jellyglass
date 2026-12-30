@@ -1,7 +1,7 @@
 use super::*;
 use crate::{nav::Route, watch};
 use jellyglass_core::{
-    models::TICKS_PER_MS,
+    models::{Kind, TICKS_PER_MS},
     playback::{Conversion, PlayerState, Report},
 };
 use jellyglass_store::PlaybackSession;
@@ -147,9 +147,11 @@ fn prepare(s: &mut State, w: Want, fx: &mut Fx) {
         local: local.is_some(),
         generation,
     });
+    let series = local.is_none() && s.item(&item_id).is_some_and(|i| i.kind() == Kind::Series);
     fx.push(Effect::Prepare {
         generation,
         item_id,
+        series,
         start_ms,
         conversion,
         tracks,

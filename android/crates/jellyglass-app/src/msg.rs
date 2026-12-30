@@ -432,6 +432,8 @@ pub enum Effect {
     Prepare {
         generation: u64,
         item_id: String,
+        /// `item_id` is a series whose page was never opened: play its next episode.
+        series: bool,
         start_ms: Option<i64>,
         conversion: Conversion,
         tracks: Tracks,

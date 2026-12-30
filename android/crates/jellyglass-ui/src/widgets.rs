@@ -290,10 +290,23 @@ pub fn wide(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
     }
 }
 
+/// From this width on, a screen is a tablet's: larger cards, wider margins.
+pub const WIDE: f32 = 600.0;
+
+/// Width of the cards in a row.
+pub fn card_width(ui: &Ui, landscape: bool) -> f32 {
+    match (ui.ctx().content_rect().size().min_elem() >= WIDE, landscape) {
+        (false, true) => 238.0,
+        (false, false) => 122.0,
+        (true, true) => 296.0,
+        (true, false) => 152.0,
+    }
+}
+
 /// A titled row of cards that scrolls sideways. Returns the y below it.
-pub fn row(ui: &Ui, cx: &mut Cx, y: f32, title: &str, items: &[Item], landscape: bool, id: Id) -> f32 {
+pub fn row(ui: &Ui, cx: &mut Cx, y: f32, title: &str, items: &[impl std::borrow::Borrow<Item>], landscape: bool, id: Id) -> f32 {
     let screen = ui.max_rect();
-    let width = if landscape { 238.0 } else { 122.0 };
+    let width = card_width(ui, landscape);
     let height = if landscape { width * 9.0 / 16.0 + 44.0 } else { poster_height(width) };
     let top = y + 36.0;
     let area = Rect::from_min_size(pos2(screen.left(), top), vec2(screen.width(), height));
@@ -302,7 +315,7 @@ pub fn row(ui: &Ui, cx: &mut Cx, y: f32, title: &str, items: &[Item], landscape:
         let step = width + POSTER_GAP;
         let x0 = screen.left() + MARGIN - cx.scroll.offset(id);
         for (i, item) in items.iter().enumerate() {
-            let at = pos2(x0 + i as f32 * step, top);
+            let (item, at) = (item.borrow(), pos2(x0 + i as f32 * step, top));
             if landscape {
                 wide(ui, cx, at, width, item, id.with(i));
             } else {
@@ -317,10 +330,11 @@ pub fn row(ui: &Ui, cx: &mut Cx, y: f32, title: &str, items: &[Item], landscape:
 /// Grey shapes where a row will appear.
 pub fn row_placeholder(ui: &Ui, y: f32, landscape: bool) -> f32 {
     let s = ui.max_rect();
-    let size = if landscape { vec2(238.0, 134.0) } else { vec2(122.0, 183.0) };
+    let width = card_width(ui, landscape);
+    let size = vec2(width, if landscape { width * 9.0 / 16.0 } else { width * 1.5 });
     let p = ui.painter();
     p.rect_filled(Rect::from_min_size(pos2(s.left() + MARGIN, y + 4.0), vec2(150.0, 16.0)), 8.0, FILL);
-    for i in 0..4 {
+    for i in 0..(s.width() / size.x) as usize + 1 {
         p.rect_filled(Rect::from_min_size(pos2(s.left() + MARGIN + i as f32 * (size.x + POSTER_GAP), y + 36.0), size), 14.0, FILL);
     }
     y + 36.0 + size.y + 66.0
@@ -331,8 +345,13 @@ pub fn button_width(ui: &Ui, label: &str, has_icon: bool) -> f32 {
 }
 
 pub fn button(ui: &Ui, cx: &mut Cx, rect: Rect, label: &str, glyph: Option<(&str, bool)>, tone: Tone, id: Id) -> bool {
-    let (tapped, k) = tap(ui, cx, rect, id);
     cx.mark(label, rect);
+    quiet_button(ui, cx, rect, label, glyph, tone, id)
+}
+
+/// A button that the caller marks itself.
+pub fn quiet_button(ui: &Ui, cx: &mut Cx, rect: Rect, label: &str, glyph: Option<(&str, bool)>, tone: Tone, id: Id) -> bool {
+    let (tapped, k) = tap(ui, cx, rect, id);
     let p = &over(ui);
     let ink = control(p, rect, k, tone);
     let g = layout(p, label, BODY_SEMI, ink, rect.width() - 16.0, 1);

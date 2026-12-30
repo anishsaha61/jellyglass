@@ -200,6 +200,8 @@ pub struct Item {
     pub parent_backdrop_item_id: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub parent_backdrop_image_tags: Vec<String>,
+    pub parent_logo_item_id: Option<String>,
+    pub parent_logo_image_tag: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub image_tags: HashMap<String, String>,
     #[serde(deserialize_with = "nullable")]
@@ -258,6 +260,15 @@ impl Item {
         }
         let (id, tag) = (self.parent_backdrop_item_id.as_ref()?, self.parent_backdrop_image_tags.first()?);
         Some(ImageRef { item_id: id.clone(), kind: "Backdrop", tag: tag.clone() })
+    }
+
+    /// The title as a picture with a transparent background. Episodes have their series'.
+    pub fn logo(&self) -> Option<ImageRef> {
+        if let Some(t) = self.image_tags.get("Logo") {
+            return Some(ImageRef { item_id: self.id.clone(), kind: "Logo", tag: t.clone() });
+        }
+        let (id, tag) = (self.parent_logo_item_id.as_ref()?, self.parent_logo_image_tag.as_ref()?);
+        Some(ImageRef { item_id: id.clone(), kind: "Logo", tag: tag.clone() })
     }
 
     /// Landscape artwork: an episode's own still, else thumb, else backdrop, else the poster.
@@ -333,8 +344,9 @@ mod tests {
 
     #[test]
     fn episode_artwork_falls_back_to_series() {
-        let i = item(r#"{"Id":"e","Name":"x","Type":"Episode","SeriesId":"s","SeriesPrimaryImageTag":"sp","ParentBackdropItemId":"s","ParentBackdropImageTags":["b"],"ParentIndexNumber":1,"IndexNumber":3}"#);
+        let i = item(r#"{"Id":"e","Name":"x","Type":"Episode","SeriesId":"s","SeriesPrimaryImageTag":"sp","ParentBackdropItemId":"s","ParentBackdropImageTags":["b"],"ParentLogoItemId":"s","ParentLogoImageTag":"l","ParentIndexNumber":1,"IndexNumber":3}"#);
         assert_eq!(i.poster().unwrap().item_id, "s");
+        assert_eq!(i.logo().unwrap(), ImageRef { item_id: "s".into(), kind: "Logo", tag: "l".into() });
         assert_eq!(i.wide().unwrap(), ImageRef { item_id: "s".into(), kind: "Backdrop", tag: "b".into() });
         assert_eq!(i.episode_code().unwrap(), "S1:E3");
     }

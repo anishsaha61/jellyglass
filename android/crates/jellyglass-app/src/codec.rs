@@ -36,7 +36,8 @@ pub(crate) fn item(i: &Item) -> Value {
         "IndexNumber": i.index_number, "ParentIndexNumber": i.parent_index_number, "ChildCount": i.child_count,
         "SeriesId": i.series_id, "SeriesName": i.series_name, "SeasonId": i.season_id,
         "SeriesPrimaryImageTag": i.series_primary_image_tag, "ParentBackdropItemId": i.parent_backdrop_item_id,
-        "ParentBackdropImageTags": i.parent_backdrop_image_tags, "ImageTags": i.image_tags, "BackdropImageTags": i.backdrop_image_tags,
+        "ParentBackdropImageTags": i.parent_backdrop_image_tags, "ParentLogoItemId": i.parent_logo_item_id,
+        "ParentLogoImageTag": i.parent_logo_image_tag, "ImageTags": i.image_tags, "BackdropImageTags": i.backdrop_image_tags,
         "UserData": {
             "PlaybackPositionTicks": u.playback_position_ticks, "PlayedPercentage": u.played_percentage, "Played": u.played,
             "IsFavorite": u.is_favorite, "UnplayedItemCount": u.unplayed_item_count,
@@ -155,7 +156,7 @@ mod tests {
     const FULL: &str = r#"{"Id":"i","Name":"N","Type":"Episode","CollectionType":"movies","Overview":"o","Taglines":["t"],"Genres":["g"],
         "People":[{"Id":"p","Name":"P","Role":"r","Type":"Actor","PrimaryImageTag":"x"}],"ProductionYear":2001,"OfficialRating":"PG",
         "CommunityRating":7.5,"RunTimeTicks":600000000,"IndexNumber":3,"ParentIndexNumber":1,"ChildCount":2,"SeriesId":"s","SeriesName":"S",
-        "SeasonId":"se","SeriesPrimaryImageTag":"sp","ParentBackdropItemId":"pb","ParentBackdropImageTags":["b"],"ImageTags":{"Primary":"a"},
+        "SeasonId":"se","SeriesPrimaryImageTag":"sp","ParentBackdropItemId":"pb","ParentBackdropImageTags":["b"],"ParentLogoItemId":"pl","ParentLogoImageTag":"lt","ImageTags":{"Primary":"a"},
         "BackdropImageTags":["c"],"UserData":{"PlaybackPositionTicks":5,"PlayedPercentage":12.5,"Played":true,"IsFavorite":true,"UnplayedItemCount":4},
         "MediaSources":[{"Id":"m","Name":"mn","Container":"mkv","Size":99,"SupportsDirectPlay":true,"SupportsTranscoding":true,
         "DefaultAudioStreamIndex":1,"DefaultSubtitleStreamIndex":2,"MediaStreams":[{"Type":"Video","Index":1,"Codec":"hevc","Language":"en",

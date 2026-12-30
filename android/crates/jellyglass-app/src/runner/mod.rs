@@ -123,6 +123,18 @@ fn signed_out() -> AppError {
     jellyglass_core::Error::Unauthorized.into()
 }
 
+/// What to play of a series that is not open.
+fn next_episode(s: &Signed, series: &str) -> Result<String, AppError> {
+    let next = s.client.next_up(Some(series), 1)?.pop().map(|e| e.id);
+    next.ok_or_else(|| {
+        AppError::new(
+            ErrorKind::NotFound,
+            "Nothing left to watch here. Open it to choose an episode.",
+            series,
+        )
+    })
+}
+
 impl Runner {
     pub fn new(p: Ports, inbox: Arc<Inbox>) -> Arc<Self> {
         if let Some(engine) = &p.engine {
@@ -338,6 +350,7 @@ impl Runner {
             Effect::Prepare {
                 generation,
                 item_id,
+                series,
                 start_ms,
                 conversion,
                 tracks,
@@ -356,7 +369,10 @@ impl Runner {
                     });
                     let result = match local {
                         Some(job) => me.prepare_local(id, &item_id, &job, opts),
-                        None => signed.and_then(|s| me.prepare_stream(id, s, &item_id, opts)),
+                        None => signed.and_then(|s| match series {
+                            true => me.prepare_stream(id, s, &next_episode(s, &item_id)?, opts),
+                            false => me.prepare_stream(id, s, &item_id, opts),
+                        }),
                     };
                     Msg::Prepared { generation, result }
                 });

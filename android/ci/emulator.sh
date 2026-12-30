@@ -43,6 +43,14 @@ press() {
   done
   screen; fail "cannot tap: $1"
 }
+# Something further down the page, which is not on screen until scrolled to.
+reach() {
+  for _ in $(seq 8); do
+    [ -n "$(place "$1")" ] && break
+    adb shell input swipe $((W / 2)) $((H * 65 / 100)) $((W / 2)) $((H * 40 / 100)) 600; sleep 2
+  done
+  press "$1"
+}
 # The player's controls are Android views, which log the same under a tag of their own.
 player_press() {
   local x y
@@ -117,11 +125,22 @@ echo "== signs in and browses"
 fill "User name" demo; adb shell input text demo; sleep 1; shot 05-password; enter
 await "signed in" '.path=="/UserItems/Resume" and .auth'
 await "artwork" '(.path // "") | contains("/Images/")'
-await_ui "Test Film 1"; sleep 3; shot 06-home
+await_ui "hero Test Film 1"; sleep 3; shot 06-home
+
+echo "== the large cards on the home page"
+# Every request asks the server for a size that fits.
+await "a large picture" '(.path // "") | endswith("/Images/Backdrop")'
+adb shell input swipe $((W * 85 / 100)) $((H * 35 / 100)) $((W * 20 / 100)) $((H * 35 / 100)) 250
+await_ui "hero Test Film 2" 6; shot 06-home-second
+await_ui "hero Test Film 3" 30 # by itself
+adb shell input swipe $((W / 2)) $((H * 40 / 100)) $((W / 2)) $((H * 15 / 100)) 600; sleep 2; shot 06-home-rows # down, although the finger was on a card
+adb shell input swipe $((W / 2)) $((H * 40 / 100)) $((W / 2)) $((H * 80 / 100)) 300; sleep 3
+press "hero details"; await "a card opens its page" '(.path // "") | test("^/Items/m[0-9]+$")'
+back; await_ui "hero Test Film"
 adb shell am force-stop "$PKG"; fresh_log; : > "$REQ"
 open_app
 await "still signed in after a restart" '.path=="/UserItems/Resume" and .auth'
-press "Test Film 1"
+reach "Test Film 1"
 await "details" '.path=="/Items/m1"'
 await_ui "Resume"; sleep 2; shot 07-details
 
@@ -161,7 +180,7 @@ sleep 2; showing "Offline" && fail "still says offline"
 
 echo "== downloads with a notification, pauses and continues"
 touch "$SRV/slow"; : > "$REQ"
-press "Test Film 2"; await_ui "download Test Film 2"
+reach "Test Film 2"; await_ui "download Test Film 2"
 press "download Test Film 2"
 await "the original file is requested with the header" '.path=="/Videos/m2/stream.mkv" and .auth and .query.static=="true"'
 until_ok "foreground service" serving
@@ -265,7 +284,7 @@ if [ "$SDK" -ge 35 ]; then
   echo "== Android's time limit"
   adb shell device_config put activity_manager data_sync_fgs_timeout_duration 15000
   touch "$SRV/slow"
-  press "Home"; press "Home"; press "Test Film 3"; press "download Test Film 3"
+  press "Home"; press "Home"; reach "Test Film 3"; press "download Test Film 3"
   until_ok "service" serving
   adb shell input keyevent KEYCODE_HOME # the time only counts in the background
   until_ok "stopped by the limit" not serving

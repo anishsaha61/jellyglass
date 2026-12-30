@@ -24,10 +24,28 @@ struct State {
     offset: f32,
     velocity: f32,
     max: f32,
+    pages: Option<Pages>,
 }
+
+/// Scrolls in whole pages, without an end in either direction.
+#[derive(Clone, Copy, Debug)]
+struct Pages {
+    width: f32,
+    /// The page at rest, or on the way to it.
+    target: f32,
+    stiffness: f32,
+}
+
+/// Speed that turns a page however short the swipe was, points per second.
+const FLICK: f32 = 150.0;
+/// Part of a page that turns it however slow the swipe was.
+const FAR: f32 = 0.3;
 
 impl State {
     fn overshoot(&self) -> f32 {
+        if self.pages.is_some() {
+            return 0.0;
+        }
         self.offset - self.offset.clamp(0.0, self.max)
     }
 
@@ -35,22 +53,45 @@ impl State {
         // The further past the end, the heavier it gets.
         let past = (self.overshoot().abs() / extent.max(1.0)).min(1.0);
         let target = self.offset + delta;
+        if self.pages.is_some() {
+            self.offset = target;
+            self.velocity = 0.0;
+            return;
+        }
         let outward = self.overshoot() * delta > 0.0 || !(0.0..=self.max).contains(&target);
         self.offset += if outward { delta * 0.5 * (1.0 - past).powi(2) } else { delta };
         self.velocity = 0.0;
     }
 
+    /// The finger is off: choose the page to stop at, never more than one from where it was.
+    fn turn(&mut self) {
+        let Some(p) = &mut self.pages else { return };
+        let at = self.offset / p.width;
+        let to = if self.velocity > FLICK {
+            at.floor() + 1.0
+        } else if self.velocity < -FLICK {
+            at.ceil() - 1.0
+        } else {
+            p.target + if at - p.target > FAR { 1.0 } else if at - p.target < -FAR { -1.0 } else { 0.0 }
+        };
+        p.target = to.clamp(p.target - 1.0, p.target + 1.0);
+        p.stiffness = SPRING;
+    }
+
     /// Advance a fling or bounce; exact in `dt`, so the feel does not depend on frame rate.
     /// Returns whether it is still moving.
     fn step(&mut self, dt: f32) -> bool {
-        let over = self.overshoot();
+        let (over, k) = match self.pages {
+            Some(p) => (self.offset - p.target * p.width, p.stiffness),
+            None => (self.overshoot(), SPRING),
+        };
         if over != 0.0 {
-            // Critically damped spring towards the edge.
-            let b = self.velocity + SPRING * over;
-            let e = (-SPRING * dt).exp();
+            // Critically damped spring towards the edge, or the page.
+            let b = self.velocity + k * over;
+            let e = (-k * dt).exp();
             let next = (over + b * dt) * e;
-            self.velocity = (self.velocity - SPRING * b * dt) * e;
-            let edge = self.offset - over;
+            self.velocity = (self.velocity - k * b * dt) * e;
+            let edge = self.pages.map_or(self.offset - over, |p| p.target * p.width);
             // Settled, or came back across the edge.
             if (next.abs() < 0.4 && self.velocity.abs() < 20.0) || next * over < 0.0 {
                 self.offset = edge;
@@ -60,7 +101,8 @@ impl State {
             self.offset = edge + next;
             return true;
         }
-        if self.velocity == 0.0 {
+        if self.velocity == 0.0 || self.pages.is_some() {
+            self.velocity = 0.0;
             return false;
         }
         let e = (-FRICTION * dt).exp();
@@ -141,6 +183,7 @@ impl Scroll {
                 g.last = p;
                 if !t.down {
                     s.velocity = -along(t.velocity).clamp(-MAX_FLING, MAX_FLING);
+                    s.turn();
                     self.released = Some((id, s.overshoot()));
                 }
             }
@@ -167,6 +210,42 @@ impl Scroll {
         let view = if axis == Axis::X { rect.width() } else { rect.height() };
         self.states.entry(id).or_default().max = (content - view).max(0.0);
         self.regions.push(Region { id, axis, rect });
+    }
+
+    /// Declare a region that turns pages of `width`. Returns where it is, in pages: any number, also
+    /// negative.
+    pub fn pages(&mut self, id: Id, rect: Rect, width: f32) -> f32 {
+        let s = self.states.entry(id).or_default();
+        let p = s.pages.get_or_insert(Pages { width, target: 0.0, stiffness: SPRING });
+        if p.width != width {
+            // The screen was turned.
+            s.offset *= width / p.width;
+            p.width = width;
+        }
+        self.regions.push(Region { id, axis: Axis::X, rect });
+        s.offset / width
+    }
+
+    /// Glide to the next page, slower than after a swipe.
+    pub fn next_page(&mut self, id: Id) {
+        if let Some(p) = self.states.get_mut(&id).and_then(|s| s.pages.as_mut()) {
+            p.target += 1.0;
+            p.stiffness = 7.0;
+        }
+    }
+
+    /// Be at a page at once.
+    pub fn set_page(&mut self, id: Id, page: f32) {
+        if let Some((s, p)) = self.states.get_mut(&id).and_then(|s| s.pages.map(|p| (s, p))) {
+            s.offset = page * p.width;
+            s.velocity = 0.0;
+            s.pages = Some(Pages { target: page, ..p });
+        }
+    }
+
+    /// A finger is on the page.
+    pub fn touching(&self) -> bool {
+        self.gesture.is_some()
     }
 
     pub fn reset(&mut self, id: Id) {
@@ -262,6 +341,46 @@ mod tests {
         swipe(&mut s, page, row, vec2(-120.0, 6.0));
         assert!(s.offset(row) > 90.0);
         assert_eq!(s.offset(page), 0.0);
+    }
+
+    #[test]
+    fn pages_turn_one_at_a_time_and_leave_vertical_drags_alone() {
+        let (page, hero) = (Id::unique("page"), Id::unique("hero"));
+        let mut s = Scroll::default();
+        fn declare(s: &mut Scroll, page: Id, hero: Id) -> f32 {
+            s.region(page, Axis::Y, Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 3000.0);
+            s.pages(hero, Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0)), 300.0)
+        }
+        // `frames` sets the speed.
+        fn drag(s: &mut Scroll, page: Id, hero: Id, by: Vec2, frames: i32) -> f32 {
+            for i in 0..=frames {
+                let t = Touch { down: i < frames, pressed: i == 0, pos: Some(pos2(200.0, 200.0) + by * (i as f32 / frames as f32)), velocity: by / (frames as f32 * DT), dt: DT };
+                s.update(&t, false);
+                declare(s, page, hero);
+            }
+            for _ in 0..2000 {
+                let more = s.update(&Touch { down: false, pressed: false, pos: None, velocity: Vec2::ZERO, dt: DT }, false);
+                let at = declare(s, page, hero);
+                if !more {
+                    return at;
+                }
+            }
+            panic!("never settles");
+        }
+        declare(&mut s, page, hero);
+        assert_eq!(drag(&mut s, page, hero, vec2(-60.0, 10.0), 10), 1.0, "a flick");
+        assert_eq!(drag(&mut s, page, hero, vec2(-390.0, 0.0), 5), 2.0, "a hard flick: still one page");
+        assert_eq!(drag(&mut s, page, hero, vec2(-60.0, 0.0), 200), 2.0, "slow and short: stays");
+        assert_eq!(drag(&mut s, page, hero, vec2(-200.0, 0.0), 200), 3.0, "slow and far");
+        assert_eq!(s.offset(page), 0.0);
+        for _ in 0..4 {
+            drag(&mut s, page, hero, vec2(80.0, 0.0), 10);
+        }
+        assert_eq!(declare(&mut s, page, hero), -1.0, "no end at the first page");
+        assert_eq!(drag(&mut s, page, hero, vec2(20.0, -150.0), 10), -1.0);
+        assert!(s.offset(page) > 100.0, "the page scrolls when dragged on the cards");
+        s.next_page(hero);
+        assert_eq!(drag(&mut s, page, hero, vec2(0.0, 0.0), 1), 0.0);
     }
 
     #[test]

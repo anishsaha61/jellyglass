@@ -15,7 +15,7 @@ LOG = open(os.path.join(DIR, "requests.jsonl"), "a", buffering=1)
 def movie(i, resume=0):
     return {
         "Id": f"m{i}", "Name": f"Test Film {i}", "Type": "Movie", "ProductionYear": 2000 + i, "RunTimeTicks": (400 if i == 2 else 1000) * TICKS,
-        "CommunityRating": 7.5, "Overview": "A film made of coloured bars. परीक्षण फ़िल्म, টেস্ট চলচ্চিত্র।", "ImageTags": {"Primary": "p"}, "BackdropImageTags": ["b"],
+        "CommunityRating": 7.5, "OfficialRating": "PG-13", "Genres": ["Drama", "Science Fiction"], "Overview": "A film made of coloured bars. परीक्षण फ़िल्म, টেস্ট চলচ্চিত্র।", "ImageTags": {"Primary": "p"}, "BackdropImageTags": ["b"],
         "UserData": {"PlaybackPositionTicks": resume * TICKS, "Played": False}, "MediaSources": [source(i)],
     }
 

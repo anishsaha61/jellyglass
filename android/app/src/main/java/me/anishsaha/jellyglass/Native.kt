@@ -13,7 +13,7 @@ object Native {
 
     @JvmStatic external fun surfaceChanged(surface: Surface, width: Int, height: Int, density: Float)
     @JvmStatic external fun surfaceDestroyed()
-    @JvmStatic external fun insets(top: Int, bottom: Int, keyboard: Int)
+    @JvmStatic external fun insets(top: Int, bottom: Int, keyboard: Int, left: Int, right: Int)
     @JvmStatic external fun touch(action: Int, x: Float, y: Float)
     @JvmStatic external fun text(kind: Int, text: String)
     @JvmStatic external fun deleteText(before: Int, after: Int)

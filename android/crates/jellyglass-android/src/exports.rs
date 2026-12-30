@@ -74,9 +74,9 @@ export!(fn Java_me_anishsaha_jellyglass_Native_surfaceDestroyed(_env) -> () {
     Ok(())
 });
 
-export!(fn Java_me_anishsaha_jellyglass_Native_insets(_env, top: jint, bottom: jint, keyboard: jint) -> () {
+export!(fn Java_me_anishsaha_jellyglass_Native_insets(_env, top: jint, bottom: jint, keyboard: jint, left: jint, right: jint) -> () {
     if let Some(r) = Runtime::get() {
-        r.change(|i| i.insets_px = [top as f32, bottom as f32, keyboard as f32]);
+        r.change(|i| i.insets_px = [top, bottom, keyboard, left, right].map(|v| v as f32));
     }
     Ok(())
 });

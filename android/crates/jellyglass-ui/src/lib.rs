@@ -58,6 +58,9 @@ pub struct Insets {
     pub top: f32,
     pub bottom: f32,
     pub keyboard: f32,
+    /// Camera or navigation bar at the side, in landscape.
+    pub left: f32,
+    pub right: f32,
 }
 
 /// What a frame asks for.
@@ -100,6 +103,7 @@ pub struct Cx {
     /// The scrolling screen being drawn.
     pub page: Id,
     pub views: HashMap<Id, View>,
+    pub(crate) hero: screens::hero::Carousel,
     keyboard: Keyboard,
     pasted: Option<(Id, String)>,
     /// Field and keyboard height the page was last scrolled for.
@@ -155,6 +159,8 @@ pub fn now() -> i64 {
 struct Wallpaper {
     shown: Option<Art>,
     previous: Option<Art>,
+    /// `shown` is still being fetched.
+    waiting: bool,
     since: f64,
 }
 
@@ -224,6 +230,7 @@ impl Ui {
                 dt: 0.0,
                 page: Id::NULL,
                 views: HashMap::new(),
+                hero: Default::default(),
                 keyboard: Keyboard::Plain,
                 pasted: None,
                 revealed: None,
@@ -266,19 +273,17 @@ impl Ui {
                 self.draw(ui, s);
             })
         });
+        // Asked for after the pass, so not in its output.
+        let mut again = !self.cx.acts.is_empty();
         for a in std::mem::take(&mut self.cx.acts) {
             self.carry_out(a);
-            ctx.request_repaint();
         }
-        self.settle_wallpaper();
-        if self.cx.images.end_frame() {
-            ctx.request_repaint();
-        }
+        again |= self.settle_wallpaper();
+        again |= self.cx.images.end_frame();
         let restart_input = out.platform_output.ime.as_ref().is_some_and(|i| i.should_interrupt_composition);
         let keyboard = out.platform_output.ime.map(|_| self.cx.keyboard);
-        // Repaints asked for after the pass are not in its output.
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-        let repaint_after = if ctx.has_requested_repaint() { Duration::ZERO } else { delay };
+        let repaint_after = if again { Duration::ZERO } else { delay };
         let ppp = out.pixels_per_point;
         Frame { jobs: ctx.tessellate(std::mem::take(&mut out.shapes), ppp), textures: out.textures_delta, pixels_per_point: ppp, keyboard, restart_input, repaint_after }
     }
@@ -394,30 +399,34 @@ impl Ui {
         let (p, rect) = (ui.painter(), ui.max_rect());
         p.rect_filled(rect, 0.0, egui::Color32::from_rgb(13, 14, 19));
         let (w, images) = (&mut self.wallpaper, &mut self.cx.images);
+        if w.waiting && w.shown.as_ref().is_some_and(|i| images.ambient(i).is_some()) {
+            (w.waiting, w.since) = (false, self.cx.time);
+        }
         let mut show = |image: &Option<Art>, alpha: f32| {
-            let Some(pic) = image.as_ref().and_then(|i| images.ambient(i)) else { return false };
-            p.image(pic.texture, rect, egui::Rect::from_min_max(egui::pos2(0.02, 0.02), egui::pos2(0.98, 0.98)), images::fade(alpha));
-            true
+            if let Some(pic) = image.as_ref().and_then(|i| images.ambient(i)) {
+                p.image(pic.texture, rect, egui::Rect::from_min_max(egui::pos2(0.02, 0.02), egui::pos2(0.98, 0.98)), images::fade(alpha));
+            }
         };
+        if w.waiting {
+            // Hold the old one. The new one asks for a frame when it is there.
+            return show(&w.previous, 1.0);
+        }
         let t = ((self.cx.time - w.since) / 0.7).clamp(0.0, 1.0) as f32;
         if t < 1.0 {
             show(&w.previous, 1.0);
             ui.ctx().request_repaint();
         }
-        if !show(&w.shown, t) && w.shown.is_some() {
-            // Not loaded yet: hold the old one and start the fade once it is.
-            show(&w.previous, 1.0);
-            w.since = self.cx.time;
-        }
+        show(&w.shown, t);
     }
 
-    /// Between frames: note what the screen that was just drawn wants as wallpaper.
-    fn settle_wallpaper(&mut self) {
+    /// Between frames: note what the screen that was just drawn wants as wallpaper. Returns whether it is new.
+    fn settle_wallpaper(&mut self) -> bool {
         let want = self.cx.wallpaper.take();
-        if want.is_some() && want != self.wallpaper.shown {
-            self.wallpaper = Wallpaper { previous: self.wallpaper.shown.take(), shown: want, since: self.cx.time };
-            self.ctx.request_repaint();
+        let new = want.is_some() && want != self.wallpaper.shown;
+        if new {
+            self.wallpaper = Wallpaper { previous: self.wallpaper.shown.take(), shown: want, since: 0.0, waiting: true };
         }
+        new
     }
 
     fn carry_out(&mut self, act: Act) {

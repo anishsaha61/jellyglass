@@ -41,8 +41,10 @@ pub struct ItemsQuery {
 }
 
 const LIST_FIELDS: &str = "PrimaryImageAspectRatio";
+/// For the large cards on the home page, which also show what a title is about.
+const HOME_FIELDS: &str = "PrimaryImageAspectRatio,Overview,Genres";
 const DETAIL_FIELDS: &str = "Overview,Genres,People,Taglines,MediaSources,MediaStreams,ChildCount";
-const LIST_IMAGES: &str = "Primary,Backdrop,Thumb";
+const LIST_IMAGES: &str = "Primary,Backdrop,Thumb,Logo";
 
 impl Client {
     pub fn new(device: DeviceInfo) -> Self {
@@ -181,6 +183,13 @@ impl Client {
         ]
     }
 
+    fn home_query(&self, limit: usize) -> Vec<(&'static str, String)> {
+        let mut q = self.list_query(limit);
+        q.retain(|(k, _)| *k != "fields");
+        q.push(("fields", HOME_FIELDS.into()));
+        q
+    }
+
     /// Video libraries only: this app has no music.
     pub fn libraries(&self) -> Result<Vec<Item>> {
         let page: Page<Item> = self.get("/UserViews", &[("userId", self.user())])?;
@@ -192,19 +201,19 @@ impl Client {
     }
 
     pub fn resume(&self, limit: usize) -> Result<Vec<Item>> {
-        let mut q = self.list_query(limit);
+        let mut q = self.home_query(limit);
         q.push(("mediaTypes", "Video".into()));
         Ok(self.get::<Page<Item>>("/UserItems/Resume", &q)?.items)
     }
 
     pub fn next_up(&self, series: Option<&str>, limit: usize) -> Result<Vec<Item>> {
-        let mut q = self.list_query(limit);
+        let mut q = self.home_query(limit);
         q.push(("seriesId", series.unwrap_or_default().into()));
         Ok(self.get::<Page<Item>>("/Shows/NextUp", &q)?.items)
     }
 
     pub fn latest(&self, library: &str, limit: usize) -> Result<Vec<Item>> {
-        let mut q = self.list_query(limit);
+        let mut q = self.home_query(limit);
         q.push(("parentId", library.into()));
         self.get("/Items/Latest", &q)
     }

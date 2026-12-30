@@ -10,15 +10,17 @@ use std::{
 
 /// Server-side sizes. Using a few fixed widths keeps the cache hit rate high.
 pub fn bucket_width(px: f32) -> u32 {
-    const BUCKETS: [u32; 6] = [160, 240, 360, 540, 800, 1280];
-    BUCKETS.into_iter().find(|b| *b as f32 >= px * 0.9).unwrap_or(1280)
+    const BUCKETS: [u32; 7] = [160, 240, 360, 540, 800, 1280, 1920];
+    BUCKETS.into_iter().find(|b| *b as f32 >= px * 0.9).unwrap_or(1920)
 }
 
 pub fn url(base: &str, image: &ImageRef, width: u32) -> String {
+    // JPEG has no transparency, which a logo is all about.
+    let format = if image.kind == "Logo" { "Png" } else { "Jpg" };
     build(
         base,
         &format!("/Items/{}/Images/{}", encode(&image.item_id), image.kind),
-        &[("maxWidth", width.to_string()), ("quality", "88".into()), ("format", "Jpg".into()), ("tag", image.tag.clone())],
+        &[("maxWidth", width.to_string()), ("quality", "88".into()), ("format", format.into()), ("tag", image.tag.clone())],
     )
 }
 
@@ -172,7 +174,8 @@ mod tests {
     fn urls_and_buckets() {
         let i = ImageRef { item_id: "a b".into(), kind: "Primary", tag: "t".into() };
         assert_eq!(url("http://h", &i, 360), "http://h/Items/a%20b/Images/Primary?maxWidth=360&quality=88&format=Jpg&tag=t");
-        assert_eq!([bucket_width(100.0), bucket_width(361.0), bucket_width(5000.0)], [160, 360, 1280]);
+        assert!(url("http://h", &ImageRef { kind: "Logo", ..i }, 540).contains("format=Png"));
+        assert_eq!([bucket_width(100.0), bucket_width(361.0), bucket_width(5000.0)], [160, 360, 1920]);
     }
 
     #[test]
