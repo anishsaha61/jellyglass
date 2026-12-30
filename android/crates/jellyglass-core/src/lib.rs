@@ -4,6 +4,7 @@
 //! host. Blocking by design: callers run it on worker threads.
 
 pub mod api;
+pub mod details;
 pub mod error;
 pub mod http;
 pub mod images;

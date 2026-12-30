@@ -92,11 +92,15 @@ fn play(s: &mut State, item_id: String, from: PlayFrom, fx: &mut Fx) {
     if local.is_none() && s.account.is_none() {
         return s.notify(Level::Error, "Sign in to play this.");
     }
+    let in_window = leave_window(s, fx);
     let start_ms = match from {
         PlayFrom::Start => Some(0),
         PlayFrom::At(ms) => Some(ms),
         // The server only knows best if it knows everything.
         PlayFrom::Resume => match s.pending.get(&item_id) {
+            _ if in_window.as_ref().is_some_and(|p| p.item_id == item_id) => {
+                in_window.map(|p| p.position_ms)
+            }
             Some(p) => Some(p.position_ticks / TICKS_PER_MS),
             None if local.is_some() => Some(
                 s.item(&item_id)
@@ -117,6 +121,23 @@ fn play(s: &mut State, item_id: String, from: PlayFrom, fx: &mut Fx) {
         },
         fx,
     );
+}
+
+/// The app is only reachable during playback when the player is a small window (picture in picture).
+/// It makes room for what comes next, and its position is kept as after any other stop.
+fn leave_window(s: &mut State, fx: &mut Fx) -> Option<PlaybackSession> {
+    let p = s.playing.as_ref()?.session.clone();
+    let state = PlayerState {
+        position_ms: p.position_ms,
+        paused: true,
+        audio_index: p.audio_index,
+        subtitle_index: p.subtitle_index,
+    };
+    player(s, &p.id, PlayerEvent::Stopped, state, p.updated_at, fx);
+    fx.push(Effect::ClosePlayer {
+        session_id: p.id.clone(),
+    });
+    Some(p)
 }
 
 struct Want {

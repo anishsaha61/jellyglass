@@ -134,6 +134,9 @@ fn direct_play_request_and_reports() {
     ]);
     let c = signed_in(&base);
     let (pb, req) = ready(&c, "m1", PlayOptions::default());
+    // An old server, or one without a segment provider: no reason not to play.
+    assert!(req.segments.is_empty() && req.chapters.is_empty() && req.trickplay.is_none());
+    assert_eq!((req.details.method.as_str(), req.audio[0].details.as_str()), ("Direct play", "ENG"));
     assert_eq!(req.url, format!("{base}/Videos/m1/stream?static=true&mediaSourceId=src&playSessionId=ps"));
     assert!(!req.url.contains("tok") && req.authorization.contains("tok"));
     assert_eq!((req.start_ms, req.transcoding, req.audio_index, req.subtitle_index), (90_000, false, Some(2), None));
@@ -160,8 +163,29 @@ fn transcode_fallback_uses_the_servers_url() {
     let (pb, req) = ready(&signed_in(&base), "m1", opts);
     assert!(pb.transcoding && req.transcoding);
     assert_eq!(req.url, format!("{base}/videos/m1/master.m3u8?x=1&ApiKey=k"));
-    let sent: serde_json::Value = serde_json::from_str(&log.lock().unwrap().last().unwrap().body).unwrap();
+    let sent = log.lock().unwrap().iter().find(|r| r.line.starts_with("POST")).unwrap().body.clone();
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
     assert_eq!((sent["EnableDirectPlay"].as_bool(), sent["AudioStreamIndex"].as_i64(), sent["StartTimeTicks"].as_i64()), (Some(false), Some(1), Some(50_000_000)));
+}
+
+#[test]
+fn extras_for_the_player_carry_no_token() {
+    const FILM: &str = r#"{"Id":"m1","Name":"Film","Type":"Movie","MediaSources":[{"Id":"src"}],"Chapters":[{"StartPositionTicks":0,"Name":"One"},{"StartPositionTicks":300000000,"Name":"Two"}],
+      "Trickplay":{"src":{"320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":18,"Interval":10000}}}}"#;
+    let (base, log) = serve(&[
+        ("GET /Items/m1", 200, FILM),
+        ("GET /MediaSegments/m1", 200, r#"{"Items":[{"Type":"Intro","StartTicks":50000000,"EndTicks":200000000}]}"#),
+        ("POST /Items/m1/PlaybackInfo", 200, r#"{"MediaSources":[{"Id":"src","Container":"mkv","TranscodingUrl":"/videos/m1/master.m3u8?ApiKey=tok&TranscodeReasons=AudioCodecNotSupported"}]}"#),
+    ]);
+    let (_, req) = ready(&signed_in(&base), "m1", PlayOptions::default());
+    assert_eq!((req.segments[0].kind.as_str(), req.segments[0].end_ms, req.chapters[1].start_ms), ("intro", 20_000, 30_000));
+    assert_eq!(req.details.why, "audio codec not supported");
+    assert!(log.lock().unwrap().iter().any(|r| r.line.starts_with("GET /MediaSegments/m1") && r.auth.contains("Token=\"tok\"")));
+    let mut json = serde_json::to_value(&req).unwrap();
+    for with_token in ["url", "authorization"] {
+        assert!(json.as_object_mut().unwrap().remove(with_token).unwrap().to_string().contains("tok"));
+    }
+    assert!(!json.to_string().contains("tok"), "{json}");
 }
 
 #[test]

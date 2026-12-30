@@ -2,6 +2,7 @@
 
 use crate::codec::OfflineItem;
 use jellyglass_core::{
+    details::{self, Method, Segment},
     models::{Item, Kind, MediaStream},
     playback::{ExternalSubtitle, PlayRequest, Track},
     server_url::encode,
@@ -19,7 +20,11 @@ fn title(i: &Item) -> String {
 
 /// The original file of the first version, with subtitles that are separate files on the server.
 /// Embedded ones come with the video.
-pub(super) fn download_spec(server_id: &str, item: Item) -> Option<DownloadSpec> {
+pub(super) fn download_spec(
+    server_id: &str,
+    item: Item,
+    segments: Vec<Segment>,
+) -> Option<DownloadSpec> {
     let source = item
         .media_sources
         .first()
@@ -39,7 +44,12 @@ pub(super) fn download_spec(server_id: &str, item: Item) -> Option<DownloadSpec>
             spec.with_jellyfin_subtitle(&item.id, &source.id, u32::try_from(s.index).ok()?, "vtt");
     }
     let source_id = source.id.clone();
-    spec.metadata = OfflineItem { item, source_id }.encode();
+    spec.metadata = OfflineItem {
+        item,
+        source_id,
+        segments,
+    }
+    .encode();
     Some(spec)
 }
 
@@ -62,6 +72,7 @@ pub(super) fn local_request(
     let track = |s: &MediaStream| Track {
         index: s.index,
         label: s.label(),
+        details: details::track_details(s),
         language: s.language.clone(),
     };
     let external_subtitles: Vec<_> = job
@@ -76,6 +87,7 @@ pub(super) fn local_request(
                 url: file_url(&file.path),
                 mime: "text/vtt",
                 label: s.label(),
+                details: details::track_details(s),
                 language: s.language.clone(),
             })
         })
@@ -114,5 +126,12 @@ pub(super) fn local_request(
             .filter(offered),
         embedded_subtitles,
         external_subtitles,
+        details: source
+            .map(|s| details::details(s, Method::Local))
+            .unwrap_or_default(),
+        chapters: details::chapters(&o.item),
+        segments: o.segments.clone(),
+        // The thumbnails are not downloaded.
+        trickplay: None,
     })
 }

@@ -45,7 +45,7 @@ fn media() -> Vec<u8> {
 
 fn film(s: &Server) -> Value {
     json!({
-        "Id": "m", "Name": "Film é", "Type": "Movie", "RunTimeTicks": 60_000_000_000i64, "UserData": s.user_data, "ImageTags": { "Primary": "p" },
+        "Id": "m", "Name": "Film é", "Type": "Movie", "RunTimeTicks": 60_000_000_000i64, "UserData": s.user_data, "Chapters": [{ "StartPositionTicks": 0, "Name": "A" }, { "StartPositionTicks": 600_000_000, "Name": "B" }], "ImageTags": { "Primary": "p" },
         "ProviderIds": { "Tmdb": "42", "Imdb": null },
         "MediaSources": [{ "Id": "src", "Container": "mkv", "MediaStreams": [
             { "Type": "Video", "Index": 0, "Codec": "h264" },
@@ -92,6 +92,10 @@ fn respond(s: &mut Server, line: &str, body: &Value) -> (u16, Value) {
             }
             (200, s.user_data.clone())
         }
+        ("GET", "/MediaSegments/m") => (
+            200,
+            json!({ "Items": [{ "Type": "Intro", "StartTicks": 0, "EndTicks": 300_000_000 }] }),
+        ),
         ("GET", "/Items/m/Images/Primary") => (200, json!("a picture")),
         ("GET", "/api/v3/system/status") => (200, json!({ "appName": "Radarr", "version": "5.0" })),
         ("GET", "/api/v3/movie") => (
@@ -420,6 +424,10 @@ fn offline_round(before_sync: impl FnOnce(&mut Server)) -> (App, Shared, tempfil
     assert_eq!(request["externalSubtitles"][0]["index"], 2);
     assert_eq!(request["audio"][0]["label"], "Hindi");
     assert_eq!(request["authorization"], "");
+    // Chapters and segments are kept with the download.
+    assert_eq!(request["chapters"][1]["startMs"], 60_000);
+    assert_eq!(request["segments"][0]["endMs"], 30_000);
+    assert_eq!(request["details"]["method"], "Downloaded file");
     player(&app, &id, PlayerEvent::Stopped, 50 * MIN, 1_798_624_800_123);
     until(&app, "queued", |s| {
         s.pending.contains_key("m") && s.playing.is_none()

@@ -97,6 +97,16 @@ pub struct MediaStream {
     pub height: Option<u32>,
     pub channels: Option<u32>,
     pub video_range: Option<String>,
+    /// "HDR10", "DOVIWithHDR10", "HLG", ...
+    pub video_range_type: Option<String>,
+    pub profile: Option<String>,
+    pub level: Option<f64>,
+    pub bit_rate: Option<i64>,
+    pub bit_depth: Option<u32>,
+    pub average_frame_rate: Option<f32>,
+    pub real_frame_rate: Option<f32>,
+    pub channel_layout: Option<String>,
+    pub sample_rate: Option<u32>,
 }
 
 impl MediaStream {
@@ -117,6 +127,7 @@ pub struct MediaSource {
     pub name: Option<String>,
     pub container: Option<String>,
     pub size: Option<i64>,
+    pub bitrate: Option<i64>,
     pub supports_direct_play: bool,
     pub supports_transcoding: bool,
     pub transcoding_url: Option<String>,
@@ -210,6 +221,41 @@ pub struct Item {
     pub user_data: UserData,
     #[serde(deserialize_with = "nullable")]
     pub media_sources: Vec<MediaSource>,
+    #[serde(deserialize_with = "nullable")]
+    pub chapters: Vec<ChapterInfo>,
+    /// By media source id, then by width.
+    #[serde(deserialize_with = "nullable")]
+    pub trickplay: HashMap<String, HashMap<String, TrickplayInfo>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ChapterInfo {
+    pub start_position_ticks: i64,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct TrickplayInfo {
+    /// Of one thumbnail, in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Of a sheet, in thumbnails.
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub thumbnail_count: u32,
+    /// Milliseconds.
+    pub interval: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MediaSegment {
+    #[serde(rename = "Type", deserialize_with = "nullable")]
+    pub kind: String,
+    pub start_ticks: i64,
+    pub end_ticks: i64,
 }
 
 /// Points at one image on the server. `tag` changes when the image does, so it is a cache key.

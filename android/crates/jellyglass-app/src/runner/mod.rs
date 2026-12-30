@@ -915,7 +915,9 @@ impl Runner {
         let item = s.client.item(item_id)?;
         let nothing =
             || AppError::new(ErrorKind::Unsupported, "This can't be downloaded.", item_id);
-        engine.enqueue(media::download_spec(&s.account.server_id, item).ok_or_else(nothing)?)?;
+        let segments = s.client.segments(item_id);
+        let spec = media::download_spec(&s.account.server_id, item, segments);
+        engine.enqueue(spec.ok_or_else(nothing)?)?;
         Ok(())
     }
 

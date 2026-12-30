@@ -2,7 +2,10 @@
 //! field names, so core's `Deserialize` reads it back. (Core's models have no `Serialize`.)
 
 use crate::state::*;
-use jellyglass_core::models::{Item, MediaSource, MediaStream};
+use jellyglass_core::{
+    details::Segment,
+    models::{Item, MediaSource, MediaStream},
+};
 use serde_json::{json, Value};
 
 const VERSION: u64 = 1;
@@ -12,20 +15,23 @@ fn stream(s: &MediaStream) -> Value {
         "Type": s.kind, "Index": s.index, "Codec": s.codec, "Language": s.language, "Title": s.title,
         "DisplayTitle": s.display_title, "IsDefault": s.is_default, "IsForced": s.is_forced, "IsExternal": s.is_external,
         "IsTextSubtitleStream": s.is_text_subtitle_stream, "Width": s.width, "Height": s.height, "Channels": s.channels,
-        "VideoRange": s.video_range,
+        "VideoRange": s.video_range, "VideoRangeType": s.video_range_type, "Profile": s.profile, "Level": s.level, "BitRate": s.bit_rate,
+        "BitDepth": s.bit_depth, "AverageFrameRate": s.average_frame_rate, "RealFrameRate": s.real_frame_rate,
+        "ChannelLayout": s.channel_layout, "SampleRate": s.sample_rate,
     })
 }
 
 /// Leaves out the delivery and transcoding URLs: they expire and carry the token.
 fn source(s: &MediaSource) -> Value {
     json!({
-        "Id": s.id, "Name": s.name, "Container": s.container, "Size": s.size,
+        "Id": s.id, "Name": s.name, "Container": s.container, "Size": s.size, "Bitrate": s.bitrate,
         "SupportsDirectPlay": s.supports_direct_play, "SupportsTranscoding": s.supports_transcoding,
         "DefaultAudioStreamIndex": s.default_audio_stream_index, "DefaultSubtitleStreamIndex": s.default_subtitle_stream_index,
         "MediaStreams": s.media_streams.iter().map(stream).collect::<Vec<_>>(),
     })
 }
 
+/// Without `Trickplay`: thumbnails need the server, which describes them anew.
 pub(crate) fn item(i: &Item) -> Value {
     let people = i.people.iter().map(|p| json!({ "Id": p.id, "Name": p.name, "Role": p.role, "Type": p.kind, "PrimaryImageTag": p.primary_image_tag }));
     let u = &i.user_data;
@@ -43,6 +49,7 @@ pub(crate) fn item(i: &Item) -> Value {
             "IsFavorite": u.is_favorite, "UnplayedItemCount": u.unplayed_item_count,
         },
         "MediaSources": i.media_sources.iter().map(source).collect::<Vec<_>>(),
+        "Chapters": i.chapters.iter().map(|c| json!({ "StartPositionTicks": c.start_position_ticks, "Name": c.name })).collect::<Vec<_>>(),
     })
 }
 
@@ -59,11 +66,13 @@ fn read_items(v: &mut Value, key: &str) -> Option<Vec<Item>> {
 pub struct OfflineItem {
     pub item: Item,
     pub source_id: String,
+    /// Intro, credits: empty in downloads made before they were kept.
+    pub segments: Vec<Segment>,
 }
 
 impl OfflineItem {
     pub fn encode(&self) -> String {
-        json!({ "v": VERSION, "item": item(&self.item), "source_id": self.source_id }).to_string()
+        json!({ "v": VERSION, "item": item(&self.item), "source_id": self.source_id, "segments": self.segments }).to_string()
     }
 
     pub fn decode(text: &str) -> Option<Self> {
@@ -73,6 +82,7 @@ impl OfflineItem {
         }
         Some(Self {
             source_id: v["source_id"].as_str()?.to_owned(),
+            segments: serde_json::from_value(v["segments"].take()).unwrap_or_default(),
             item: serde_json::from_value(v["item"].take()).ok()?,
         })
     }
@@ -161,7 +171,8 @@ mod tests {
         "MediaSources":[{"Id":"m","Name":"mn","Container":"mkv","Size":99,"SupportsDirectPlay":true,"SupportsTranscoding":true,
         "DefaultAudioStreamIndex":1,"DefaultSubtitleStreamIndex":2,"MediaStreams":[{"Type":"Video","Index":1,"Codec":"hevc","Language":"en",
         "Title":"T","DisplayTitle":"D","IsDefault":true,"IsForced":true,"IsExternal":true,"IsTextSubtitleStream":true,"Width":1,"Height":2,
-        "Channels":6,"VideoRange":"HDR"}]}]}"#;
+        "Channels":6,"VideoRange":"HDR","VideoRangeType":"HDR10","Profile":"Main 10","Level":153,"BitRate":9,"BitDepth":10,"AverageFrameRate":24,
+        "RealFrameRate":25,"ChannelLayout":"5.1","SampleRate":48000}],"Bitrate":7}],"Chapters":[{"StartPositionTicks":3,"Name":"C"}]}"#;
 
     #[test]
     fn items_survive_a_round_trip() {
@@ -172,9 +183,18 @@ mod tests {
         let o = OfflineItem {
             item: i,
             source_id: "m".into(),
+            segments: vec![Segment {
+                kind: "intro".into(),
+                start_ms: 1,
+                end_ms: 2,
+            }],
         };
         assert_eq!(OfflineItem::decode(&o.encode()), Some(o.clone()));
         assert!(o.source().is_some());
+        let mut old: Value = serde_json::from_str(&o.encode()).unwrap();
+        old.as_object_mut().unwrap().remove("segments");
+        let old = OfflineItem::decode(&old.to_string()).unwrap();
+        assert!(old.segments.is_empty() && old.item == o.item);
         assert_eq!(
             OfflineItem::decode(&o.encode().replace("\"v\":1", "\"v\":2")),
             None

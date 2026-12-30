@@ -1,6 +1,7 @@
 //! Deciding how to play an item, describing it for the native player, and reporting progress.
 
 use crate::{
+    details::{self, re_encodes_video, Chapter, Details, Method, Segment, Trickplay},
     models::*,
     server_url::{build, encode},
     Client, Error, Result,
@@ -14,6 +15,8 @@ pub struct Track {
     /// Jellyfin stream index.
     pub index: i32,
     pub label: String,
+    /// Codec, channels and so on, for people who care.
+    pub details: String,
     pub language: Option<String>,
 }
 
@@ -24,6 +27,8 @@ pub struct ExternalSubtitle {
     pub url: String,
     pub mime: &'static str,
     pub label: String,
+    /// Codec, channels and so on, for people who care.
+    pub details: String,
     pub language: Option<String>,
 }
 
@@ -46,6 +51,10 @@ pub struct PlayRequest {
     /// Jellyfin stream indexes to start with.
     pub audio_index: Option<i32>,
     pub subtitle_index: Option<i32>,
+    pub details: Details,
+    pub chapters: Vec<Chapter>,
+    pub segments: Vec<Segment>,
+    pub trickplay: Option<Trickplay>,
 }
 
 /// One playback, kept on the Rust side so that every report carries the right ids.
@@ -164,14 +173,6 @@ fn device_profile(d: &Decoders) -> serde_json::Value {
     })
 }
 
-/// Whether the server's conversion offer includes re-encoding the picture.
-fn re_encodes_video(transcoding_url: &str) -> bool {
-    let reasons = transcoding_url.split(['?', '&']).find_map(|p| p.strip_prefix("TranscodeReasons=")).unwrap_or("");
-    reasons.split("%2C").flat_map(|r| r.split(',')).filter(|r| !r.is_empty()).any(|r| {
-        !(r.starts_with("Audio") || matches!(r, "ContainerNotSupported" | "SecondaryAudioNotSupported" | "DirectPlayError" | "StreamCountExceedsLimit" | "UnknownAudioStreamInfo"))
-    })
-}
-
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlayOptions {
     /// None: resume where the item was left.
@@ -211,11 +212,14 @@ pub fn prepare(client: &Client, decoders: &Decoders, item_id: &str, opts: PlayOp
     if let Some(s) = item.media_sources.first().filter(|s| !s.id.is_empty()) {
         body["MediaSourceId"] = s.id.clone().into();
     }
-    let info = client.playback_info(item_id, &body)?;
-    describe(client, item, info, start_ms, opts)
+    let (info, segments) = std::thread::scope(|s| {
+        let segments = s.spawn(|| client.segments(item_id));
+        (client.playback_info(item_id, &body), segments.join().unwrap_or_default())
+    });
+    describe(client, item, info?, segments, start_ms, opts)
 }
 
-fn describe(client: &Client, item: Item, info: PlaybackInfo, start_ms: i64, opts: PlayOptions) -> Result<Prepared> {
+fn describe(client: &Client, item: Item, info: PlaybackInfo, segments: Vec<Segment>, start_ms: i64, opts: PlayOptions) -> Result<Prepared> {
     let base = client.base()?;
     let refused = || Error::Http { status: 415, path: info.error_code.clone().unwrap_or_else(|| "PlaybackInfo".into()) };
     let source = info.media_sources.first().ok_or_else(refused)?;
@@ -233,7 +237,7 @@ fn describe(client: &Client, item: Item, info: PlaybackInfo, start_ms: i64, opts
         format!("{base}{path}")
     };
 
-    let track = |s: &MediaStream| Track { index: s.index, label: s.label(), language: s.language.clone() };
+    let track = |s: &MediaStream| Track { index: s.index, label: s.label(), details: details::track_details(s), language: s.language.clone() };
     let external_subtitles = source
         .streams("Subtitle")
         .filter(|s| s.is_text_subtitle_stream && (s.is_external || !direct))
@@ -242,11 +246,20 @@ fn describe(client: &Client, item: Item, info: PlaybackInfo, start_ms: i64, opts
             url: format!("{base}/Videos/{}/{}/Subtitles/{}/0/Stream.vtt", encode(&item.id), encode(&source.id), s.index),
             mime: "text/vtt",
             label: s.label(),
+            details: details::track_details(s),
             language: s.language.clone(),
         })
         .collect();
 
+    let method = match &source.transcoding_url {
+        Some(url) if !direct => Method::Converted(url, opts.conversion),
+        _ => Method::Direct,
+    };
     let request = PlayRequest {
+        details: details::details(source, method),
+        chapters: details::chapters(&item),
+        segments,
+        trickplay: details::trickplay(base, &item, &source.id),
         title: item.series_name.clone().unwrap_or_else(|| item.name.clone()),
         subtitle: match item.episode_code() {
             Some(code) if item.kind() == Kind::Episode => format!("{code} \u{00b7} {}", item.name),
@@ -299,13 +312,5 @@ mod tests {
         let p = device_profile(&d);
         assert_eq!(p["DirectPlayProfiles"][0]["AudioCodec"], "pcm_s16le,pcm_s24le,aac");
         assert!(!device_profile(&Decoders::default()).to_string().contains("truehd"));
-    }
-
-    #[test]
-    fn tells_audio_conversion_from_video_conversion() {
-        assert!(!re_encodes_video("/videos/x/master.m3u8?a=1&TranscodeReasons=AudioCodecNotSupported"));
-        assert!(!re_encodes_video("/videos/x/master.m3u8?TranscodeReasons=ContainerNotSupported,AudioCodecNotSupported&b=2"));
-        assert!(re_encodes_video("/videos/x/master.m3u8?TranscodeReasons=AudioCodecNotSupported%2CVideoCodecNotSupported"));
-        assert!(!re_encodes_video("/videos/x/master.m3u8"));
     }
 }

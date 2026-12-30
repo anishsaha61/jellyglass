@@ -97,6 +97,7 @@ fn job(item_id: &str, status: Status) -> Snapshot {
         server_id: "srv".into(),
         title: "t".into(),
         metadata: OfflineItem {
+            segments: vec![],
             item: item(item_id, "Movie"),
             source_id: "src".into(),
         }
@@ -920,6 +921,27 @@ fn local_plays_write_one_judged_outbox_row() {
             }]
         );
     }
+}
+
+#[test]
+fn a_player_in_a_small_window_makes_room_for_the_next() {
+    let mut s = ready();
+    film(&mut s);
+    playing(&mut s, false);
+    player(&mut s, PlayerEvent::Progress, 7 * MIN, 20);
+    let play = Msg::Play {
+        item_id: "m".into(),
+        from: PlayFrom::Resume,
+    };
+    let fx = update(&mut s, play);
+    assert!(fx.iter().any(|e| matches!(e, Effect::Report { session_id, report: Report::Stop, state } if session_id == "p" && state.position_ms == 7 * MIN)));
+    assert!(fx.contains(&Effect::ClosePlayer {
+        session_id: "p".into()
+    }));
+    assert!(
+        matches!(fx.last(), Some(Effect::Prepare { start_ms: Some(ms), .. }) if *ms == 7 * MIN)
+    );
+    assert!(s.playing.is_none());
 }
 
 #[test]

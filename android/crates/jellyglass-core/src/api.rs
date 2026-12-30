@@ -1,6 +1,7 @@
 //! Blocking Jellyfin API client.
 
 use crate::{
+    details::{self, Segment},
     http,
     models::*,
     server_url::{build, candidates, encode},
@@ -43,7 +44,7 @@ pub struct ItemsQuery {
 const LIST_FIELDS: &str = "PrimaryImageAspectRatio";
 /// For the large cards on the home page, which also show what a title is about.
 const HOME_FIELDS: &str = "PrimaryImageAspectRatio,Overview,Genres";
-const DETAIL_FIELDS: &str = "Overview,Genres,People,Taglines,MediaSources,MediaStreams,ChildCount";
+const DETAIL_FIELDS: &str = "Overview,Genres,People,Taglines,MediaSources,MediaStreams,ChildCount,Chapters,Trickplay";
 const LIST_IMAGES: &str = "Primary,Backdrop,Thumb,Logo";
 
 impl Client {
@@ -267,6 +268,25 @@ impl Client {
         let auth = self.auth_header();
         let res = if played { self.agent.post(url).header("Authorization", auth).send_empty() } else { self.agent.delete(url).header("Authorization", auth).call() };
         Self::check(res, "/UserPlayedItems").map(|_| ())
+    }
+
+    /// Intro, credits and so on. Empty if the server knows none, is too old, or does not answer soon:
+    /// a film must not wait for this.
+    pub fn segments(&self, id: &str) -> Vec<Segment> {
+        let path = "/MediaSegments";
+        let get = || -> Result<Page<MediaSegment>> {
+            let url = build(self.base()?, &format!("{path}/{}", encode(id)), &[]);
+            let request = self.agent.get(url).config().timeout_global(Some(Duration::from_secs(4))).build();
+            let res = request.header("Authorization", self.auth_header()).header("Accept", "application/json").call();
+            Self::decode(Self::check(res, path)?)
+        };
+        match get() {
+            Ok(page) => details::segments(page.items),
+            Err(e) => {
+                log::debug!("no segments: {e}");
+                Vec::new()
+            }
+        }
     }
 
     pub(crate) fn playback_info(&self, id: &str, body: &serde_json::Value) -> Result<PlaybackInfo> {
