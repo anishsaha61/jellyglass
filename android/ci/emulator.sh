@@ -151,7 +151,10 @@ await_ui "hero Test Film 2" 6; shot 06-home-second
 await_ui "hero Test Film 3" 30 # by itself
 adb shell input swipe $((W / 2)) $((H * 40 / 100)) $((W / 2)) $((H * 15 / 100)) 600; sleep 2; shot 06-home-rows # down, although the finger was on a card
 adb shell input swipe $((W / 2)) $((H * 40 / 100)) $((W / 2)) $((H * 80 / 100)) 300; sleep 3
-press "hero details"; await "a card opens its page" '(.path // "") | test("^/Items/m[0-9]+$")'
+# The cards also move by themselves, on the slow emulator for seconds, and a tap then misses.
+opened='(.path // "") | test("^/Items/m[0-9]+$")'
+for _ in 1 2 3; do press "hero details"; sleep 4; seen "$opened" && break; done
+await "a card opens its page" "$opened"
 back; await_ui "hero Test Film"
 adb shell am force-stop "$PKG"; fresh_log; : > "$REQ"
 open_app
@@ -271,7 +274,7 @@ await "the first film is stopped" '.path=="/Sessions/Playing/Stopped" and .body.
 await "the converted stream plays" '.path=="/Sessions/Playing" and .body.ItemId=="m4" and .body.PlayMethod=="Transcode"'
 sleep 5; key I; sleep 4; shot 56-converted
 await_said "how" "^STATS Play: Transcoding: sound only"; await_said "why" "^STATS Why: audio codec not supported"
-key MEDIA_PAUSE; sleep 2; player_press "Audio"; shot 57-audio-menu; back; back; alive "player extras"; await_ui "download Test Film 4"
+key MEDIA_PAUSE; sleep 2; player_press "Audio"; shot 57-audio-menu; back; back; alive "player extras"; await_ui "download Test Film 4"; press "Home"; press "Home"
 
 echo "== downloads with a notification, pauses and continues"
 touch "$SRV/slow"; : > "$REQ"
