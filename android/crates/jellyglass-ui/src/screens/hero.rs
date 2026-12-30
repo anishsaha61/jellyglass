@@ -222,7 +222,7 @@ fn card(ui: &Ui, cx: &mut Cx, state: &State, slide: &Slide, r: Rect, away: f32, 
     let progress = item.progress().zip(item.remaining_label());
     let story = |rows| item.overview.as_deref().map(str::trim).filter(|o| rows > 0 && !o.is_empty()).map(|o| layout(p, o, BODY, Color32::from_white_alpha(205), width, rows));
 
-    let fixed = title_h + 12.0 + if part.is_some() { 24.0 } else { 0.0 } + if plain { 0.0 } else { 26.0 } + if progress.is_some() { 24.0 } else { 0.0 } + 8.0 + BUTTON;
+    let fixed = title_h + 12.0 + if part.is_some() { 24.0 } else { 0.0 } + if plain { 5.0 } else { 26.0 } + if progress.is_some() { 24.0 } else { 0.0 } + 8.0 + BUTTON;
     let mut kicker = 24.0;
     let mut overview = None;
     for rows in [if large { 3 } else { 2 }, 2, 1, 0] {
@@ -267,7 +267,9 @@ fn card(ui: &Ui, cx: &mut Cx, state: &State, slide: &Slide, r: Rect, away: f32, 
         text(p, at, &part, BODY_SEMI, TEXT, width, 1);
         at.y += 24.0;
     }
-    if !plain {
+    if plain {
+        at.y += 5.0;
+    } else {
         facts(ui, item, at, width);
         at.y += 26.0;
     }

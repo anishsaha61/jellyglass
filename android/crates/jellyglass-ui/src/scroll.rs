@@ -141,7 +141,9 @@ pub struct Scroll {
 
 pub struct Touch {
     pub down: bool,
-    pub pressed: bool,
+    /// Where the finger came down, if it did since the last frame. During a slow frame it may have
+    /// moved on since, or even left.
+    pub pressed: Option<Pos2>,
     pub pos: Option<Pos2>,
     pub velocity: Vec2,
     pub dt: f32,
@@ -155,9 +157,9 @@ impl Scroll {
         let regions = std::mem::take(&mut self.regions);
         let find = |p: Pos2, axis: Axis| regions.iter().rev().find(|r| r.axis == axis && r.rect.contains(p));
 
-        if t.pressed {
+        if let Some(p) = t.pressed {
             self.caught = false;
-            if let (Some(p), false) = (t.pos, blocked) {
+            if !blocked {
                 self.gesture = Some(Gesture { origin: p, last: p, axis: None, target: None });
                 for axis in [Axis::X, Axis::Y] {
                     if let Some(s) = find(p, axis).and_then(|r| self.states.get_mut(&r.id)) {
@@ -173,7 +175,7 @@ impl Scroll {
                 let axis = if moved.x.abs() > moved.y.abs() { Axis::X } else { Axis::Y };
                 g.axis = Some(axis);
                 g.target = find(g.origin, axis).map(|r| r.id);
-                g.last = p; // swallow the slop, so the page does not jump
+                g.last = g.origin + moved.normalized() * SLOP; // swallow the slop, so the page does not jump
             }
             if let (Some(axis), Some(id)) = (g.axis, g.target) {
                 let along = |v: Vec2| if axis == Axis::X { v.x } else { v.y };
@@ -305,7 +307,7 @@ mod tests {
     fn swipe(s: &mut Scroll, page: Id, row: Id, by: Vec2) {
         let start = pos2(200.0, 200.0);
         for i in 0..=10 {
-            let t = Touch { down: i < 10, pressed: i == 0, pos: Some(start + by * (i as f32 / 10.0)), velocity: by / (10.0 * DT), dt: DT };
+            let t = Touch { down: i < 10, pressed: (i == 0).then_some(start), pos: Some(start + by * (i as f32 / 10.0)), velocity: by / (10.0 * DT), dt: DT };
             s.update(&t, false);
             declare(s, page, row);
         }
@@ -313,7 +315,7 @@ mod tests {
 
     fn settle(s: &mut Scroll, page: Id, row: Id) {
         for _ in 0..5000 {
-            let more = s.update(&Touch { down: false, pressed: false, pos: None, velocity: Vec2::ZERO, dt: DT }, false);
+            let more = s.update(&Touch { down: false, pressed: None, pos: None, velocity: Vec2::ZERO, dt: DT }, false);
             declare(s, page, row);
             if !more {
                 return;
@@ -354,12 +356,12 @@ mod tests {
         // `frames` sets the speed.
         fn drag(s: &mut Scroll, page: Id, hero: Id, by: Vec2, frames: i32) -> f32 {
             for i in 0..=frames {
-                let t = Touch { down: i < frames, pressed: i == 0, pos: Some(pos2(200.0, 200.0) + by * (i as f32 / frames as f32)), velocity: by / (frames as f32 * DT), dt: DT };
+                let t = Touch { down: i < frames, pressed: (i == 0).then_some(pos2(200.0, 200.0)), pos: Some(pos2(200.0, 200.0) + by * (i as f32 / frames as f32)), velocity: by / (frames as f32 * DT), dt: DT };
                 s.update(&t, false);
                 declare(s, page, hero);
             }
             for _ in 0..2000 {
-                let more = s.update(&Touch { down: false, pressed: false, pos: None, velocity: Vec2::ZERO, dt: DT }, false);
+                let more = s.update(&Touch { down: false, pressed: None, pos: None, velocity: Vec2::ZERO, dt: DT }, false);
                 let at = declare(s, page, hero);
                 if !more {
                     return at;
@@ -379,6 +381,11 @@ mod tests {
         assert_eq!(declare(&mut s, page, hero), -1.0, "no end at the first page");
         assert_eq!(drag(&mut s, page, hero, vec2(20.0, -150.0), 10), -1.0);
         assert!(s.offset(page) > 100.0, "the page scrolls when dragged on the cards");
+        // All of a swipe within one slow frame.
+        s.update(&Touch { down: false, pressed: Some(pos2(300.0, 200.0)), pos: Some(pos2(100.0, 200.0)), velocity: Vec2::ZERO, dt: DT }, false);
+        declare(&mut s, page, hero);
+        assert_eq!(drag(&mut s, page, hero, Vec2::ZERO, 1), 0.0, "nothing is lost");
+        s.set_page(hero, -1.0);
         s.next_page(hero);
         assert_eq!(drag(&mut s, page, hero, vec2(0.0, 0.0), 1), 0.0);
     }
@@ -398,7 +405,7 @@ mod tests {
         let (mut s, page, row) = setup();
         let tap = |s: &mut Scroll| {
             for down in [true, false] {
-                s.update(&Touch { down, pressed: down, pos: Some(pos2(200.0, 500.0)), velocity: Vec2::ZERO, dt: DT }, false);
+                s.update(&Touch { down, pressed: down.then_some(pos2(200.0, 500.0)), pos: Some(pos2(200.0, 500.0)), velocity: Vec2::ZERO, dt: DT }, false);
                 declare(s, page, row);
             }
             s.allows_tap()
