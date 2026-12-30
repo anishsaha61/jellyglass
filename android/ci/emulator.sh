@@ -361,6 +361,8 @@ press "section Missing"; await_ui "Night Ferry"; sleep 2; shot 26-missing
 [ "$(count "Orbital Station") $(count "Night Ferry")" = "1 1" ] || fail "not one entry per series"
 press "search Night Ferry"
 until_ok "searches all twelve episodes" asked '.app=="Sonarr" and .path=="/api/v3/command" and .body.name=="EpisodeSearch" and (.body.episodeIds|length)==12'
+# The last section is only half on a phone's screen.
+read -r _ Y < <(place "section Missing"); adb shell input swipe $((W * 85 / 100)) "$Y" $((W * 25 / 100)) "$Y" 500; sleep 2
 press "section Calendar"; until_ok "calendar" asked '.app=="Sonarr" and .path=="/api/v3/calendar"'; sleep 3; shot 27-calendar
 
 echo "== interactive search"
