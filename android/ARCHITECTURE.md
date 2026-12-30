@@ -47,17 +47,20 @@ jellyglass-android -> jellyglass-ui -> jellyglass-app -> { store, downloads, arr
   matters now; the split can follow. Splitting `jellyglass-app` out first pays most: it holds the tests.
 
 ### UI toolkit
-The user chose an almost-all-Rust UI; foundation picks the toolkit. Nothing below `jellyglass-ui` may depend on it.
-It must pass these on a real phone, in this order:
+The user chose an almost-all-Rust UI. Foundation is building on **`egui` + `egui-wgpu`** with its own wgpu glass renderer
+(seen in its working copy). Sound: `wgpu` gives us the backdrop texture that glass needs. The price is weak native text
+input and no native look. Nothing below `jellyglass-ui` may depend on it. It must pass these on a real phone, in order:
 
 1. **The Activity can be destroyed and recreated in a living process.** winit 0.30 allows one event loop per process
    and returns `RecreationAttempt` on the second **[src]**. Our process outlives the UI during downloads, so stock
    `winit`/`egui-winit` will fail on reopening. Slint's backend sits on `android-activity` directly, not winit **[src]**.
-   With egui: drive `egui` + `egui-wgpu` from `android-activity` ourselves.
+   So drive `egui` + `egui-wgpu` from `android-activity` ourselves. If that fails, Slint is the fallback.
 2. **Text input**: soft keyboard, composition, paste, password fields (server address, login, search).
 3. **Back** arrives as an event (section 7).
 4. **Backdrop sampling** for the glass (section 9), at 60 fps while scrolling.
-5. TalkBack. A Rust-drawn UI may expose nothing to it. If so, record it as a known v1 limitation; do not hide it.
+5. **Hindi/Bengali text** in titles and subtitle names: egui 0.38 shapes text with `harfrust` **[src]**, but we
+   must load fallback fonts from `/system/fonts`.
+6. TalkBack. A Rust-drawn UI may expose nothing to it. If so, record it as a known v1 limitation; do not hide it.
 
 ## 2. State and UI model
 
@@ -335,7 +338,6 @@ Seen in pushed `core` and unpushed working copies on 2026-12-30; owners should r
 | Priority | Crate | Change |
 |---|---|---|
 | Must | downloads | The default transport trusts only bundled Mozilla roots, so it **will reject this user's server**. The app must use `with_rustls_config` with the platform verifier. Replace `rustls-tls-webpki-roots` with `rustls-tls-manual-roots-no-provider` so the wrong choice is impossible. |
-| Must | arr | The source uses `reqwest` with bundled roots while its `Cargo.toml` lists `ureq`. Finish the move to `core::http`; keep redirects off so the key cannot leak. Fix the README. |
 | Must | core | `discover` tries `http://` even after `https://` failed on its certificate; login could then send the password unencrypted. Stop at a certificate error. |
 | Must | foundation | Runtime in `Application`, not `android_main`; no stock winit loop; stable signing key before the first install. |
 | Should | core | `SecretStore` holds one string; it needs named entries for arr keys. |
@@ -343,6 +345,9 @@ Seen in pushed `core` and unpushed working copies on 2026-12-30; owners should r
 | Should | core | `force_transcode` jumps straight to a full retry with audio copy off. Offer audio-only conversion as its own step and ask before converting video. |
 | Should | core | Export `tls::client_config()` and the shared redaction function. |
 | Should | downloads | Use the workspace package settings and dependency versions. Edition 2024 in one crate is fine if the pinned toolchain supports it. Open with `start_enabled = false`. |
+| Should | foundation | `strip = "symbols"` in the release profile discards what a crash report needs. Set `strip = "none"` and `debug = "line-tables-only"`; let Gradle strip the APK copy and archive the original. |
+| Should | ui | `jellyglass-ui` depends on `core` directly. Fine for models; it must not call `Client` from drawing code. Route work through `Effect`s. |
+| Fine | arr | Now on `ureq` through `core`, redirects off: matches this plan. |
 | Fine | downloads | Checksummed atomic records, no credentials on disk, `Event::Idle`, separate Tokio runtime: keep. |
 
 ## 14. Unverified: test on the phone
