@@ -131,7 +131,7 @@ rooted || fail "no root on this emulator"
 CA=$(basename "$(ls "$SRV"/*.0)")
 adb shell mkdir -p /data/misc/user/0/cacerts-added
 adb push "$SRV/$CA" /data/misc/user/0/cacerts-added/
-adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added"
+for _ in 1 2 3 4; do adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added" && break; sleep 3; done # adb may still be restarting
 adb shell am force-stop "$PKG"; fresh_log; open_app
 fill "https://192.168.0.111:18096" "$URL"
 await "Rust reached the server through the user CA" '.path=="/System/Info/Public"'
@@ -378,6 +378,14 @@ press "Delete it in the download client"; press "Remove"
 until_ok "removed" asked '.app=="Sonarr" and .method=="DELETE" and (.path|startswith("/api/v3/queue/5")) and .query.removeFromClient=="true" and .query.blocklist=="false"'
 adb shell "grep -rlE '$RADARR|$SONARR|ci-token' /data/data/$PKG" | grep . && fail "a secret is stored in plain text"
 asked '.auth|not' && [ "$(jq -s 'map(select(.auth|not))|length' "$SRV/arr.jsonl")" -gt 1 ] && fail "requests without the right key"
+
+echo "== player on a tablet"
+adb shell am force-stop "$PKG"; adb shell wm size 1600x2560; adb shell wm density 320; sleep 3
+PHONE="$W $H $DPI"; W=1600 H=2560 DPI=320
+fresh_log; open_app; sleep 3; shot 32-tablet-home; reach "Test Film 1"; : > "$REQ"; press "Resume"; await "playing" '.path=="/Sessions/Playing"'
+sleep 4; key I; sleep 3; key MEDIA_PAUSE; sleep 2; shot 58-tablet-player; player_press "Chapters"; shot 59-tablet-menu; back; back
+adb shell am force-stop "$PKG"; adb shell wm size reset; adb shell wm density reset; sleep 3
+read -r W H DPI <<< "$PHONE"; fresh_log; open_app; sleep 3
 
 if [ "$SDK" -ge 35 ]; then
   echo "== Android's time limit"
