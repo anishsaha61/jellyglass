@@ -41,10 +41,27 @@ without them no later build can update the installed app.
 Checked in the crates' sources, December 2026. Slint would be the choice if native-feeling text input mattered more than
 the glass. winit is not used: it allows one event loop per process, and its Android backend has no text composition.
 
+## What it does
+
+- Browse, search, resume and mark watched. Pages seen before open without the server.
+- Play in ExoPlayer with audio and subtitle choice; converts audio, or after asking video, if the phone can't decode it.
+- Download films, episodes and seasons over several connections, in the background, and play them offline. Progress made
+  offline is sent later with its original date, unless the server has something newer.
+- Radarr and Sonarr (Settings): search and add, queue, missing (one entry per series), calendar, interactive search.
+
+Downloads belong to the app: uninstalling deletes them. From Android 15 on, background downloads get six hours a day; after
+that the app has to be opened again. After a restart of the phone or a kill, downloads go on when the app is opened.
+
 ## Develop
 
     cargo test --workspace
     cargo run -p jellyglass-ui --example shot -- http://SERVER OUTDIR   # screenshots of every screen, no phone needed
 
-CI builds the APK (`build-native.sh`, then Gradle) and runs it in an emulator against a small fake Jellyfin with a private CA
-(`ci/`): untrusted certificate, user-installed CA, sign-in, browsing, playback and reporting.
+`shot` signs in as demo / demo and expects a mock server's titles; for the request screens also a Radarr on port 17878 and a
+Sonarr on 18989, e.g. `ci/fake_arr.py DIR 17878 18989` (DIR with a `poster.jpg` and no `server.pem`).
+
+CI builds the APK (`build-native.sh`, then Gradle) and runs it in Android 14 and 15 emulators against small fake servers with
+a private CA (`ci/`): untrusted certificate, user-installed CA, sign-in, browsing, playback, killed processes, offline pages
+and progress, downloads (notification, pause, kill, offline playback, Android 15's time limit), Radarr and Sonarr. Buttons are
+found by name: with `adb shell setprop debug.jellyglass.trace 1` the app logs what is on screen and where.
+No fake proves anything about a real Jellyfin, Radarr or Sonarr.

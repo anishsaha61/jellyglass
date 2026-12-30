@@ -124,7 +124,7 @@ Kotlin holds no business rules. If it needs an `if` about media, move that to Ru
 
 | Event | Response |
 |---|---|
-| Activity recreated | `MainActivity` is `singleTask` with broad `configChanges`. The state lives in the process; the new surface draws it. |
+| Activity recreated | `MainActivity` is `singleTop` (with `singleTask` the launcher icon would close the player) with broad `configChanges`. The state lives in the process; the new surface draws it. |
 | Process killed in background | On start: read session + saved navigation stack, show cached pages, refresh. Scroll position may be lost. |
 | Killed during playback | The playback session row (section 8) was saved before launch and updated every 10 s. `PlayerActivity` restores only a session id; Rust rebuilds the request. If it cannot, finish to the detail page. |
 | Killed during a download | The engine resumes from its last checkpoint (5 s by default) when the app next opens. |
@@ -317,6 +317,9 @@ known secret values, `ApiKey`/`api_key`/`apikey` parameters, `Authorization` and
 | **M2** | Downloads + offline playback + outbox | 10 GB download with the screen off; plays in airplane mode; progress syncs |
 | **M3** | Requests (arr) | search, add, queue, missing, calendar, interactive search |
 | **M4** | UIDT on 14+, FFmpeg audio, glass polish, `targetSdk 37` | |
+
+State on 2026-12-30: M0 to M3 are built and pass in the emulator against fake servers. The "done when" checks on a real phone,
+and section 14, are still open. Not built: "Copy diagnostics", the battery settings page, TalkBack support.
 
 M0 comes before screens: three of its checks can overturn the toolkit choice.
 
