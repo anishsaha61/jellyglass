@@ -236,8 +236,8 @@ fn main() {
     p.insets.keyboard = 300.0;
     p.settle(0.4);
     p.press("User name");
-    p.type_text("demo");
-    p.enter();
+    // The user name and Enter in one frame, as after a slow one: none of it may reach the password.
+    p.frame(vec![Event::Ime(egui::ImeEvent::Commit("demo".into())), Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
     p.settle(0.1);
     p.type_text("demo");
     p.shot("03-password");

@@ -6,7 +6,7 @@ use crate::{
     theme::*,
     Act, Cx, Keyboard,
 };
-use egui::{epaint::RectShape, pos2, vec2, Color32, CornerRadius, Id, Key, Mesh, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui};
+use egui::{epaint::RectShape, pos2, vec2, Color32, CornerRadius, Id, Key, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_app::{
     core::models::{Item, Kind},
@@ -423,8 +423,18 @@ pub fn field(ui: &mut Ui, cx: &mut Cx, rect: Rect, id: &str, value: &mut String,
         cx.mark(&format!("clear {hint}"), c);
         icon(ui.painter(), c.center(), ph::X_CIRCLE, 19.0, TEXT_3, true);
     }
-    // Consumed, or the next field would take the same key press as its own Enter.
-    r.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+    if !r.lost_focus() {
+        return false;
+    }
+    // Everything up to Enter was for this field. Fast typing, or a slow frame, brings it all in one
+    // frame, and the field that gets the focus next would take it a second time.
+    ui.input_mut(|i| {
+        let enter = i.events.iter().position(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, .. }));
+        if let Some(n) = enter {
+            i.events.drain(..=n);
+        }
+        enter.is_some()
+    })
 }
 
 /// A rounded card behind `rows` lines of `height`, with thin lines between them.

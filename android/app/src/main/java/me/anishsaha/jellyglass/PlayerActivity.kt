@@ -251,8 +251,8 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     /** Play and pause keys of keyboards and headsets, whichever view has the focus. */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        (::view.isInitialized && view.dispatchMediaKeyEvent(event)) || super.dispatchKeyEvent(event)
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean =
+        (::view.isInitialized && view.dispatchMediaKeyEvent(event)) || super.onKeyDown(code, event)
 
     override fun onPlayerError(error: PlaybackException) {
         Log.w("Jellyglass", "player: ${error.errorCodeName}")

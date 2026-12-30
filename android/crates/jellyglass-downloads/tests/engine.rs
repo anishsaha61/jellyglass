@@ -476,7 +476,11 @@ fn survives_sigkill() {
     let (dir, server) = (tempdir().unwrap(), TestServer::start(16 * MB));
     slow(&server);
     let mut claimed = 0;
-    for round in 0..8 {
+    // A round adds nothing if the kill comes before the first checkpoint, which a busy machine makes likely.
+    for round in 0..40 {
+        if round >= 8 && claimed > 2 * MB as u64 {
+            break;
+        }
         let before = server.settled();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "child_process", "--ignored", "--nocapture"])
@@ -494,7 +498,7 @@ fn survives_sigkill() {
                 server.sent() > before + MB as u64
             });
         }
-        sleep(Duration::from_millis(round * 13));
+        sleep(Duration::from_millis(round % 8 * 13));
         child.kill().unwrap();
         child.wait().unwrap();
 
