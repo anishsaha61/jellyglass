@@ -1,0 +1,15 @@
+[package]
+name = "jellyglass-arr"
+description = "Sonarr (v3/v4) and Radarr (v3+) API client and view-model logic for Jellyglass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jellyglass-core = { path = "../jellyglass-core" }
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+url = "2"
