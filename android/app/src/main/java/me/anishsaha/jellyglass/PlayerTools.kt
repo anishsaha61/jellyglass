@@ -100,8 +100,8 @@ class PlayerTools(
     override fun close() = activity.finish()
 
     override fun onShown(shown: Boolean) {
-        // Subtitles make room for the bar.
-        view.subtitleView?.animate()?.translationY(if (shown) -(PlayerControls.BAR + 20) * activity.resources.displayMetrics.density else 0f)?.setDuration(160)
+        // Subtitles make room for the bar and the buttons above it.
+        view.subtitleView?.animate()?.translationY(if (shown) -(PlayerControls.BAR + PlayerControls.TOOLS + 18) * activity.resources.displayMetrics.density else 0f)?.setDuration(160)
         overlay.controlsShown(shown)
         watchSegments()
     }

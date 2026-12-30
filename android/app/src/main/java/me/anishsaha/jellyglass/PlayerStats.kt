@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -71,15 +72,16 @@ class PlayerStats(
     private val buffer = Graph(context, resources.getString(R.string.buffer), GlassDrawable.ACCENT) { "%.1f s".format(Locale.ROOT, it) }
     private val traffic = Graph(context, resources.getString(if (local) R.string.read_speed else R.string.network), 0xFFFFC46B.toInt(), ::megabits)
 
-    private var videoDecoder: Decoder? = null
-    private var audioDecoder: Decoder? = null
+    private var videoDecoder = ""
+    private var audioDecoder = ""
+
+    /** Decoder name to "hardware" or "software". */
+    private val kinds = mutableMapOf<String, String>()
     private var output: AudioSink.AudioTrackConfig? = null
     private var estimate = 0L
     private var lastBytes = 0L
     private var lastFrames = 0
     private var lastAt = 0L
-
-    private class Decoder(val name: String, val kind: String)
 
     private val tick = object : Runnable {
         override fun run() {
@@ -91,7 +93,7 @@ class PlayerStats(
     init {
         orientation = VERTICAL
         visibility = GONE
-        background = GlassDrawable(context, null, 18f, slab = 0xB312141A.toInt())
+        background = GlassDrawable(context, null, 18f, slab = 0xCC12141A.toInt())
         val pad = (12 * dp).toInt()
         setPadding(pad, pad * 3 / 4, pad, pad)
         text.typeface = Typeface.MONOSPACE
@@ -126,11 +128,11 @@ class PlayerStats(
     // ---- what Media3 tells only once
 
     override fun onVideoDecoderInitialized(time: EventTime, name: String, at: Long, took: Long) {
-        videoDecoder = decoder(name, player.videoFormat)
+        videoDecoder = name
     }
 
     override fun onAudioDecoderInitialized(time: EventTime, name: String, at: Long, took: Long) {
-        audioDecoder = decoder(name, player.audioFormat)
+        audioDecoder = name
     }
 
     override fun onAudioTrackInitialized(time: EventTime, config: AudioSink.AudioTrackConfig) {
@@ -141,13 +143,19 @@ class PlayerStats(
         estimate = bits
     }
 
-    private fun decoder(name: String, format: Format?): Decoder {
-        val info = try {
-            format?.sampleMimeType?.let { MediaCodecUtil.getDecoderInfos(it, false, false) }?.firstOrNull { it.name == name }
-        } catch (_: MediaCodecUtil.DecoderQueryException) {
-            null
+    /** Media3 knows the kind, but lists decoders by the format they are for. */
+    private fun decoder(name: String, format: Format?): String {
+        val type = format?.sampleMimeType
+        if (name.isEmpty() || type == null) return name
+        val kind = kinds.getOrPut(name) {
+            try {
+                val info = MediaCodecUtil.getDecoderInfos(type, false, false).firstOrNull { it.name == name }
+                if (info == null) "" else if (info.hardwareAccelerated) "hardware" else "software"
+            } catch (_: MediaCodecUtil.DecoderQueryException) {
+                ""
+            }
         }
-        return Decoder(name, if (info == null) "" else if (info.hardwareAccelerated) "hardware" else "software")
+        return join(name, kind)
     }
 
     // ---- once per second
@@ -176,19 +184,23 @@ class PlayerStats(
             "" to details.optString("video"),
             "" to audioSource(),
             "Video" to describe(player.videoFormat),
-            "" to describe(videoDecoder),
+            "" to decoder(videoDecoder, player.videoFormat),
             "Audio" to describe(player.audioFormat),
-            "" to join(describe(audioDecoder), output?.let { "out ${encoding(it.encoding)} ${kilohertz(it.sampleRate)}" }),
+            "" to join(decoder(audioDecoder, player.audioFormat), output?.let { "out ${encoding(it.encoding)} ${kilohertz(it.sampleRate)}" }),
             "Buffer" to "%.1f s, %s ".format(Locale.ROOT, ahead, if (player.isLoading) "loading" else "idle"),
             (if (local) "Disk" else "Net") to join(megabits(speed), if (local || estimate == 0L) null else "estimate ${megabits(estimate.toFloat())}"),
             "Frames" to "%.1f fps, %d shown, %d dropped".format(Locale.ROOT, fps, shown, counters?.droppedBufferCount ?: 0),
             "Screen" to join("${rootView.width}\u00d7${rootView.height}", display?.let { "%.0f Hz".format(Locale.ROOT, it.refreshRate) }, picture(), "%.2f\u00d7".format(Locale.ROOT, player.playbackParameters.speed)),
         ).filter { it.second.isNotBlank() }
+        val indent = text.paint.measureText(" ".repeat(7)).toInt()
         text.text = SpannableStringBuilder().apply {
             lines.forEachIndexed { i, (name, value) ->
                 if (i > 0) append('\n')
+                val from = length
                 append(name.padEnd(7), ForegroundColorSpan(GlassDrawable.ACCENT), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 append(value)
+                // A long value goes on under itself, not under its name.
+                setSpan(LeadingMarginSpan.Standard(0, indent), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         if (Log.isLoggable(PlayerControls.TAG, Log.DEBUG)) lines.forEach { (name, value) -> Log.d(PlayerControls.TAG, "STATS $name: $value") }
@@ -208,8 +220,6 @@ class PlayerStats(
             if (f.bitrate > 0) megabits(f.bitrate.toFloat()) else null,
         )
     }
-
-    private fun describe(d: Decoder?) = if (d == null) "" else join(d.name, d.kind)
 
     private fun range(f: Format): String? = when (f.colorInfo?.colorTransfer) {
         C.COLOR_TRANSFER_ST2084 -> "HDR (PQ)"

@@ -66,7 +66,7 @@ all_player_log() { adb logcat -d -s JellyglassPlayer:D | tr -d '\r' | sed -n 's/
 player_log() { all_player_log | tail -n +$((MARK + 1)); }
 from_now() { MARK=$(all_player_log | wc -l); }
 said() { player_log | grep -E -- "$1" >/dev/null; } # not -q: it would end the pipe early
-await_said() { for _ in $(seq "${3:-20}"); do said "$2" && { echo "ok: $1"; return; }; sleep 1; done; player_log | grep -v ^UI | tail -40; fail "the player did not say: $1"; }
+await_said() { for _ in $(seq "${3:-20}"); do said "$2" && { echo "ok: $1"; return; }; sleep 1; done; player_log | grep -vE '^UI' | tail -40; fail "the player did not say: $1"; }
 key() { adb shell input keyevent "KEYCODE_$1"; }
 # How late subtitles come, in ms, on average: line n of the file is due at (n - 1) * 3 s.
 lag() { player_log | awk '/^CUE .* from the file/{n=$4; s+=$2-(n-1)*3000; c++} END{print c ? int(s/c) : "none"}'; }
