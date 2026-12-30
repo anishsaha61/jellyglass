@@ -10,7 +10,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -118,7 +117,7 @@ class PlayerOverlay(activity: Activity, skip: () -> Unit, unlock: () -> Unit) : 
 
     /** [level]: 0 to 1 for something that has a range. */
     fun hint(text: String, level: Float? = null, stay: Boolean = false) {
-        if (hintText.text.toString() != text && Log.isLoggable(PlayerControls.TAG, Log.DEBUG)) Log.d(PlayerControls.TAG, "HINT $text")
+        if (hintText.text.toString() != text) PlayerControls.debug { "HINT $text" }
         hintText.text = text
         hintBar.visibility = if (level == null) GONE else VISIBLE
         level?.let { hintBar.progress = (it * 100).toInt() }

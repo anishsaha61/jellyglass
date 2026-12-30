@@ -115,7 +115,9 @@ class PlayerControls(
     private val marks = Marks()
     private val edges = FrameLayout(activity)
     private var menu: View? = null
-    private var refill: () -> Unit = {}
+
+    /** Shows the open menu anew. False: only its entries, not the steppers below them. */
+    private var refill: (Boolean) -> Unit = {}
     private var scrubbing = false
     private var serial = 0
 
@@ -187,6 +189,7 @@ class PlayerControls(
         isFocusable = true
         names[this] = activity.getString(name)
         setOnClickListener {
+            debug { "PRESS $contentDescription" }
             click()
             update()
             keepOpen()
@@ -384,8 +387,8 @@ class PlayerControls(
             setPadding(edges.paddingLeft, edges.paddingTop, edges.paddingRight, edges.paddingBottom)
             addView(panel, LayoutParams(px(330), WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        fun fill() {
-            listOf(rows, foot).forEach {
+        fun fill(all: Boolean) {
+            (if (all) listOf(rows, foot) else listOf(rows)).forEach {
                 forget(it, itself = false)
                 it.removeAllViews()
             }
@@ -393,13 +396,13 @@ class PlayerControls(
                 is Choice -> {
                     val row = choice(activity.getString(title), e)
                     rows.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(2) })
-                    if (e.chosen) row.post { list.scrollTo(0, (row.top - px(60)).coerceAtLeast(0)) }
+                    if (e.chosen && all) row.post { list.scrollTo(0, (row.top - px(60)).coerceAtLeast(0)) }
                 }
-                is Stepper -> foot.addView(stepper(e), LinearLayout.LayoutParams(MATCH_PARENT, px(52)))
+                is Stepper -> if (all) foot.addView(stepper(e), LinearLayout.LayoutParams(MATCH_PARENT, px(52)))
             }
             post(::trace)
         }
-        fill()
+        fill(true)
         refill = ::fill
         edges.visibility = INVISIBLE
         menu = cover
@@ -448,7 +451,7 @@ class PlayerControls(
             names[this] = "${s.name} reset"
             setOnClickListener {
                 s.reset()
-                refill()
+                refill(true)
             }
         }
         fun change(icon: Int, by: Int, name: String) = label(10f, Color.WHITE).apply {
@@ -461,6 +464,8 @@ class PlayerControls(
             val go = {
                 s.step(by)
                 value.text = s.value()
+                debug { "SET ${s.name} ${s.value()}" }
+                refill(false) // another entry may be the chosen one now
             }
             setOnClickListener {
                 go()
@@ -655,6 +660,11 @@ class PlayerControls(
         )
 
         fun time(ms: Long): String = DateUtils.formatElapsedTime(ms.coerceAtLeast(0) / 1000)
+
+        /** For ci/emulator.sh. */
+        inline fun debug(what: () -> String) {
+            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, what())
+        }
 
         /** With milliseconds, for frames. */
         fun exact(ms: Long): String = time(ms) + ".%03d".format(Locale.ROOT, ms.coerceAtLeast(0) % 1000)

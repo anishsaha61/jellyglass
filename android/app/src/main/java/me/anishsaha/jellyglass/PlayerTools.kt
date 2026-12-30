@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.util.Log
 import android.util.Rational
 import android.view.MotionEvent
 import android.view.View
@@ -115,7 +114,7 @@ class PlayerTools(
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) = watchSegments()
 
     override fun onCues(cues: CueGroup) {
-        if (Log.isLoggable(PlayerControls.TAG, Log.DEBUG)) Log.d(PlayerControls.TAG, "CUE ${player.currentPosition} ${cues.cues.firstOrNull()?.text ?: "-"}")
+        PlayerControls.debug { "CUE ${player.currentPosition} ${cues.cues.firstOrNull()?.text ?: "-"}" }
     }
 
     // ---- tracks, subtitles
@@ -360,7 +359,7 @@ class PlayerTools(
 
     private fun loopBack() {
         val from = loop?.first ?: return
-        if (Log.isLoggable(PlayerControls.TAG, Log.DEBUG)) Log.d(PlayerControls.TAG, "LOOP ${player.currentPosition} to $from")
+        PlayerControls.debug { "LOOP ${player.currentPosition} to $from" }
         player.seekTo(from)
     }
 
@@ -479,7 +478,7 @@ class PlayerTools(
             stats.open(statsBefore)
             controls.show()
         }
-        if (Log.isLoggable(PlayerControls.TAG, Log.DEBUG)) Log.d(PlayerControls.TAG, "WINDOW $small")
+        PlayerControls.debug { "WINDOW $small" }
     }
 
     private companion object {

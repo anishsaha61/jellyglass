@@ -72,6 +72,10 @@ key() { adb shell input keyevent "KEYCODE_$1"; }
 # first, which may have been due before playback went on.
 lag() { player_log | awk '/^CUE .* from the file/{if(c++) {n=$4; s+=$2-(n-1)*3000}} END{print (c > 1 ? int(s/(c-1)) : "none")}'; }
 within() { [ "$2" != none ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && echo "ok: $1 ($2)" || fail "$1: $2 is not in $3..$4"; }
+# Open a menu of the player and choose from it. The slow emulator sometimes loses a tap.
+player_choose() { for _ in 1 2 3; do player_press "$1"; [ -n "$(place "$1 $2" JellyglassPlayer:D)" ] && break; done; [ -z "${3:-}" ] || shot "$3"; player_press "$1 $2"; }
+# What a stepper says it was set to, in thousandths.
+set_to() { player_log | sed -nE "s/^SET $1 ([+-]?[0-9.]+) .*/\\1/p" | tail -1 | awk '{print int($1*1000)}'; }
 # Type into a field: wait for the keyboard first, or the slow emulator loses the beginning.
 fill() { press "$1"; sleep 3; adb shell input text "$2"; sleep 1; enter; sleep 1; }
 down() { touch "$SRV/down"; }
@@ -195,7 +199,7 @@ echo "== player: what it knows about the film"
 await "playing" '.path=="/Sessions/Playing"'; await "asked for segments" '.path=="/MediaSegments/m3" and .auth'
 sleep 5; key MEDIA_PAUSE; sleep 2; shot 40-player-tools
 player_press "Skip"; await "the intro is skipped" '.path=="/Sessions/Playing/Progress" and .body.PositionTicks>=250000000'
-player_press "Sleep timer"; shot 41-sleep-menu; player_press "Sleep timer 5"; SLEEP=$SECONDS
+player_choose "Sleep timer" 5 41-sleep-menu; SLEEP=$SECONDS
 from_now; player_press "Stats for nerds"; key MEDIA_PLAY; sleep 9; shot 42-stats
 await_said "direct play" "^STATS Play: Direct play"
 await_said "the file" "^STATS File: MKV"
@@ -216,19 +220,19 @@ from_now; key MEDIA_PLAY; sleep 12; BEFORE=$(lag); key MEDIA_PAUSE; sleep 2
 within "subtitles in time" "$BEFORE" -50 400
 player_press "Subtitles"
 steps() { local x y; read -r x y < <(place "$1" JellyglassPlayer:D); adb shell "for i in \$(seq $2); do input tap $x $y; done"; sleep 2; }
-steps "Delay more" 10; steps "Size more" 5; shot 45-subtitle-menu; back
+from_now; steps "Delay more" 10; steps "Size more" 5; SET=$(set_to Delay); shot 45-subtitle-menu; back
 from_now; key MEDIA_PLAY; sleep 13; shot 46-subtitle-late; LATE=$(lag); key MEDIA_PAUSE; sleep 2
-within "a second later" $((LATE - BEFORE)) 800 1200
-player_press "Subtitles"; steps "Delay less" 20; back
+within "later, as set to $SET" $((LATE - BEFORE - SET)) -200 200; [ "$SET" -ge 500 ] || fail "the delay was not set"
+player_press "Subtitles"; from_now; steps "Delay less" 20; SET=$(set_to Delay); back
 from_now; key MEDIA_PLAY; sleep 13; EARLY=$(lag); key MEDIA_PAUSE; sleep 2
-within "a second earlier" $((EARLY - BEFORE)) -1200 -800
+within "earlier, as set to $SET" $((EARLY - BEFORE - SET)) -200 200; [ "$SET" -le -500 ] || fail "the subtitles are not early"
 player_press "Subtitles"; steps "Delay reset" 1; steps "Size reset" 1; back
 
 echo "== player: speed, chapters"
 player_press "Speed"; steps "Fine more" 2; shot 47-speed-menu; back
 from_now; key RIGHT_BRACKET; await_said "fine speed" "^HINT 1.15"
-player_press "Speed"; player_press "Speed 100"
-player_press "Chapters"; shot 48-chapters; : > "$REQ"; player_press "Chapters 2"
+player_choose "Speed" 100
+: > "$REQ"; player_choose "Chapters" 2 48-chapters
 await "at the third chapter" '.path=="/Sessions/Playing/Progress" and .body.PositionTicks>=900000000 and .body.PositionTicks<950000000'
 
 echo "== player: gestures"
@@ -247,7 +251,7 @@ key MEDIA_PAUSE; sleep 2; player_press "Lock"; gesture 50 50 50 50 100; back; sh
 gesture 50 50 50 50 100; player_press "Unlock"
 
 echo "== player: repeats from A to B until the sleep timer ends it"
-player_press "Chapters"; player_press "Chapters 1"; from_now
+player_choose "Chapters" 1; from_now
 key L; await_said "A" "^HINT A at"; key MEDIA_PLAY; sleep 6; key L; await_said "B" "^HINT Repeats"
 await_said "twice around" "^LOOP" 40; sleep 7; [ "$(player_log | grep -c ^LOOP)" -ge 2 ] || fail "went around only once"
 key MEDIA_PAUSE; sleep 2; shot 53-loop; key MEDIA_PLAY
