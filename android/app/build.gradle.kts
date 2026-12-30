@@ -66,5 +66,5 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.activity:activity:1.10.1")
     implementation("androidx.core:core:1.16.0")
-    implementation("rustls:rustls-platform-verifier:$verifierVersion")
+    implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
 }
