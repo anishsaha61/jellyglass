@@ -71,6 +71,7 @@ interface PlayerActions {
     fun preview(ms: Long?, x: Float)
     fun touched(v: View, e: android.view.MotionEvent): Boolean
     fun onShown(shown: Boolean)
+    fun onMenu()
     fun close()
 }
 
@@ -407,6 +408,7 @@ class PlayerControls(
         edges.visibility = INVISIBLE
         menu = cover
         addView(cover, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        actions.onMenu()
         ((0 until rows.childCount).map(rows::getChildAt).firstOrNull { it.isSelected } ?: rows.getChildAt(0))?.requestFocus()
         keepOpen()
     }
@@ -496,6 +498,7 @@ class PlayerControls(
         removeView(open)
         forget(open, itself = true)
         edges.visibility = VISIBLE
+        actions.onMenu()
         keepOpen()
     }
 

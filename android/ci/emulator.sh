@@ -271,7 +271,7 @@ await "the first film is stopped" '.path=="/Sessions/Playing/Stopped" and .body.
 await "the converted stream plays" '.path=="/Sessions/Playing" and .body.ItemId=="m4" and .body.PlayMethod=="Transcode"'
 sleep 5; key I; sleep 4; shot 56-converted
 await_said "how" "^STATS Play: Transcoding: sound only"; await_said "why" "^STATS Why: audio codec not supported"
-key MEDIA_PAUSE; sleep 2; player_press "Audio"; shot 57-audio-menu; back; back; alive "player extras"; await_ui "Resume"
+key MEDIA_PAUSE; sleep 2; player_press "Audio"; shot 57-audio-menu; back; back; alive "player extras"; await_ui "download Test Film 4"
 
 echo "== downloads with a notification, pauses and continues"
 touch "$SRV/slow"; : > "$REQ"

@@ -105,6 +105,8 @@ class PlayerTools(
         watchSegments()
     }
 
+    override fun onMenu() = watchSegments()
+
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isPlaying) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         watchSegments()
@@ -316,7 +318,7 @@ class PlayerTools(
         val s = segments.firstOrNull { now >= it.startMs && now < it.endMs - 500 }
         if (s !== current) noticedAt = SystemClock.elapsedRealtime()
         current = s
-        val shown = s != null && !locked && (controls.shown || SystemClock.elapsedRealtime() - noticedAt < 8000)
+        val shown = s != null && !locked && !controls.menuOpen && (controls.shown || SystemClock.elapsedRealtime() - noticedAt < 8000)
         val was = overlay.skip.visibility
         overlay.skip(if (shown) activity.getString(SKIP.getValue(s!!.kind)) else null)
         if (overlay.skip.visibility != was) overlay.post(controls::trace)
