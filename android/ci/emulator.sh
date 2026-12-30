@@ -43,6 +43,8 @@ press() {
   done
   screen; fail "cannot tap: $1"
 }
+# Type into a field: wait for the keyboard first, or the slow emulator loses the beginning.
+fill() { press "$1"; sleep 3; adb shell input text "$2"; sleep 1; enter; sleep 1; }
 down() { touch "$SRV/down"; }
 fresh_log() { adb logcat -d >> "$OUT/logcat.txt"; adb logcat -c; }
 up() { rm -f "$SRV/down"; }
@@ -102,7 +104,7 @@ await "Rust reached the server through the user CA" '.path=="/System/Info/Public
 await_ui "Sign in"; shot 04-server
 
 echo "== signs in and browses"
-press "User name"; adb shell input text demo; enter; sleep 1; adb shell input text demo; sleep 1; shot 05-password; enter
+fill "User name" demo; adb shell input text demo; sleep 1; shot 05-password; enter
 await "signed in" '.path=="/UserItems/Resume" and .auth'
 await "artwork" '(.path // "") | contains("/Images/")'
 await_ui "Test Film 1"; sleep 3; shot 06-home
@@ -202,15 +204,15 @@ gone() { [ -z "$(adb shell "ls /data/data/$PKG/no_backup/downloads | grep m2")" 
 until_ok "files and artwork are gone" gone
 
 echo "== sets up Radarr and Sonarr"
-arr_up() { press "$1 address, e.g. 192.168.0.111:$2"; adb shell input text "https://10.0.2.2:$3"; enter; sleep 2; press "$1 API key"; adb shell input text "$4"; enter; }
+arr_up() { fill "$1 address, e.g. 192.168.0.111:$2" "https://10.0.2.2:$3"; fill "$1 API key" "$4"; }
 RADARR=0123456789abcdef0123456789abcdef SONARR=fedcba9876543210fedcba9876543210
 press "Settings"; arr_up Radarr 7878 8444 wrong; sleep 3; shot 21-wrong-key
 asked '.app=="Radarr" and (.auth|not)' || fail "Radarr was not asked"
-press "clear Radarr API key"; adb shell input text "$RADARR"; enter; await_ui "change Radarr"
+fill "clear Radarr API key" "$RADARR"; await_ui "change Radarr"
 arr_up Sonarr 8989 8445 "$SONARR"; await_ui "change Sonarr"; sleep 1; shot 22-arr-ready
 
 echo "== searches and adds"
-press "Requests"; press "Film or series to add"; adb shell input text glass; enter
+press "Requests"; fill "Film or series to add" glass
 await_ui "add Glass Onion Express"; await_ui "add Glass Planet"; sleep 2; shot 23-lookup
 press "add Glass Onion Express"; await_ui "Add to Radarr"; press "HD-1080p"; shot 24-add; press "Add to Radarr"
 until_ok "added with the chosen quality" asked '.app=="Radarr" and .method=="POST" and .path=="/api/v3/movie" and .body.tmdbId==904 and .body.qualityProfileId==4 and .body.addOptions.searchForMovie'
