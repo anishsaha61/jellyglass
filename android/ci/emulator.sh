@@ -187,8 +187,8 @@ await "the position is sent with its date" '.path=="/UserItems/m1/UserData" and 
 sleep 2; showing "Offline" && fail "still says offline"
 
 echo "== player: what it knows about the film"
-: > "$REQ"; press "Home"; press "Home"; press "Test Film 5"; press "Play"
-await "playing" '.path=="/Sessions/Playing"'; await "asked for segments" '.path=="/MediaSegments/m5" and .auth'
+: > "$REQ"; press "Home"; press "Home"; reach "Test Film 3"; press "Play"
+await "playing" '.path=="/Sessions/Playing"'; await "asked for segments" '.path=="/MediaSegments/m3" and .auth'
 sleep 5; key MEDIA_PAUSE; sleep 2; shot 40-player-tools
 player_press "Skip"; await "the intro is skipped" '.path=="/Sessions/Playing/Progress" and .body.PositionTicks>=250000000'
 player_press "Sleep timer"; shot 41-sleep-menu; player_press "Sleep timer 5"; SLEEP=$SECONDS
@@ -236,7 +236,7 @@ gesture 20 70 20 40 700; await_said "brightness" "^HINT Brightness"
 gesture 80 40 80 70 700; await_said "volume" "^HINT Volume"
 gesture 80 50 80 50 5000 & sleep 3; shot 49-hold; wait $!; await_said "double speed" "^HINT 2"
 gesture 40 55 70 55 6000 & sleep 4; shot 50-scrub; wait $!
-await "a sheet of thumbnails, with the header" '.path=="/Videos/m5/Trickplay/320/0.jpg" and .auth'
+await "a sheet of thumbnails, with the header" '.path=="/Videos/m3/Trickplay/320/0.jpg" and .auth'
 key Z; await_said "fills the screen" "^HINT Fill"; sleep 2; shot 51-fill; key Z; key Z
 key MEDIA_PAUSE; sleep 2; player_press "Lock"; gesture 50 50 50 50 100; back; shot 52-locked
 [ -z "$(place Pause JellyglassPlayer:D)$(place Play JellyglassPlayer:D)" ] || fail "the lock does not lock"
@@ -252,8 +252,14 @@ key L
 
 echo "== player: small window, which makes room for the next film"
 player_press "Small window"; await_said "in the window" "^WINDOW true"; key MEDIA_PLAY; sleep 4; shot 54-window
-: > "$REQ"; open_app; press "Home"; press "Home"; press "Test Film 4"; shot 55-window-over-app; press "Play"
-await "the first film is stopped" '.path=="/Sessions/Playing/Stopped" and .body.ItemId=="m5"'
+: > "$REQ"; open_app; press "Home"; press "Home"; sleep 2
+# The small window lies over the lower part of the page.
+for _ in $(seq 12); do
+  read -r _ y < <(place "Test Film 4") && [ "$y" -lt $((H * 55 / 100)) ] && break
+  adb shell input swipe $((W / 2)) $((H * 60 / 100)) $((W / 2)) $((H * 45 / 100)) 600; sleep 2
+done
+shot 55-window-over-app; press "Test Film 4"; press "Play"
+await "the first film is stopped" '.path=="/Sessions/Playing/Stopped" and .body.ItemId=="m3"'
 await "the converted stream plays" '.path=="/Sessions/Playing" and .body.ItemId=="m4" and .body.PlayMethod=="Transcode"'
 sleep 5; key I; sleep 4; shot 56-converted
 await_said "how" "^STATS Play: Transcoding: sound only"; await_said "why" "^STATS Why: audio codec not supported"

@@ -241,7 +241,13 @@ Back: close overlay -> pop route -> go to Home -> `moveTaskToBack(true)` (keeps 
 - **Fallback ladder**: direct play -> copy video, convert audio only (cheap) -> ask -> full transcode. A bundled FFmpeg audio
   decoder would remove most audio conversions, online and offline: M4, check licence and size.
 - Track indexes: Jellyfin's stream index is not ExoPlayer's track index. Map by type and order; external subtitles by id.
-- No background audio or PiP in v1, so no `mediaPlayback` service. Pause in `onStop`.
+- No background audio, so no `mediaPlayback` service. Pause in `onStop`. Picture in picture only by its button: Home still
+  pauses. The app can be used behind the small window; starting something else there ends it first (`leave_window`).
+- Words and choices about a file (`details`, chapters, segments, thumbnails) come from `core::details`. Of what the player
+  gets, only `url` and `authorization` may hold the token. The stats overlay must not show an address.
+- Kotlin: `PlayerActivity` (tracks, reports), `PlayerControls` (buttons, menus), `PlayerTools` (what they do),
+  `PlayerGestures`, `PlayerOverlay` (what appears without the buttons), `PlayerStats`, `SubtitleDelay`, `Thumbnails`.
+- What stays on the video without the buttons (stats, hints, "skip") is a plain slab, so that `Backdrop` can rest.
 - HLS transcodes: always send Stopped, so the server ends its FFmpeg process.
 
 **Reporting**: online, Playing / Progress / Stopped. A failed Stopped goes to the outbox.

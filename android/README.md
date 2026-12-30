@@ -45,12 +45,39 @@ the glass. winit is not used: it allows one event loop per process, and its Andr
 
 - Home: large cards for what to continue and what is new, then rows. Browse, search, resume and mark watched. Pages seen before open without the server.
 - Play in ExoPlayer with audio and subtitle choice; converts audio, or after asking video, if the phone can't decode it.
+  The player: [below](#the-player).
 - Download films, episodes and seasons over several connections, in the background, and play them offline. Progress made
   offline is sent later with its original date, unless the server has something newer.
 - Radarr and Sonarr (Settings): search and add, queue, missing (one entry per series), calendar, interactive search.
 
 Downloads belong to the app: uninstalling deletes them. From Android 15 on, background downloads get six hours a day; after
 that the app has to be opened again. After a restart of the phone or a kill, downloads go on when the app is opened.
+
+## The player
+
+Buttons above the seek bar, and touches anywhere on the picture:
+
+| Touch | Does |
+|---|---|
+| Tap | shows and hides the buttons |
+| Double tap left / right / middle | 10 seconds back / on (more taps: more) / pause |
+| Swipe up or down, left half / right half | brightness (of the player only) / volume |
+| Swipe sideways | moves through the film, with a preview; let go to jump |
+| Hold | double speed while held |
+| Pinch | fills the screen, or shows the whole picture |
+
+- **Stats for nerds**: direct play or converted and why, file, formats, decoders (hardware or software), buffer, network,
+  frames per second and dropped frames.
+- **Tracks** with codec, channels, sample rate and language. **Subtitles** can come earlier or later and in another size
+  (not those of discs, which are pictures). Right after a jump, a delayed line that began before the target is missing.
+- **Speed** in steps of 0.05, from 0.25 to 4.
+- **Chapters**, "skip intro / credits" (Jellyfin's media segments, made by a server plugin) and thumbnails while scrubbing
+  (Jellyfin's trickplay), if the server has them. Downloads keep chapters and segments, not thumbnails.
+- While paused: **single frames**, exact at a constant frame rate. **Repeat from A to B**, **sleep timer**, **lock**,
+  **small window** (picture in picture).
+- Keyboard: `,` `.` frame, `[` `]` speed, `I` stats, `L` A to B, `Z` picture, space, media keys (next and previous: chapter).
+
+There is no audio delay: Media3 has no such setting, and shifting its audio clock breaks the sync it keeps itself.
 
 ## Develop
 
