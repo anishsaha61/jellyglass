@@ -1,12 +1,15 @@
 //! Artwork: background fetch and decode, texture upload within a frame budget, and eviction.
 
-use crate::tasks::Wake;
+use crate::Wake;
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions, Vec2};
 use image::{imageops::FilterType, RgbImage};
-use jellyglass_core::{
-    images::{bucket_width, cache_key, fetch, DiskCache},
-    models::ImageRef,
-    Client,
+use jellyglass_app::{
+    arr::{Image, Service},
+    core::{
+        images::{bucket_width, cache_key, fetch, Artwork, DiskCache},
+        models::ImageRef,
+    },
+    App,
 };
 use std::{
     collections::HashMap,
@@ -20,6 +23,27 @@ const DISK_BUDGET: u64 = 250 << 20;
 const RETRY_AFTER: f64 = 15.0;
 const FADE: f64 = 0.22;
 
+/// Where a picture comes from.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Art {
+    Jellyfin(ImageRef),
+    /// The poster of something in Radarr or Sonarr: on their server, or on a public one.
+    Arr { service: Service, url: Option<String>, remote: Option<String> },
+}
+
+impl From<ImageRef> for Art {
+    fn from(i: ImageRef) -> Self {
+        Self::Jellyfin(i)
+    }
+}
+
+impl Art {
+    pub fn poster(service: Service, images: &[Image]) -> Option<Self> {
+        let i = images.iter().find(|i| i.cover_type == "poster")?;
+        Some(Self::Arr { service, url: i.url.clone(), remote: i.remote_url.clone() })
+    }
+}
+
 /// What to make of a fetched picture.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Use {
@@ -28,7 +52,7 @@ enum Use {
     Ambient,
 }
 
-type Key = (ImageRef, Use);
+type Key = (Art, Use);
 
 enum State {
     Wanted,
@@ -42,16 +66,11 @@ struct Entry {
     last_used: u64,
 }
 
-struct Work {
-    key: Key,
-    client: Client,
-}
-
 #[derive(Default)]
 struct Shared {
     /// Taken from the back. A key leaves the queue and enters `busy` under one lock, so the UI
     /// thread can never queue the same picture twice.
-    queue: Mutex<(Vec<Work>, Vec<Key>)>,
+    queue: Mutex<(Vec<Key>, Vec<Key>)>,
     ready: Condvar,
     cache: OnceLock<DiskCache>,
 }
@@ -74,11 +93,12 @@ pub struct Images {
 }
 
 impl Images {
-    pub fn new(cache_dir: std::path::PathBuf, wake: Wake) -> Self {
+    pub fn new(cache_dir: std::path::PathBuf, app: Arc<App>, artwork: Arc<Artwork>, wake: Wake) -> Self {
         let shared: Arc<Shared> = Default::default();
         let (tx, results) = mpsc::channel();
         for i in 0..THREADS {
             let (shared, tx, wake, dir) = (shared.clone(), tx.clone(), wake.clone(), cache_dir.clone());
+            let (app, artwork) = (app.clone(), artwork.clone());
             std::thread::Builder::new()
                 .name(format!("jg-image-{i}"))
                 .spawn(move || {
@@ -89,14 +109,14 @@ impl Images {
                             let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                             loop {
                                 if let Some(w) = q.0.pop() {
-                                    q.1.push(w.key.clone());
+                                    q.1.push(w.clone());
                                     break w;
                                 }
                                 q = shared.ready.wait(q).unwrap_or_else(|e| e.into_inner());
                             }
                         };
-                        let image = load(&work, cache);
-                        if tx.send((work.key, image)).is_err() {
+                        let image = load(&work, cache, &app, &artwork);
+                        if tx.send((work, image)).is_err() {
                             return;
                         }
                         wake();
@@ -129,7 +149,7 @@ impl Images {
 
     /// Queue exactly what this frame asked for and nobody is loading yet: scrolled-past artwork is
     /// dropped before it costs anything. Returns whether another frame is needed.
-    pub fn end_frame(&mut self, client: &Client) -> bool {
+    pub fn end_frame(&mut self) -> bool {
         let frame = self.frame;
         let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         for (key, e) in &mut self.entries {
@@ -138,9 +158,9 @@ impl Images {
             }
         }
         self.entries.retain(|_, e| !matches!(e.state, State::Wanted) || e.last_used == frame);
-        q.0 = self.entries.iter().filter(|(_, e)| matches!(e.state, State::Wanted)).map(|(k, _)| Work { key: k.clone(), client: client.clone() }).collect();
+        q.0 = self.entries.iter().filter(|(_, e)| matches!(e.state, State::Wanted)).map(|(k, _)| k.clone()).collect();
         // Small jobs (posters) before big ones.
-        q.0.sort_by_key(|w| std::cmp::Reverse(if let Use::Picture(px) = w.key.1 { px } else { 0 }));
+        q.0.sort_by_key(|k| std::cmp::Reverse(if let Use::Picture(px) = k.1 { px } else { 0 }));
         if !q.0.is_empty() {
             self.shared.ready.notify_all();
         }
@@ -148,11 +168,11 @@ impl Images {
     }
 
     /// `width` in physical pixels.
-    pub fn get(&mut self, image: &ImageRef, width: f32) -> Option<Picture> {
+    pub fn get(&mut self, image: &Art, width: f32) -> Option<Picture> {
         self.lookup((image.clone(), Use::Picture(bucket_width(width))))
     }
 
-    pub fn ambient(&mut self, image: &ImageRef) -> Option<Picture> {
+    pub fn ambient(&mut self, image: &Art) -> Option<Picture> {
         self.lookup((image.clone(), Use::Ambient))
     }
 
@@ -192,20 +212,44 @@ impl Images {
     }
 }
 
-fn load(work: &Work, cache: &DiskCache) -> Option<ColorImage> {
-    let (image, usage) = &work.key;
+fn load((art, usage): &Key, cache: &DiskCache, app: &App, artwork: &Artwork) -> Option<ColorImage> {
     let width = if let Use::Picture(w) = usage { *w } else { 160 };
-    let bytes = fetch(&work.client, cache, image, width).map_err(|e| log::debug!("image: {e}")).ok()?;
-    let decoded = match image::load_from_memory(&bytes) {
+    let (bytes, cached_as) = match art {
+        Art::Jellyfin(image) => {
+            let client = app.client();
+            let key = client.as_ref().and_then(|c| c.session()).map(|s| cache_key(&s.server_url, image, width));
+            // The cache first: it has the right size. A picture saved for a download needs no server.
+            let bytes = key.as_ref().and_then(|k| cache.get(k)).or_else(|| artwork.get(image)).or_else(|| fetch(client.as_ref()?, cache, image, width).map_err(|e| log::debug!("image: {e}")).ok());
+            (bytes?, key)
+        }
+        Art::Arr { service, url, remote } => {
+            let client = app.arr(*service)?;
+            let image = Image { cover_type: "poster".into(), url: url.clone(), remote_url: remote.clone() };
+            let source = client.image_source(&[image], "poster")?;
+            let key = format!("arr|{}", source.url);
+            let bytes = cache.get(&key).or_else(|| {
+                let bytes = client.fetch_image(&source).map_err(|e| log::debug!("poster: {e:?}")).ok()?;
+                cache.put(&key, &bytes);
+                Some(bytes)
+            });
+            (bytes?, Some(key))
+        }
+    };
+    let mut decoded = match image::load_from_memory(&bytes) {
         Ok(i) => i.into_rgb8(),
         Err(e) => {
             log::warn!("undecodable image: {e}");
-            if let Some(s) = work.client.session() {
-                cache.remove(&cache_key(&s.server_url, image, width));
+            if let Some(key) = cached_as {
+                cache.remove(&key);
             }
             return None;
         }
     };
+    // Not every source scales for us.
+    if decoded.width() > width * 3 / 2 {
+        let height = (decoded.height() as u64 * width as u64 / decoded.width() as u64).max(1) as u32;
+        decoded = image::imageops::resize(&decoded, width, height, FilterType::Triangle);
+    }
     Some(to_egui(&if *usage == Use::Ambient { ambient(&decoded) } else { decoded }))
 }
 

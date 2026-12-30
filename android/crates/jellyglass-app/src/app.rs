@@ -2,7 +2,9 @@
 
 use crate::{msg::Msg, runner::Runner, state::State, update::update};
 use jellyglass_arr::{ArrClient, Service};
-use jellyglass_core::{playback::Decoders, session::SecretStore, Client, DeviceInfo};
+use jellyglass_core::{
+    images::Artwork, playback::Decoders, session::SecretStore, Client, DeviceInfo,
+};
 use jellyglass_downloads::{DownloadEngine, Event};
 use jellyglass_store::Store;
 use std::{
@@ -32,6 +34,8 @@ pub struct Ports {
     pub database_reset: bool,
     /// Opened with `start_enabled = false`. `None` if it could not be opened.
     pub engine: Option<Arc<DownloadEngine>>,
+    /// Pictures of downloaded items. Not in the cache directory, which Android may empty.
+    pub artwork: Arc<Artwork>,
     pub device: DeviceInfo,
     pub decoders: Decoders,
 }

@@ -1175,7 +1175,10 @@ fn the_service_runs_exactly_while_there_is_work() {
     queued.blocked = Some(Blocked::EngineDisabled);
     assert_eq!(
         update(&mut s, jobs(vec![queued.clone()], true)),
-        [Effect::DownloadService(true)]
+        [
+            Effect::DownloadService(true),
+            Effect::SyncArtwork(vec![]) // this film has no pictures
+        ]
     );
     assert!(
         update(&mut s, jobs(vec![queued.clone()], true)).is_empty(),
@@ -1508,4 +1511,60 @@ fn repeated_notices_do_not_pile_up() {
     let id = s.notices[0].id;
     update(&mut s, Msg::DismissNotice(id));
     assert!(s.notices.is_empty());
+}
+
+#[test]
+fn a_series_opens_on_the_season_being_watched_and_remembers_another_choice() {
+    let mut s = ready();
+    let season = |id: &str, n| Item {
+        index_number: Some(n),
+        ..item(id, "Season")
+    };
+    let page = |next: Option<&str>| Detail {
+        item: item("show", "Series"),
+        seasons: vec![season("s0", 0), season("s1", 1), season("s2", 2)],
+        next_up: next.map(|n| Item {
+            season_id: Some(n.into()),
+            ..item("e", "Episode")
+        }),
+        ..Default::default()
+    };
+    let key = |id: &str| PageKey::Season {
+        series_id: "show".into(),
+        season_id: id.into(),
+    };
+    let fx = show(&mut s, "show", page(None));
+    fetch_gen(&fx, &key("s1")); // not Specials
+    assert_eq!(s.season_page(), Some(key("s1")));
+
+    let fx = update(
+        &mut s,
+        Msg::SelectSeason {
+            series_id: "show".into(),
+            season_id: "s0".into(),
+        },
+    );
+    fetch_gen(&fx, &key("s0"));
+    show(&mut s, "show", page(Some("s2")));
+    assert_eq!(s.season_page(), Some(key("s0")), "the choice stays");
+
+    s.seasons.clear();
+    show(&mut s, "show", page(Some("s2")));
+    assert_eq!(s.season_page(), Some(key("s2")));
+}
+
+#[test]
+fn the_notification_sums_up_unfinished_downloads() {
+    let mut d = Downloads::default();
+    assert_eq!(d.summary().active, 0);
+    let mut running = job("a", Status::Running);
+    (running.downloaded, running.total, running.bytes_per_second) = (100, Some(1000), 50);
+    let mut queued = job("b", Status::Queued);
+    (queued.downloaded, queued.total) = (0, Some(1000));
+    d.jobs = vec![queued, job("c", Status::Completed), running];
+    let s = d.summary();
+    assert_eq!((s.active, s.downloaded, s.total), (2, 100, 2000));
+    assert_eq!((s.bytes_per_second, s.eta_seconds), (50, Some(38)));
+    d.jobs[0].total = None;
+    assert_eq!((d.summary().total, d.summary().eta_seconds), (0, None));
 }

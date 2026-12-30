@@ -1,6 +1,6 @@
 //! Artwork URLs and the on-disk image cache.
 
-use crate::{models::ImageRef, server_url::{build, encode}, Client, Result};
+use crate::{models::ImageRef, server_url::{build, encode}, Client, Error, Result};
 use std::{
     fs,
     path::PathBuf,
@@ -105,9 +105,68 @@ pub fn fetch(client: &Client, cache: &DiskCache, image: &ImageRef, width: u32) -
     Ok(bytes)
 }
 
+/// Pictures of downloaded items: one size, kept until nothing needs them any more.
+pub struct Artwork {
+    dir: PathBuf,
+}
+
+impl Artwork {
+    const WIDTH: u32 = 800;
+
+    /// Touches nothing on disk yet.
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    fn name(image: &ImageRef) -> String {
+        format!("{:032x}", fnv128(format!("{}|{}|{}", image.item_id, image.kind, image.tag).as_bytes()))
+    }
+
+    pub fn get(&self, image: &ImageRef) -> Option<Vec<u8>> {
+        fs::read(self.dir.join(Self::name(image))).ok()
+    }
+
+    /// Download it unless it is there already.
+    pub fn fetch(&self, client: &Client, image: &ImageRef) -> Result<()> {
+        let path = self.dir.join(Self::name(image));
+        if path.exists() {
+            return Ok(());
+        }
+        let bytes = client.get_bytes(&url(client.base()?, image, Self::WIDTH))?;
+        let tmp = path.with_extension("tmp");
+        fs::create_dir_all(&self.dir).and_then(|_| fs::write(&tmp, bytes)).and_then(|_| fs::rename(&tmp, &path)).map_err(|e| Error::Storage(e.to_string()))
+    }
+
+    /// Delete everything else.
+    pub fn retain(&self, wanted: &[ImageRef]) {
+        let names: Vec<String> = wanted.iter().map(Self::name).collect();
+        let Ok(dir) = fs::read_dir(&self.dir) else { return };
+        for f in dir.flatten() {
+            if !names.iter().any(|n| f.file_name().to_str() == Some(n)) {
+                let _ = fs::remove_file(f.path());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artwork_is_kept_while_wanted() {
+        let dir = std::env::temp_dir().join(format!("jg-art-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let image = |id: &str| ImageRef { item_id: id.into(), kind: "Primary", tag: "t".into() };
+        let art = Artwork::new(dir.clone());
+        for id in ["a", "b"] {
+            fs::write(dir.join(Artwork::name(&image(id))), id).unwrap();
+        }
+        art.retain(&[image("b")]);
+        assert_eq!((art.get(&image("a")), art.get(&image("b"))), (None, Some(b"b".to_vec())));
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn urls_and_buckets() {

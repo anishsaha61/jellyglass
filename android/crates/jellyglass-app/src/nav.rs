@@ -17,6 +17,16 @@ pub enum Tab {
     Settings,
 }
 
+impl Tab {
+    pub const ALL: [Self; 5] = [
+        Self::Home,
+        Self::Search,
+        Self::Requests,
+        Self::Downloads,
+        Self::Settings,
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Route {
     Library {
@@ -123,6 +133,16 @@ impl Nav {
 
     pub(crate) fn routes(&self) -> impl Iterator<Item = &Route> {
         self.stacks.iter().flatten()
+    }
+
+    /// Every open screen above its tab's first one: tab, depth (from 1) and route.
+    pub fn open_screens(&self) -> impl Iterator<Item = (usize, usize, &Route)> {
+        self.stacks.iter().enumerate().flat_map(|(tab, stack)| {
+            stack
+                .iter()
+                .enumerate()
+                .map(move |(i, r)| (tab, i + 1, r))
+        })
     }
 }
 

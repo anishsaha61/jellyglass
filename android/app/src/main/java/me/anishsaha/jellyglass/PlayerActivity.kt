@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -27,32 +28,35 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
+import java.lang.ref.WeakReference
 
 /**
- * Plays what Rust prepared. The Intent carries only a number; the address and token come through JNI.
- * What to do when the phone cannot decode something is decided in Rust (`Native.convert`).
+ * Plays what Rust prepared. The Intent carries only the id of the playback; the address and token
+ * come through JNI. Whatever goes wrong is reported to Rust, which closes this player and may open
+ * another one with a converted stream.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity(), Player.Listener {
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
     private lateinit var view: PlayerView
     private lateinit var player: ExoPlayer
     private lateinit var audioButton: TextView
     private lateinit var request: JSONObject
-    private var id = 0
-    private var level = 0
+    var id = ""
+        private set
     private var tracksApplied = false
-    private var converting = false
     private var started = false
-    private var stopped = false
+
+    /** Rust has heard the last word about this playback. */
+    private var done = false
+    private var restoredPosition = -1L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -63,15 +67,9 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        id = intent.getIntExtra("id", 0)
-        val json = Native.playRequest(id)
-        if (json.isEmpty()) { // the process was restarted; the details page is where to continue
-            stopped = true
-            finish()
-            return
-        }
-        request = JSONObject(json)
-
+        id = intent.getStringExtra(ID).orEmpty()
+        restoredPosition = savedInstanceState?.getLong(POSITION, -1L) ?: -1L
+        Bridge.player = WeakReference(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -79,6 +77,28 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             hide(WindowInsetsCompat.Type.systemBars())
         }
 
+        val json = Native.playRequest(id)
+        if (json.isEmpty()) {
+            // The process was restarted. Rust prepares it again, then calls `ready` or `close`.
+            Native.playerRestored(id)
+        } else {
+            open(json)
+        }
+    }
+
+    fun ready() {
+        if (isDestroyed || isFinishing || ::player.isInitialized) return
+        val json = Native.playRequest(id)
+        if (json.isEmpty()) close() else open(json)
+    }
+
+    fun close() {
+        done = true
+        finish()
+    }
+
+    private fun open(json: String) {
+        request = JSONObject(json)
         val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(attributes, true)
@@ -88,7 +108,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             .build()
         player.addListener(this)
         buildViews()
-        load(request.getLong("startMs"))
+        load(if (restoredPosition >= 0) restoredPosition else request.getLong("startMs"))
     }
 
     private fun buildViews() {
@@ -162,8 +182,10 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             .setSubtitleConfigurations(subtitles)
             .build()
         val http = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(mapOf("Authorization" to request.getString("authorization")))
-        val source = DefaultMediaSourceFactory(this).setDataSourceFactory(http).createMediaSource(item)
+        request.getString("authorization").takeIf { it.isNotEmpty() }?.let { http.setDefaultRequestProperties(mapOf("Authorization" to it)) }
+        // Adds local files to what `http` can do.
+        val data = DefaultDataSource.Factory(this, http)
+        val source = DefaultMediaSourceFactory(this).setDataSourceFactory(data).createMediaSource(item)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -193,15 +215,14 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     override fun onTracksChanged(tracks: Tracks) {
-        if (tracks.isEmpty) return
+        if (tracks.isEmpty || done) return
         if (!tracksApplied) {
             tracksApplied = true
             val lacks = { type: Int -> tracks.containsType(type) && !tracks.isTypeSupported(type) }
-            if (lacks(C.TRACK_TYPE_VIDEO)) return convert(2)
-            if (lacks(C.TRACK_TYPE_AUDIO)) return convert(1)
+            if (lacks(C.TRACK_TYPE_VIDEO) || lacks(C.TRACK_TYPE_AUDIO)) return end(FAILED_DECODER)
             val wanted = request.number("audioIndex")
             val audio = choices(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.jellyfinIndex == wanted }
-            if (audio != null && !audio.group.isTrackSupported(audio.track)) return convert(1)
+            if (audio != null && !audio.group.isTrackSupported(audio.track)) return end(FAILED_DECODER)
             val text = choices(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.jellyfinIndex == request.number("subtitleIndex") }
             val change = player.trackSelectionParameters.buildUpon()
             if (audio != null && !request.getBoolean("transcoding")) {
@@ -223,63 +244,23 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             .setTitle(R.string.audio)
             .setSingleChoiceItems(tracks.map { it.getString("label") }.toTypedArray(), current) { dialog, i ->
                 dialog.dismiss()
-                if (i != current) convert(level.coerceAtLeast(1), tracks[i].getInt("index"))
+                if (i != current) end(SWITCH_TRACK, audio = tracks[i].getInt("index"))
             }
             .show()
-    }
-
-    // ---- when the phone cannot decode it
-
-    private fun convert(to: Int, audio: Int = request.number("audioIndex")) {
-        if (converting) return
-        converting = true
-        val position = player.currentPosition
-        val subtitle = selected(C.TRACK_TYPE_TEXT)
-        player.stop()
-        worker.execute {
-            val answer = Native.convert(id, to, position, audio, subtitle)
-            main.post {
-                if (isDestroyed || isFinishing) return@post
-                converting = false
-                when (answer) {
-                    "" -> fail(getString(R.string.cannot_play))
-                    "ask" -> AlertDialog.Builder(this)
-                        .setTitle(R.string.convert_title)
-                        .setMessage(R.string.convert_body)
-                        .setPositiveButton(R.string.convert_yes) { _, _ -> convert(2, audio) }
-                        .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
-                        .setOnCancelListener { finish() }
-                        .show()
-                    else -> {
-                        level = to
-                        started = false
-                        request = JSONObject(answer)
-                        load(position)
-                    }
-                }
-            }
-        }
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        when (error.errorCode) {
-            in 2000..2999 -> fail(getString(R.string.no_connection)) // input/output
-            in 3000..4999 -> when { // container, decoder
-                level == 0 -> convert(1)
-                else -> fail(getString(R.string.cannot_play))
-            }
-            else -> fail(getString(R.string.cannot_play))
-        }
+        Log.w("Jellyglass", "player: ${error.errorCodeName}")
+        end(
+            when (error.errorCode) {
+                in 2000..2999 -> if (local()) FAILED_OTHER else FAILED_NETWORK // input/output
+                in 3000..4999 -> FAILED_DECODER // container, decoder
+                else -> FAILED_OTHER
+            },
+        )
     }
 
-    private fun fail(message: String) {
-        AlertDialog.Builder(this)
-            .setMessage(message)
-            .setPositiveButton(R.string.try_again) { _, _ -> load(player.currentPosition) }
-            .setNegativeButton(R.string.close) { _, _ -> finish() }
-            .setOnCancelListener { finish() }
-            .show()
-    }
+    private fun local() = request.getString("url").startsWith("file:")
 
     // ---- reporting
 
@@ -288,7 +269,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (isPlaying) {
             if (!started) {
                 started = true
-                report(START)
+                report(STARTED)
             }
             main.postDelayed(tick, 10_000)
         }
@@ -303,36 +284,54 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (state == Player.STATE_ENDED) finish()
     }
 
-    private fun report(kind: Int) {
-        if (converting || stopped) return
-        Native.playerEvent(id, kind, player.currentPosition, !player.playWhenReady, selected(C.TRACK_TYPE_AUDIO), selected(C.TRACK_TYPE_TEXT))
+    private fun report(kind: Int, audio: Int = selected(C.TRACK_TYPE_AUDIO)) {
+        if (done) return
+        Native.playerEvent(id, kind, player.currentPosition, !player.playWhenReady, audio, selected(C.TRACK_TYPE_TEXT))
     }
 
-    private fun stop() {
-        if (stopped || !::player.isInitialized) return
-        if (started) report(STOP)
-        stopped = true
+    /** The last report. After anything but STOPPED, Rust closes this player. */
+    private fun end(kind: Int, audio: Int = request.number("audioIndex")) {
+        if (done) return
+        report(kind, if (kind == STOPPED) selected(C.TRACK_TYPE_AUDIO) else audio)
+        done = true
         main.removeCallbacks(tick)
+        player.stop()
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        if (::player.isInitialized) state.putLong(POSITION, player.currentPosition)
     }
 
     override fun onStop() {
         super.onStop()
-        if (::player.isInitialized) player.pause()
-        if (isFinishing) stop()
+        if (!::player.isInitialized) return
+        if (isFinishing) end(STOPPED) else player.pause()
     }
 
     override fun onDestroy() {
-        stop()
-        worker.shutdown()
-        if (::player.isInitialized) player.release()
+        main.removeCallbacks(tick)
+        if (::player.isInitialized) {
+            // Otherwise Android only took the window away and will ask for it again.
+            if (isFinishing) end(STOPPED)
+            player.release()
+        }
         super.onDestroy()
     }
 
-    private companion object {
-        const val START = 0
-        const val PROGRESS = 1
-        const val STOP = 2
-        const val EXTERNAL = "external:"
+    companion object {
+        const val ID = "id"
+        private const val POSITION = "position"
+
+        // For Native.playerEvent
+        private const val STARTED = 0
+        private const val PROGRESS = 1
+        private const val STOPPED = 2
+        private const val SWITCH_TRACK = 3
+        private const val FAILED_DECODER = 4
+        private const val FAILED_NETWORK = 5
+        private const val FAILED_OTHER = 6
+        private const val EXTERNAL = "external:"
     }
 }
 

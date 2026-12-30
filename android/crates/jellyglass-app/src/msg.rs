@@ -7,7 +7,7 @@ use crate::{
 };
 use jellyglass_arr as arr;
 use jellyglass_core::{
-    models::Item,
+    models::{ImageRef, Item},
     playback::{Conversion, PlayerState, Report},
 };
 use jellyglass_downloads::{Event, RecoveryIssue, Snapshot};
@@ -71,6 +71,8 @@ pub enum PlayerEvent {
 #[derive(Debug, Default)]
 pub struct LocalData {
     pub account: Option<Account>,
+    /// Known from an earlier sign-in that cannot be used right now. Prefills the sign-in form.
+    pub expired: Option<Account>,
     pub settings: Settings,
     pub nav: Nav,
     pub outbox: Vec<Progress>,
@@ -216,6 +218,11 @@ pub enum Msg {
     SetSort {
         library: String,
         sort: Sort,
+    },
+    /// Show another season on a series page.
+    SelectSeason {
+        series_id: String,
+        season_id: String,
     },
     SearchInput(String),
     Play {
@@ -455,6 +462,8 @@ pub enum Effect {
         item_id: String,
     },
     Download(DownloadCmd),
+    /// Keep exactly these pictures on the phone, for downloads without a server.
+    SyncArtwork(Vec<ImageRef>),
     SetDownloadLimits {
         connections: usize,
         parallel: usize,

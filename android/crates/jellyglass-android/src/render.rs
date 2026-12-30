@@ -4,7 +4,7 @@ use crate::{insets, sys, Runtime};
 use egui::{pos2, vec2, Event, RawInput, Rect, ViewportId};
 use jellyglass_ui::{
     gpu::{limits, Gpu},
-    App, Config, Keyboard,
+    Config, Keyboard, Ui,
 };
 use std::time::{Duration, Instant};
 
@@ -18,9 +18,8 @@ struct Screen {
 
 pub fn run(config: Config) {
     let r = Runtime::get().expect("started by the runtime");
-    r.player.set_decoders(config.decoders.clone());
-    let mut app = App::new(config);
-    let _ = r.tasks.set(app.tasks());
+    let mut trace = config.trace.then(Trace::default);
+    let mut ui = Ui::new(config);
 
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
@@ -113,7 +112,7 @@ pub fn run(config: Config) {
         }
         gone = lifted;
         for _ in 0..backs {
-            app.back();
+            ui.back();
         }
 
         // ---- draw
@@ -127,7 +126,10 @@ pub fn run(config: Config) {
             ..Default::default()
         };
         input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(density);
-        let frame = app.frame(input, covered);
+        let mut frame = ui.frame(input, covered);
+        if let Some(t) = &mut trace {
+            frame.repaint_after = frame.repaint_after.min(t.note(ui.marks(), density));
+        }
         gpu.render(&texture.texture.create_view(&Default::default()), size, frame.pixels_per_point, frame.jobs, frame.textures);
         gpu.queue.present(texture);
 
@@ -138,6 +140,37 @@ pub fn run(config: Config) {
             r.bridge.keyboard(frame.keyboard, frame.keyboard != keyboard || frame.restart_input);
             keyboard = frame.keyboard;
         }
+    }
+}
+
+/// Logs the names and places (pixels) of buttons when they have changed, for `ci/emulator.sh`.
+#[derive(Default)]
+struct Trace {
+    logged: Vec<(String, Rect)>,
+    at: Option<Instant>,
+    serial: u32,
+}
+
+impl Trace {
+    const PAUSE: Duration = Duration::from_millis(250);
+
+    /// Returns when to look again.
+    fn note(&mut self, marks: &[(String, Rect)], density: f32) -> Duration {
+        if marks == self.logged {
+            return Duration::MAX;
+        }
+        if self.at.is_some_and(|t| t.elapsed() < Self::PAUSE) {
+            return Self::PAUSE;
+        }
+        self.logged = marks.to_vec();
+        self.at = Some(Instant::now());
+        self.serial += 1;
+        for (name, r) in marks {
+            let c = r.center() * density;
+            log::info!("UI {} {:.0} {:.0} {name}", self.serial, c.x, c.y);
+        }
+        log::info!("UI {} end", self.serial);
+        Duration::MAX
     }
 }
 

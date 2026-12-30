@@ -2,37 +2,69 @@
 //! `cargo run -p jellyglass-ui --example shot -- http://127.0.0.1:8196 OUTDIR` (user demo / demo)
 
 use egui::{pos2, vec2, Event, Key, PointerButton, Pos2, RawInput, Rect};
-use jellyglass_core::{
-    playback::{Decoders, PlayRequest, Playback},
-    session::FileStore,
-    Client, DeviceInfo,
+use jellyglass_app::{
+    core::{http::tls_client_config, images::Artwork, playback::Decoders, playback::PlayerState, session::FileStore, DeviceInfo},
+    downloads::{http::ReqwestTransport, DownloadEngine},
+    store::Store,
+    App, Msg, Platform, PlayerEvent, Ports, State,
 };
-use jellyglass_ui::{gpu, App, Config, Frame, Host, Insets};
+use jellyglass_ui::{gpu, Config, Frame, Host, Insets, Ui};
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 
 const PPP: f32 = 2.0;
-const SIZE: [u32; 2] = [780, 1688];
+const SIZE: [u32; 2] = [824, 1830]; // 412 x 915 points, like a Pixel
 
+/// Stands in for Android: notes what was asked, and says yes to everything.
 #[derive(Default)]
 struct Fake {
-    plays: AtomicUsize,
-    left: AtomicUsize,
+    app: OnceLock<Weak<App>>,
+    log: Mutex<Vec<String>>,
+}
+
+impl Fake {
+    fn note(&self, what: impl Into<String>) {
+        let what = what.into();
+        println!("  {what}");
+        self.log.lock().unwrap().push(what);
+    }
+
+    fn send(&self, m: Msg) {
+        if let Some(app) = self.app.get().and_then(Weak::upgrade) {
+            app.send(m);
+        }
+    }
+}
+
+impl Platform for Fake {
+    fn launch_player(&self, id: &str) -> Result<(), String> {
+        self.note("player opened");
+        for (event, position_ms) in [(PlayerEvent::Started, 0), (PlayerEvent::Progress, 1_200_000), (PlayerEvent::Stopped, 1_200_000)] {
+            self.send(Msg::Player { session_id: id.into(), event, state: PlayerState { position_ms, ..Default::default() }, at: jellyglass_ui::now() });
+        }
+        Ok(())
+    }
+    fn player_ready(&self, _: &str) {}
+    fn close_player(&self, _: &str) {}
+    fn start_download_service(&self) -> Result<(), String> {
+        self.note("download service on");
+        self.send(Msg::DownloadServiceStarted);
+        Ok(())
+    }
+    fn stop_download_service(&self) {
+        self.note("download service off");
+    }
+    fn move_to_back(&self) {
+        self.note("left");
+    }
 }
 
 impl Host for Fake {
-    fn start_player(&self, _: Client, p: Playback, r: PlayRequest) {
-        println!("  player: {} | {} | start {} ms, {} audio", p.item.name, r.url, r.start_ms, r.audio.len());
-        self.plays.fetch_add(1, Ordering::SeqCst);
-    }
     fn leave(&self) {
-        self.left.fetch_add(1, Ordering::SeqCst);
+        self.note("left");
     }
     fn clipboard(&self) -> Option<String> {
         None
@@ -40,7 +72,7 @@ impl Host for Fake {
 }
 
 struct Phone {
-    app: App,
+    ui: Ui,
     gpu: gpu::Gpu,
     size: [u32; 2],
     start: Instant,
@@ -56,7 +88,7 @@ impl Phone {
         let mut input = RawInput { screen_rect: Some(rect), time: Some(self.start.elapsed().as_secs_f64()), focused: true, max_texture_side: Some(4096), events, ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(PPP);
         let t = Instant::now();
-        let mut f = self.app.frame(input, self.insets);
+        let mut f = self.ui.frame(input, self.insets);
         self.slowest = self.slowest.max(t.elapsed());
         self.frames += 1;
         let pixels = gpu::headless::capture(&mut self.gpu, self.size, PPP, std::mem::take(&mut f.jobs), std::mem::take(&mut f.textures));
@@ -98,6 +130,46 @@ impl Phone {
         self.frame(vec![Event::PointerGone]);
     }
 
+    /// Tap the button with this name, wherever it is.
+    fn press(&mut self, name: &str) {
+        let end = Instant::now() + Duration::from_secs(8);
+        loop {
+            self.settle(0.3);
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32) / PPP);
+            if let Some((_, r)) = self.ui.marks().iter().find(|(n, r)| n == name && screen.contains(r.center())) {
+                let c = r.center();
+                self.tap(c.x, c.y);
+                return;
+            }
+            assert!(Instant::now() < end, "no button {name:?} among {:?}", self.ui.marks().iter().map(|m| &m.0).collect::<Vec<_>>());
+        }
+    }
+
+    #[allow(dead_code)]
+    fn has(&self, name: &str) -> bool {
+        self.ui.marks().iter().any(|m| m.0 == name)
+    }
+
+    fn until(&mut self, what: &str, f: impl Fn(&State) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !self.ui.app().read(&f) {
+            assert!(Instant::now() < end, "timed out: {what}");
+            self.settle(0.1);
+        }
+    }
+
+    #[allow(dead_code)]
+    fn send(&mut self, m: Msg) {
+        self.ui.app().send(m);
+        self.settle(0.3);
+    }
+
+    fn scroll(&mut self, by: f32) {
+        let (w, h) = (self.size[0] as f32 / PPP, self.size[1] as f32 / PPP);
+        self.swipe(pos2(w * 0.5, h * 0.5 + by / 2.0), pos2(w * 0.5, h * 0.5 - by / 2.0));
+        self.settle(0.8);
+    }
+
     fn type_text(&mut self, s: &str) {
         self.frame(vec![Event::Ime(egui::ImeEvent::Commit(s.into()))]);
     }
@@ -112,31 +184,51 @@ fn main() {
     let (server, out) = (args.next().expect("server"), PathBuf::from(args.next().expect("outdir")));
     std::fs::create_dir_all(&out).unwrap();
     let state = std::env::temp_dir().join(format!("jg-shot-{}", std::process::id()));
-    let host = Arc::new(Fake::default());
-    let app = App::new(Config {
-        device: DeviceInfo { name: "Screenshot".into(), id: "shot".into(), version: "0.1.0".into() },
+    std::fs::create_dir_all(&state).unwrap();
+    let fake = Arc::new(Fake::default());
+    let artwork = Arc::new(Artwork::new(state.join("artwork")));
+    let transport = ReqwestTransport::with_rustls_config(tls_client_config().unwrap()).unwrap();
+    let engine = DownloadEngine::open(jellyglass_app::downloads::Config { start_enabled: false, ..jellyglass_app::downloads::Config::new(state.join("downloads")) }, Arc::new(transport)).unwrap();
+    let app = Arc::new(App::new(
+        Ports {
+            platform: fake.clone(),
+            secrets: Arc::new(FileStore(state.join("secrets"))),
+            store: Store::open(&state.join("jellyglass.db")).unwrap().0,
+            database_reset: false,
+            engine: Some(Arc::new(engine)),
+            artwork: artwork.clone(),
+            device: DeviceInfo { name: "Screenshot".into(), id: "shot".into(), version: "0.1.0".into() },
+            decoders: Decoders::default(),
+        },
+        Arc::new(|| {}),
+    ));
+    let _ = fake.app.set(Arc::downgrade(&app));
+    app.send(Msg::Shown);
+    let ui = Ui::new(Config {
+        app: app.clone(),
+        artwork,
         cache_dir: state.clone(),
         fonts: vec!["/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf".into()],
-        decoders: Decoders::default(),
-        secrets: Arc::new(FileStore(state.join("secrets"))),
-        host: host.clone(),
+        version: "0.1.0".into(),
+        host: fake.clone(),
         wake: Arc::new(|| {}),
+        trace: true,
     });
     let gpu = gpu::headless::gpu().expect("gpu");
     println!("{:?}", gpu.device.adapter_info());
-    let mut p = Phone { app, gpu, size: SIZE, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO };
-    let (w, h) = (SIZE[0] as f32 / PPP, SIZE[1] as f32 / PPP);
+    let mut p = Phone { ui, gpu, size: SIZE, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO };
 
+    p.until("ready", |s| s.ready);
     p.shot("01-connect");
-    p.tap(w * 0.4, h * 0.27 + 72.0 + 40.0 + 44.0 + 30.0);
+    p.press("https://192.168.0.111:18096");
     p.type_text(&server);
     println!("  keyboard: {:?}", p.frame(vec![]).0.keyboard);
     p.enter();
-    p.settle(1.0);
+    p.until("server", |s| s.login.server.is_some());
     p.shot("02-sign-in");
     p.insets.keyboard = 300.0;
     p.settle(0.4);
-    p.tap(w * 0.4, 36.0 + 20.0 + 72.0 + 38.0 + 28.0 + 44.0 + 27.0);
+    p.press("User name");
     p.type_text("demo");
     p.enter();
     p.settle(0.1);
@@ -144,43 +236,61 @@ fn main() {
     p.shot("03-password");
     p.enter();
     p.insets.keyboard = 0.0;
-    p.settle(1.5);
-    assert!(p.app.is_signed_in(), "sign-in failed, the other screens would be wrong");
+    p.until("home", |s| s.home().is_some());
+    p.settle(1.0);
     p.shot("04-home");
-    p.swipe(pos2(w * 0.5, h * 0.7), pos2(w * 0.5, h * 0.35));
+    p.scroll(300.0);
     p.shot("05-home-scrolled");
-    p.tap(w * 0.5, h - 57.0); // Library tab
-    p.shot("06-libraries");
-    p.tap(w * 0.5, 180.0);
-    p.shot("07-library");
-    p.tap(w - 38.0, 68.0);
-    p.shot("08-sort");
-    p.app.back();
-    p.settle(0.2);
-    p.tap(w * 0.2, 250.0);
-    p.shot("09-movie");
-    p.app.back();
-    p.app.back();
-    p.settle(0.2);
-    p.tap(w * 0.5, 180.0 + 230.0);
-    p.settle(0.8);
-    p.tap(w * 0.2, 250.0);
-    p.shot("10-series");
-    p.swipe(pos2(w * 0.5, h * 0.8), pos2(w * 0.5, h * 0.3));
-    p.shot("11-episodes");
-    p.tap(w * 0.82, h - 57.0); // Search tab
-    p.settle(0.4);
-    p.tap(w * 0.5, 73.0);
-    p.type_text("glass");
-    p.shot("12-search");
-    for _ in 0..6 {
-        p.app.back();
-    }
-    p.settle(0.3);
-    p.app.act(jellyglass_ui::Action::OpenSettings);
-    p.shot("13-settings");
-    p.app.act(jellyglass_ui::Action::AskSignOut);
-    p.shot("14-sign-out");
-    println!("frames {}, slowest ui frame {:?}, plays {}, left {}", p.frames, p.slowest, host.plays.load(Ordering::SeqCst), host.left.load(Ordering::SeqCst));
+    p.scroll(-900.0);
+    browse(&mut p);
+    println!("frames {}, slowest ui frame {:?}", p.frames, p.slowest);
     let _ = std::fs::remove_dir_all(state);
+}
+
+fn browse(p: &mut Phone) {
+    let library = |p: &Phone, kind: &str| p.ui.app().read(|s| s.home().unwrap().libraries.iter().find(|l| l.collection_type.as_deref() == Some(kind)).map(|l| l.name.clone())).expect("library");
+    let first = |p: &Phone| {
+        let key = p.ui.app().read(|s| s.current_page()).unwrap();
+        p.ui.app().read(|s| match s.page(&key).unwrap().value.as_ref() {
+            Some(jellyglass_app::PageData::Library(l)) => l.items[0].name.clone(),
+            other => panic!("{other:?}"),
+        })
+    };
+    let films = library(p, "movies");
+    p.press(&format!("library {films}"));
+    p.settle(1.0);
+    p.shot("06-library");
+    p.press("sort");
+    p.shot("07-sort");
+    p.ui.back();
+    p.settle(0.2);
+    let film = first(p);
+    p.press(&film);
+    p.shot("08-movie");
+    p.press("Watched");
+    p.shot("09-watched");
+    p.ui.back();
+    p.ui.back();
+    p.settle(0.3);
+    let shows = library(p, "tvshows");
+    p.press(&format!("library {shows}"));
+    p.settle(1.0);
+    let show = first(p);
+    p.press(&show);
+    p.settle(1.0);
+    p.shot("10-series");
+    p.scroll(380.0);
+    p.shot("11-episodes");
+    p.press("Search");
+    p.press("Search");
+    p.type_text("glass");
+    p.until("results", |s| s.search.results.value.is_some());
+    p.shot("12-search");
+    p.press("Settings");
+    p.shot("13-settings");
+    p.press("Sign out");
+    p.shot("14-sign-out");
+    p.ui.back();
+    p.press("Home");
+    p.settle(0.3);
 }

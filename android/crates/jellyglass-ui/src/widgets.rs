@@ -1,14 +1,17 @@
 //! Building blocks shared by the screens.
 
 use crate::{
-    images::{cover_uv, fade},
+    images::{cover_uv, fade, Art},
     scroll::Axis,
     theme::*,
-    Action, Cx,
+    Act, Cx, Keyboard,
 };
-use egui::{epaint::RectShape, pos2, vec2, Color32, CornerRadius, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
+use egui::{epaint::RectShape, pos2, vec2, Color32, CornerRadius, Id, Key, Mesh, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui};
 use egui_phosphor::regular as ph;
-use jellyglass_core::models::{ImageRef, Item, Kind};
+use jellyglass_app::{
+    core::models::{Item, Kind},
+    Msg, PlayFrom,
+};
 
 pub const POSTER_GAP: f32 = 12.0;
 
@@ -21,9 +24,9 @@ pub fn tap(ui: &Ui, cx: &Cx, rect: Rect, id: Id) -> (bool, f32) {
 }
 
 /// A picture cropped to `rect` with rounded corners, or a quiet placeholder until it arrives.
-pub fn picture(ui: &Ui, cx: &mut Cx, rect: Rect, image: Option<&ImageRef>, radius: f32) {
+pub fn picture(ui: &Ui, cx: &mut Cx, rect: Rect, image: Option<impl Into<Art>>, radius: f32) {
     let p = ui.painter();
-    let pic = image.and_then(|i| cx.images.get(i, rect.width() * cx.ppp));
+    let pic = image.and_then(|i| cx.images.get(&i.into(), rect.width() * cx.ppp));
     if pic.as_ref().is_none_or(|p| p.alpha < 1.0) {
         p.rect_filled(rect, radius, FILL);
     }
@@ -33,7 +36,7 @@ pub fn picture(ui: &Ui, cx: &mut Cx, rect: Rect, image: Option<&ImageRef>, radiu
 }
 
 /// The artwork at the top of a detail page: melts into the wallpaper instead of ending.
-pub fn hero(ui: &Ui, cx: &mut Cx, rect: Rect, image: &ImageRef) {
+pub fn hero(ui: &Ui, cx: &mut Cx, rect: Rect, image: &Art) {
     let Some(pic) = cx.images.get(image, rect.width().max(rect.height() * 0.9) * cx.ppp) else { return };
     let uv = cover_uv(pic.size, rect.size());
     let mut mesh = Mesh::with_texture(pic.texture);
@@ -57,7 +60,7 @@ pub fn hero(ui: &Ui, cx: &mut Cx, rect: Rect, image: &ImageRef) {
 
 /// What remains of the artwork once a detail page has scrolled: a dim band behind the header
 /// controls, over the content, so that nothing readable ends up under them.
-pub fn collapsed_hero(ui: &Ui, cx: &mut Cx, full: Rect, height: f32, image: Option<&ImageRef>, alpha: f32) {
+pub fn collapsed_hero(ui: &Ui, cx: &mut Cx, full: Rect, height: f32, image: Option<&Art>, alpha: f32) {
     const FADE: f32 = 26.0;
     let pic = image.and_then(|i| cx.images.get(i, full.width().max(full.height() * 0.9) * cx.ppp));
     let ink = |k: f32, a: f32| {
@@ -128,7 +131,8 @@ pub fn poster(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
     }
     let (tapped, k) = tap(ui, cx, full, id);
     let art = scaled(Rect::from_min_size(at, vec2(width, width * 1.5)), k);
-    picture(ui, cx, art, item.poster().as_ref(), 13.0);
+    picture(ui, cx, art, item.poster(), 13.0);
+    cx.mark(&item.name, art);
     if item.poster().is_none() {
         centred(ui.painter(), art.center(), &item.name, LABEL, TEXT_2, width - 14.0);
     }
@@ -144,7 +148,7 @@ pub fn poster(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
     };
     text(ui.painter(), pos2(at.x + 1.0, y + 17.0), &sub, CAPTION, TEXT_3, width - 2.0, 1);
     if tapped {
-        cx.act(Action::Open(item.clone()));
+        cx.open(item);
     }
 }
 
@@ -157,7 +161,8 @@ pub fn wide(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
     }
     let (tapped, k) = tap(ui, cx, full, id);
     let art = scaled(Rect::from_min_size(at, vec2(width, h)), k);
-    picture(ui, cx, art, item.wide().as_ref(), 16.0);
+    picture(ui, cx, art, item.wide(), 16.0);
+    cx.mark(&item.name, art);
     let play = art.right_bottom() + vec2(-27.0, -31.0);
     let (play_tapped, pk) = tap(ui, cx, Rect::from_center_size(play, vec2(50.0, 50.0)), id.with("play"));
     ui.painter().circle_filled(play, 17.0 * pk, Color32::from_black_alpha(125));
@@ -174,9 +179,9 @@ pub fn wide(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
     text(ui.painter(), at + vec2(2.0, h + 7.0), title, BODY_SEMI, TEXT, width - 4.0, 1);
     text(ui.painter(), at + vec2(2.0, h + 26.0), &sub, CAPTION, TEXT_2, width - 4.0, 1);
     if play_tapped {
-        cx.act(Action::Play(item.id.clone(), Default::default()));
+        cx.play(&item.id, PlayFrom::Resume);
     } else if tapped {
-        cx.act(Action::Open(item.clone()));
+        cx.open(item);
     }
 }
 
@@ -227,8 +232,9 @@ pub fn button_width(ui: &Ui, label: &str, has_icon: bool) -> f32 {
     layout(ui.painter(), label, BODY_SEMI, TEXT, 400.0, 1).size().x + if has_icon { 60.0 } else { 40.0 }
 }
 
-pub fn button(ui: &Ui, cx: &Cx, rect: Rect, label: &str, glyph: Option<(&str, bool)>, look: Look, id: Id) -> bool {
+pub fn button(ui: &Ui, cx: &mut Cx, rect: Rect, label: &str, glyph: Option<(&str, bool)>, look: Look, id: Id) -> bool {
     let (tapped, k) = tap(ui, cx, rect, id);
+    cx.mark(label, rect);
     let r = scaled(rect, k);
     let p = ui.painter();
     let (fill, ink) = match look {
@@ -259,7 +265,7 @@ pub fn failure(ui: &Ui, cx: &mut Cx, y: f32, message: &str) -> f32 {
     let r = text(ui.painter(), pos2(x, y), message, BODY, TEXT_2, w, 6);
     let b = Rect::from_min_size(pos2(x, r.bottom() + 14.0), vec2(120.0, 44.0));
     if button(ui, cx, b, "Try again", None, Look::Secondary, ui.scope_id().with("retry")) {
-        cx.act(Action::Refresh);
+        cx.send(Msg::Refresh);
     }
     b.bottom() + 24.0
 }
@@ -286,4 +292,134 @@ pub fn spinner(ui: &Ui, centre: Pos2, time: f64) {
         p.circle_filled(centre + egui::Vec2::angled(a) * 9.0, 1.9, Color32::from_white_alpha((230.0 * (1.0 - age * 0.85)) as u8));
     }
     ui.ctx().request_repaint();
+}
+
+pub const SWITCH_ROW: f32 = 48.0;
+
+/// A label with an on/off switch at the right. Returns whether it was tapped.
+pub fn switch(ui: &Ui, cx: &mut Cx, rect: Rect, label: &str, on: bool, id: Id) -> bool {
+    let (tapped, _) = tap(ui, cx, rect, id);
+    cx.mark(label, rect);
+    let t = ui.ctx().animate_bool_with_time(id.with("on"), on, 0.16);
+    let track = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), vec2(50.0, 30.0));
+    let p = ui.painter();
+    p.rect_filled(track, 15.0, Color32::from_white_alpha(38));
+    p.rect_filled(track, 15.0, ACCENT.gamma_multiply(t));
+    p.circle_filled(pos2(egui::lerp(track.left() + 15.0..=track.right() - 15.0, t), track.center().y), 12.0, TEXT);
+    let g = layout(p, label, BODY, TEXT, rect.width() - 64.0, 2);
+    p.galley(pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, TEXT);
+    tapped
+}
+
+/// Capsules to choose one of, wrapped over several lines. Returns the y below and what was tapped.
+pub fn choices<S: AsRef<str>>(ui: &Ui, cx: &mut Cx, y: f32, labels: &[S], selected: Option<usize>, id: Id) -> (f32, Option<usize>) {
+    let s = ui.max_rect();
+    let (mut x, mut y, mut chosen) = (s.left() + MARGIN, y, None);
+    for (i, label) in labels.iter().enumerate() {
+        let on = selected == Some(i);
+        let ink = if on { ON_ACCENT } else { TEXT };
+        let g = layout(ui.painter(), label.as_ref(), LABEL, ink, s.width() - 2.0 * MARGIN - 28.0, 1);
+        let w = g.size().x + 28.0;
+        if x + w > s.right() - MARGIN && x > s.left() + MARGIN {
+            (x, y) = (s.left() + MARGIN, y + 46.0);
+        }
+        let r = Rect::from_min_size(pos2(x, y), vec2(w, 38.0));
+        if capsule(ui, cx, r, label.as_ref(), g, on, id.with(i)) {
+            chosen = Some(i);
+        }
+        x = r.right() + 8.0;
+    }
+    (y + 38.0, chosen)
+}
+
+/// One selectable capsule. Returns whether it was tapped while not selected.
+pub fn capsule(ui: &Ui, cx: &mut Cx, r: Rect, name: &str, label: std::sync::Arc<egui::Galley>, on: bool, id: Id) -> bool {
+    let (tapped, k) = tap(ui, cx, r, id);
+    cx.mark(name, r);
+    let shape = scaled(r, k);
+    let round = r.height() / 2.0;
+    ui.painter().rect_filled(shape, round, Color32::from_white_alpha(if on { 225 } else { 30 }));
+    if !on {
+        ui.painter().rect_stroke(shape, round, Stroke::new(0.7, Color32::from_white_alpha(46)), StrokeKind::Inside);
+    }
+    ui.painter().galley(r.center() - label.size() / 2.0, label, if on { ON_ACCENT } else { TEXT });
+    tapped && !on
+}
+
+/// Round icon button in the page, 44 points to touch. `name` says what it does.
+pub fn icon_button(ui: &Ui, cx: &mut Cx, centre: Pos2, name: &str, glyph: &str, ink: Color32, id: Id) -> bool {
+    let r = Rect::from_center_size(centre, vec2(44.0, 44.0));
+    let (tapped, k) = tap(ui, cx, r, id);
+    cx.mark(name, r);
+    ui.painter().circle_filled(centre, 18.0 * k, Color32::from_white_alpha(30));
+    icon(ui.painter(), centre, glyph, 17.0, ink, false);
+    tapped
+}
+
+/// Progress drawn as a ring.
+pub fn ring(ui: &Ui, centre: Pos2, radius: f32, progress: f32) {
+    let p = ui.painter();
+    p.circle_stroke(centre, radius, Stroke::new(2.6, Color32::from_white_alpha(55)));
+    const STEPS: usize = 48;
+    let n = (progress.clamp(0.0, 1.0) * STEPS as f32).ceil() as usize;
+    if n > 0 {
+        let point = |i: usize| centre + egui::Vec2::angled((progress.clamp(0.0, 1.0) * i as f32 / n as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2) * radius;
+        p.add(Shape::line((0..=n).map(point).collect(), Stroke::new(2.6, ACCENT)));
+    }
+}
+
+/// A text field in the page. Returns whether the keyboard's Enter was pressed.
+#[allow(clippy::too_many_arguments)]
+pub fn field(ui: &mut Ui, cx: &mut Cx, rect: Rect, id: &str, value: &mut String, hint: &str, keyboard: Keyboard, paste: bool) -> bool {
+    cx.mark(hint, rect);
+    let id = Id::unique(id);
+    if let Some((_, text)) = cx.pasted.take_if(|p| p.0 == id) {
+        *value = text;
+    }
+    let focused = ui.memory(|m| m.has_focus(id));
+    if focused {
+        cx.keyboard = keyboard;
+        let now = Some((id, cx.insets.keyboard as i32));
+        if cx.insets.keyboard > 0.0 && cx.revealed != now {
+            cx.revealed = now;
+            // Leave room for the button that usually follows.
+            let hidden = rect.bottom() + 74.0 - (ui.max_rect().bottom() - cx.insets.keyboard);
+            if hidden > 0.0 {
+                cx.scroll.nudge(cx.page, hidden);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    ui.painter().rect_filled(rect, 17.0, Color32::from_white_alpha(24));
+    ui.painter().rect_stroke(rect, 17.0, Stroke::new(1.0, if focused { ACCENT } else { Color32::from_white_alpha(46) }), StrokeKind::Inside);
+    let offer = paste && value.is_empty();
+    let inner = Rect::from_min_max(rect.min + vec2(16.0, 0.0), rect.max - vec2(12.0 + if offer { 78.0 } else { 0.0 }, 0.0));
+    let edit = TextEdit::singleline(value)
+        .id(id)
+        .password(keyboard == Keyboard::Password)
+        .font(font(T(16.0, 22.0, Weight::Regular)))
+        .frame(egui::Frame::NONE)
+        .hint_text(hint)
+        .align(egui::Align2::LEFT_CENTER);
+    let r = ui.put(inner, edit);
+    if offer {
+        let p = Rect::from_min_size(pos2(rect.right() - 78.0, rect.center().y - 22.0), vec2(73.0, 44.0));
+        if tap(ui, cx, p, id.with("paste")).0 {
+            cx.acts.push(Act::Paste(id));
+        }
+        centred(ui.painter(), p.center(), "Paste", LABEL, ACCENT, 70.0);
+    }
+    // Consumed, or the next field would take the same key press as its own Enter.
+    r.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
+/// A rounded card behind `rows` lines of `height`, with thin lines between them.
+pub fn card(ui: &Ui, y: f32, rows: usize, height: f32) -> Rect {
+    let s = ui.max_rect();
+    let r = Rect::from_min_size(pos2(s.left() + MARGIN, y), vec2(s.width() - 2.0 * MARGIN, rows as f32 * height));
+    ui.painter().rect_filled(r, 20.0, FILL);
+    for i in 1..rows {
+        ui.painter().hline(egui::Rangef::new(r.left() + 16.0, r.right()), y + i as f32 * height, Stroke::new(0.7, Color32::from_white_alpha(26)));
+    }
+    r
 }

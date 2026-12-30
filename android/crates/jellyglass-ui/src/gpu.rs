@@ -9,7 +9,7 @@
 use bytemuck::{Pod, Zeroable};
 use egui::{epaint::Primitive, ClippedPrimitive, Color32, Rect, TexturesDelta};
 use egui_wgpu::{CallbackResources, CallbackTrait, Renderer, RendererOptions, ScreenDescriptor};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// Look of one glass panel. Lengths in points.
 #[derive(Clone, Copy, Debug)]
@@ -34,7 +34,17 @@ impl Glass {
     pub const SHEET: Self = Self { radius: 30.0, bezel: 20.0, bend: 34.0, frost: 1.0, dim: 0.55, tint: Color32::from_rgba_premultiplied(10, 10, 14, 120), rim: 0.9, shadow: 0.6, opacity: 1.0 };
 }
 
-pub fn glass(painter: &egui::Painter, rect: Rect, style: Glass) {
+static REDUCED: AtomicBool = AtomicBool::new(false);
+
+/// Tinted panels instead of lenses, for people who find the refraction distracting.
+pub fn set_reduced(on: bool) {
+    REDUCED.store(on, Relaxed);
+}
+
+pub fn glass(painter: &egui::Painter, rect: Rect, mut style: Glass) {
+    if REDUCED.load(Relaxed) {
+        style = Glass { bend: 0.0, frost: 1.0, dim: 0.32, tint: Color32::from_rgba_premultiplied(26, 27, 34, 215), ..style };
+    }
     painter.add(egui_wgpu::Callback::new_paint_callback(rect, Panel { rect, style, slot: AtomicU32::new(u32::MAX) }));
 }
 

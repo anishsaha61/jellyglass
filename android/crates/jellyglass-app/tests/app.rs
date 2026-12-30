@@ -4,7 +4,10 @@
 
 use jellyglass_app::{
     core::{
-        http::tls_client_config, playback::Decoders, playback::PlayerState, session::FileStore,
+        http::tls_client_config,
+        images::Artwork,
+        playback::{Decoders, PlayerState},
+        session::{FileStore, SecretStore, JELLYFIN},
         DeviceInfo,
     },
     downloads::{http::ReqwestTransport, Config, DownloadEngine, Status},
@@ -42,7 +45,7 @@ fn media() -> Vec<u8> {
 
 fn film(s: &Server) -> Value {
     json!({
-        "Id": "m", "Name": "Film é", "Type": "Movie", "RunTimeTicks": 60_000_000_000i64, "UserData": s.user_data,
+        "Id": "m", "Name": "Film é", "Type": "Movie", "RunTimeTicks": 60_000_000_000i64, "UserData": s.user_data, "ImageTags": { "Primary": "p" },
         "ProviderIds": { "Tmdb": "42", "Imdb": null },
         "MediaSources": [{ "Id": "src", "Container": "mkv", "MediaStreams": [
             { "Type": "Video", "Index": 0, "Codec": "h264" },
@@ -89,6 +92,7 @@ fn respond(s: &mut Server, line: &str, body: &Value) -> (u16, Value) {
             }
             (200, s.user_data.clone())
         }
+        ("GET", "/Items/m/Images/Primary") => (200, json!("a picture")),
         ("GET", "/api/v3/system/status") => (200, json!({ "appName": "Radarr", "version": "5.0" })),
         ("GET", "/api/v3/movie") => (
             200,
@@ -281,6 +285,7 @@ fn start(dir: &Path) -> (App, Arc<Phone>) {
                 id: "d".into(),
                 version: "0".into(),
             },
+            artwork: Arc::new(Artwork::new(dir.join("artwork"))),
             decoders: Decoders::default(),
         },
         Arc::new(|| {}),
@@ -503,6 +508,54 @@ fn an_expired_token_keeps_the_progress_and_asks_for_sign_in() {
     });
     assert!(app.read(|s| s.pending.contains_key("m") && s.local_copy("m").is_some()));
     assert!(app.client().is_none());
+}
+
+#[test]
+fn a_sign_in_saved_by_the_first_version_is_taken_over() {
+    let (url, server) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = FileStore(dir.path().join("secrets"));
+    let old = json!({ "server_url": url, "server_name": "Home", "user_id": "u", "user_name": "n", "token": TOKEN });
+    secrets.save(JELLYFIN, &old.to_string()).unwrap();
+
+    // The server is away: nothing is lost, the form knows the address.
+    server.lock().unwrap().down = true;
+    let (app, _) = start(dir.path());
+    assert!(app.read(|s| s.account.is_none()));
+    let expired = app.read(|s| s.login.expired.clone()).unwrap();
+    assert_eq!((expired.server_url, expired.user_name), (url, "n".into()));
+    drop(app);
+
+    server.lock().unwrap().down = false;
+    let (app, _) = start(dir.path());
+    assert_eq!(
+        app.read(|s| s.account.clone()).unwrap().server_id,
+        "srv"
+    );
+    until(&app, "home", |s| s.home().is_some());
+    drop(app);
+    server.lock().unwrap().down = true;
+    let (app, _) = start(dir.path());
+    assert!(app.read(|s| s.account.is_some()), "only asked for once");
+    assert!(posts(&server, "/Users/AuthenticateByName").is_empty());
+}
+
+#[test]
+fn artwork_of_downloads_is_kept_and_removed_with_them() {
+    let (url, _server) = server();
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _) = start(dir.path());
+    sign_in(&app, &url);
+    app.send(Msg::AddDownload {
+        item_id: "m".into(),
+    });
+    let art = Artwork::new(dir.path().join("artwork"));
+    until(&app, "job", |s| s.downloads.jobs.len() == 1);
+    let poster = app.read(|s| s.item("m").unwrap().poster()).unwrap();
+    wait("picture", || art.get(&poster));
+    let id = app.read(|s| s.downloads.jobs[0].id.clone());
+    app.send(Msg::Download(DownloadCmd::Delete(id)));
+    wait("picture gone", || art.get(&poster).is_none().then_some(()));
 }
 
 #[test]

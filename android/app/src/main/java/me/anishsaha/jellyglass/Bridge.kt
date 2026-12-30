@@ -1,5 +1,6 @@
 package me.anishsaha.jellyglass
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Intent
@@ -22,7 +23,8 @@ import javax.crypto.spec.GCMParameterSpec
 @Keep
 object Bridge {
     lateinit var app: Application
-    var activity = WeakReference<MainActivity>(null)
+    @Volatile var activity = WeakReference<MainActivity>(null)
+    var player = WeakReference<PlayerActivity>(null)
 
     private val main = Handler(Looper.getMainLooper())
     private const val KEY = "jellyglass-secrets"
@@ -34,11 +36,27 @@ object Bridge {
         main.post { activity.get()?.keyboard(kind, restart) }
     }
 
+    /** False if there is no window to open it from. */
     @JvmStatic
-    fun startPlayer(id: Int) {
-        main.post {
-            activity.get()?.let { it.startActivity(Intent(it, PlayerActivity::class.java).putExtra("id", id)) }
-        }
+    fun launchPlayer(id: String): Boolean {
+        val from: Activity = activity.get() ?: player.get() ?: return false
+        main.post { from.startActivity(Intent(from, PlayerActivity::class.java).putExtra(PlayerActivity.ID, id)) }
+        return true
+    }
+
+    @JvmStatic
+    fun playerReady(id: String) {
+        main.post { player.get()?.takeIf { it.id == id }?.ready() }
+    }
+
+    @JvmStatic
+    fun closePlayer(id: String) {
+        main.post { player.get()?.takeIf { it.id == id }?.close() }
+    }
+
+    @JvmStatic
+    fun downloadService(on: Boolean) {
+        main.post { if (on) DownloadService.start(app, activity.get()) else DownloadService.stop(app) }
     }
 
     @JvmStatic

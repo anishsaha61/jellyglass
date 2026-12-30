@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-jellyglass-core = { path = "../jellyglass-core" }
+jellyglass-app = { path = "../jellyglass-app" }
 log.workspace = true
 egui = { version = "0.38", default-features = false }
 egui-wgpu = { version = "0.38", default-features = false }
@@ -17,5 +17,3 @@ bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 pollster = "0.4"
 
-[dev-dependencies]
-serde_json.workspace = true

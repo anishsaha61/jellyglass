@@ -5,69 +5,78 @@ pub mod login;
 pub mod search;
 pub mod settings;
 
-use crate::{chrome, scroll::Axis, Cx, Page, Screen};
-use egui::{Context, Id, Ui};
-use jellyglass_core::Error;
+use crate::{chrome, scroll::Axis, theme::*, widgets::note, Cx, Forms};
+use egui::{pos2, Context, Id, Ui};
+use jellyglass_app::{Overlay, PageData, PageKey, Route, State, Tab};
 
-/// Remote data. A failed refresh keeps the old value.
-#[derive(Clone, Debug)]
-pub struct Load<T> {
-    pub value: Option<T>,
-    pub loading: bool,
-    pub error: Option<String>,
+/// Identity of an open screen: where it is and what it shows.
+pub(crate) fn id(tab: usize, depth: usize, route: Option<&Route>) -> Id {
+    let what = match route {
+        None => "",
+        Some(Route::Library { id, .. } | Route::Item { id }) => id.as_str(),
+        Some(Route::Season { season_id, .. }) => season_id.as_str(),
+    };
+    Id::unique(("screen", tab, depth, what))
 }
 
-impl<T> Default for Load<T> {
-    fn default() -> Self {
-        Self { value: None, loading: false, error: None }
+/// Overlays that need the whole screen are drawn like pages.
+pub(crate) fn is_sheet(o: &Overlay) -> bool {
+    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. })
+}
+
+pub(crate) fn sheet(s: &State) -> Option<&Overlay> {
+    s.nav.overlays.iter().rev().find(|o| is_sheet(o))
+}
+
+pub(crate) fn sheet_id(o: &Overlay) -> Id {
+    match o {
+        Overlay::AddMedia { service, index } => Id::unique(("add", *service, *index)),
+        Overlay::Releases { target, .. } => Id::unique(("releases", *target)),
+        _ => Id::unique("dialog"),
     }
 }
 
-impl<T> Load<T> {
-    pub fn start(&mut self) {
-        self.loading = true;
-    }
+/// Returns nothing; tells the scroller how long the page turned out to be.
+pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: Id) {
+    let screen = ui.max_rect();
+    let top = screen.top() - cx.scroll.offset(id);
+    let end = match (s.nav.top(), s.nav.tab) {
+        (Some(Route::Library { id: library, .. }), _) => library::draw(ui, cx, s, library, top, id),
+        (Some(Route::Item { id: item }), _) => detail::draw(ui, cx, s, item, top, id),
+        (Some(Route::Season { series_id, season_id }), _) => detail::draw_season(ui, cx, s, series_id, season_id, top, id),
+        (None, Tab::Home) => home::draw(ui, cx, s, top, id),
+        (None, Tab::Search) => forms.search.draw(ui, cx, s, top, id),
+        (None, Tab::Settings) => settings::draw(ui, cx, s, top),
+        (None, _) => note(ui, top + cx.insets.top + 22.0, "Coming soon."),
+    };
+    let bottom = (cx.insets.bottom + chrome::BAR_SPACE).max(cx.insets.keyboard + 16.0);
+    cx.scroll.region(id, Axis::Y, screen, end - top + bottom);
+}
 
-    pub fn finish(&mut self, r: Result<T, Error>) {
-        self.loading = false;
-        match r {
-            Ok(v) => (self.value, self.error) = (Some(v), None),
-            Err(e) => self.error = Some(e.user_message()),
-        }
+pub(crate) fn draw_chrome(ctx: &Context, cx: &mut Cx, s: &State, forms: &mut Forms, id: Id) {
+    if s.nav.top().is_some() {
+        chrome::back_button(ctx, cx);
+    }
+    match (s.nav.top(), s.nav.tab) {
+        (Some(Route::Library { id: library, .. }), _) => library::draw_chrome(ctx, cx, s, library),
+        (Some(Route::Item { id: item }), _) => detail::draw_chrome(ctx, cx, s, item, id),
+        (None, Tab::Search) => forms.search.draw_chrome(ctx, cx, s),
+        _ => {}
     }
 }
 
-pub fn scroll_id(uid: u64) -> Id {
-    Id::unique(("page", uid))
+/// Large title of a tab's first screen. Returns the y below it.
+pub(crate) fn title(ui: &Ui, cx: &Cx, top: f32, name: &str) -> f32 {
+    let s = ui.max_rect();
+    let y = top + cx.insets.top + 22.0;
+    text(ui.painter(), pos2(s.left() + MARGIN, y), name, LARGE_TITLE, TEXT, s.width() - 40.0, 1);
+    y + 58.0
 }
 
-impl Page {
-    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx) {
-        let id = scroll_id(self.uid);
-        let screen = ui.max_rect();
-        let top = screen.top() - cx.scroll.offset(id);
-        let end = match &mut self.screen {
-            Screen::Home(h) => h.draw(ui, cx, top, id),
-            Screen::Libraries => library::draw_libraries(ui, cx, top, id),
-            Screen::Library(l) => l.draw(ui, cx, top, id),
-            Screen::Detail(d) => d.draw(ui, cx, top, id),
-            Screen::Search(s) => s.draw(ui, cx, top, id),
-            Screen::Settings => settings::draw(ui, cx, top),
-        };
-        let bottom = (cx.insets.bottom + chrome::BAR_SPACE).max(cx.insets.keyboard + 16.0);
-        cx.scroll.region(id, Axis::Y, screen, end - top + bottom);
-    }
-
-    pub fn draw_chrome(&mut self, ctx: &Context, cx: &mut Cx, depth: usize) {
-        if depth > 1 {
-            chrome::back_button(ctx, cx);
-        }
-        match &mut self.screen {
-            Screen::Library(l) => l.draw_chrome(ctx, cx),
-            Screen::Search(s) => s.draw_chrome(ctx, cx),
-            Screen::Detail(d) => d.draw_chrome(ctx, cx, scroll_id(self.uid)),
-            Screen::Home(_) => home::draw_chrome(ctx, cx, scroll_id(self.uid)),
-            _ => {}
-        }
+/// Episodes of a season, if they are loaded.
+pub(crate) fn episodes<'a>(s: &'a State, key: &PageKey) -> Option<&'a Vec<jellyglass_app::core::models::Item>> {
+    match s.page(key)?.value.as_ref()? {
+        PageData::Season(v) => Some(v),
+        _ => None,
     }
 }

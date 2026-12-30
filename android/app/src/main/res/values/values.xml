@@ -3,13 +3,10 @@
     <string name="app_name">Jellyglass</string>
     <string name="back">\u2039 Back</string>
     <string name="audio">Audio</string>
-    <string name="close">Close</string>
-    <string name="try_again">Try again</string>
-    <string name="no_connection">The connection to the server was lost.</string>
-    <string name="cannot_play">This can\'t be played on this phone.</string>
-    <string name="convert_title">Convert the video?</string>
-    <string name="convert_body">This phone can\'t play the video as it is. The server can convert it while you watch. That is heavy work for a small server and may stutter.</string>
-    <string name="convert_yes">Convert and play</string>
+    <string name="downloads">Downloads</string>
+    <string name="pause">Pause</string>
+    <string name="downloads_stopped">Downloads stopped</string>
+    <string name="downloads_continue">Android\'s daily limit was reached. Open Jellyglass to continue.</string>
     <color name="base">#0D0E13</color>
     <style name="Theme.Jellyglass" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/base</item>

@@ -1071,7 +1071,7 @@ name = "jellyglass-android"
 version = "0.1.0"
 dependencies = [
  "egui",
- "jellyglass-core",
+ "jellyglass-app",
  "jellyglass-ui",
  "jni",
  "log",
@@ -1164,10 +1164,9 @@ dependencies = [
  "egui-phosphor",
  "egui-wgpu",
  "image",
- "jellyglass-core",
+ "jellyglass-app",
  "log",
  "pollster",
- "serde_json",
  "wgpu",
 ]
 

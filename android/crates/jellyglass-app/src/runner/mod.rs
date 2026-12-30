@@ -16,6 +16,8 @@ use crate::{
 use jellyglass_arr::{ArrClient, ArrConfig, Service};
 use jellyglass_core::{
     playback::{self, Decoders, PlayOptions, PlayRequest, Playback, PlayerState, Report},
+    images::Artwork,
+    models::ImageRef,
     redact,
     session::{SecretStore, Session, JELLYFIN, RADARR, SONARR},
     Client,
@@ -78,6 +80,10 @@ pub(crate) struct Runner {
     platform: Arc<dyn Platform>,
     secrets: Arc<dyn SecretStore>,
     engine: Option<Arc<DownloadEngine>>,
+    artwork: Arc<Artwork>,
+    /// The newest `SyncArtwork`; older ones give up.
+    artwork_round: AtomicUsize,
+    artwork_busy: Mutex<()>,
     decoders: Decoders,
     database_reset: bool,
     signed_out: Client,
@@ -141,6 +147,9 @@ impl Runner {
             platform: p.platform,
             secrets: p.secrets,
             engine: p.engine,
+            artwork: p.artwork,
+            artwork_round: AtomicUsize::new(0),
+            artwork_busy: Mutex::default(),
             decoders: p.decoders,
             database_reset: p.database_reset,
             inbox,
@@ -398,6 +407,12 @@ impl Runner {
                 let me = self.clone();
                 self.downloads.run(move |_| me.download(cmd));
             }
+            Effect::SyncArtwork(wanted) => {
+                let round = self.artwork_round.fetch_add(1, Ordering::SeqCst) + 1;
+                let (me, client) = (self.clone(), self.client());
+                self.api
+                    .run(move |_| me.sync_artwork(round, &wanted, client));
+            }
             Effect::SetDownloadLimits {
                 connections,
                 parallel,
@@ -525,10 +540,7 @@ impl Runner {
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default()
         }
-        let saved = self
-            .secrets
-            .load(JELLYFIN)
-            .and_then(|t| serde_json::from_str::<SavedAccount>(&t).ok());
+        let (saved, expired) = self.saved_account();
         let account = saved.map(|a| self.sign_in(a));
         for service in [Service::Radarr, Service::Sonarr] {
             let saved = self
@@ -567,6 +579,52 @@ impl Runner {
             sonarr: self.arr(Service::Sonarr).as_ref().map(arr_info),
             database_reset: self.database_reset,
             account,
+            expired,
+        }
+    }
+
+    /// The saved sign-in. The first version of the app stored it without the server's id, which
+    /// everything saved on the phone is filed under, so that is asked for once. If the server is
+    /// away just then, the old entry stays for the next start and only prefills the form.
+    fn saved_account(&self) -> (Option<SavedAccount>, Option<Account>) {
+        let Some(text) = self.secrets.load(JELLYFIN) else {
+            return (None, None);
+        };
+        if let Ok(saved) = serde_json::from_str::<SavedAccount>(&text) {
+            return (Some(saved), None);
+        }
+        let Ok(session) = serde_json::from_str::<Session>(&text) else {
+            return (None, None);
+        };
+        redact::register(&session.token);
+        match self.signed_out.discover(&session.server_url) {
+            Ok((_, info)) if !info.id.is_empty() => {
+                let saved = SavedAccount {
+                    server_id: info.id,
+                    session,
+                };
+                self.save_account(&saved);
+                (Some(saved), None)
+            }
+            other => {
+                log::warn!("sign-in of an older version not usable yet: {:?}", other.err());
+                let account = Account {
+                    server_id: String::new(),
+                    server_url: session.server_url,
+                    server_name: session.server_name,
+                    user_id: session.user_id,
+                    user_name: session.user_name,
+                };
+                (None, Some(account))
+            }
+        }
+    }
+
+    /// If this fails the sign-in works until the process ends; then the user signs in again.
+    fn save_account(&self, saved: &SavedAccount) {
+        let text = serde_json::to_string(saved).map_err(|e| e.to_string());
+        if let Err(e) = text.and_then(|t| self.secrets.save(JELLYFIN, &t)) {
+            log::error!("session not saved: {e}");
         }
     }
 
@@ -609,14 +667,7 @@ impl Runner {
             server_id: server.id,
             session,
         };
-        match serde_json::to_string(&saved)
-            .map_err(|e| e.to_string())
-            .and_then(|t| self.secrets.save(JELLYFIN, &t))
-        {
-            Ok(()) => {}
-            // Works until the process ends; then the user signs in again.
-            Err(e) => log::error!("session not saved: {e}"),
-        }
+        self.save_account(&saved);
         Ok(self.sign_in(saved))
     }
 
@@ -842,6 +893,29 @@ impl Runner {
             || AppError::new(ErrorKind::Unsupported, "This can't be downloaded.", item_id);
         engine.enqueue(media::download_spec(&s.account.server_id, item).ok_or_else(nothing)?)?;
         Ok(())
+    }
+
+    fn sync_artwork(&self, round: usize, wanted: &[ImageRef], client: Option<Client>) {
+        let _one_at_a_time = lock(&self.artwork_busy);
+        let current = || self.artwork_round.load(Ordering::SeqCst) == round;
+        if !current() {
+            return;
+        }
+        self.artwork.retain(wanted);
+        let Some(client) = client else { return };
+        for image in wanted {
+            if !current() {
+                return;
+            }
+            match self.artwork.fetch(&client, image) {
+                Ok(()) => {}
+                // Tried again when the server is back.
+                Err(jellyglass_core::Error::Network(e)) => {
+                    return log::info!("artwork not saved yet: {e}")
+                }
+                Err(e) => log::warn!("artwork not saved: {e}"),
+            }
+        }
     }
 
     fn download(&self, cmd: DownloadCmd) {

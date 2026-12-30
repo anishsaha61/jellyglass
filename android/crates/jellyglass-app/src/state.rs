@@ -8,7 +8,7 @@ use crate::{
 };
 use jellyglass_arr as arr;
 use jellyglass_core::{
-    models::{Item, Kind, TICKS_PER_MS},
+    models::{ImageRef, Item, Kind, TICKS_PER_MS},
     playback::Conversion,
 };
 use jellyglass_downloads::{RecoveryIssue, Snapshot, Status};
@@ -308,7 +308,64 @@ pub struct Downloads {
     pub stopped: Option<ServiceStop>,
 }
 
+/// All unfinished downloads in one line, for the notification.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct DownloadSummary {
+    /// Running or waiting.
+    pub active: usize,
+    pub title: String,
+    pub downloaded: u64,
+    /// 0: not known yet.
+    pub total: u64,
+    pub bytes_per_second: u64,
+    pub eta_seconds: Option<u64>,
+    pub retrying: bool,
+}
+
 impl Downloads {
+    pub fn summary(&self) -> DownloadSummary {
+        let mut s = DownloadSummary::default();
+        let mut known = true;
+        let running = |j: &&Snapshot| j.status == Status::Running;
+        for j in self
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.status, Status::Running | Status::Queued))
+        {
+            s.active += 1;
+            s.downloaded += j.downloaded;
+            s.total += j.total.unwrap_or(0);
+            known &= j.total.is_some();
+            s.bytes_per_second += j.bytes_per_second;
+        }
+        if let Some(j) = self.jobs.iter().find(running) {
+            s.title = j.title.clone();
+            s.retrying = self.jobs.iter().filter(running).all(|j| j.retrying);
+        }
+        if !known {
+            s.total = 0;
+        } else {
+            let left = s.total.saturating_sub(s.downloaded);
+            s.eta_seconds = left.checked_div(s.bytes_per_second);
+        }
+        s
+    }
+
+    /// What an offline library shows: posters, stills and backgrounds, each once.
+    pub(crate) fn artwork(&self) -> Vec<ImageRef> {
+        let mut out: Vec<ImageRef> = Vec::new();
+        for o in self.items.values() {
+            let i = &o.item;
+            for image in [i.poster(), i.wide(), i.backdrop()].into_iter().flatten() {
+                if !out.contains(&image) {
+                    out.push(image);
+                }
+            }
+        }
+        out.sort_by(|a, b| (&a.item_id, a.kind).cmp(&(&b.item_id, b.kind)));
+        out
+    }
+
     pub fn job_for(&self, item_id: &str) -> Option<&Snapshot> {
         self.jobs
             .iter()
@@ -477,6 +534,8 @@ pub struct State {
     pub nav: Nav,
     pub pages: HashMap<PageKey, Load<PageData>>,
     pub sorts: HashMap<String, Sort>,
+    /// The season shown on each series page.
+    pub seasons: HashMap<String, String>,
     pub search: Search,
     pub downloads: Downloads,
     pub playing: Option<Playing>,
@@ -548,6 +607,17 @@ impl State {
         match self.nav.top() {
             Some(route) => Some(self.page_key(route)),
             None => (self.nav.tab == Tab::Home).then_some(PageKey::Home),
+        }
+    }
+
+    /// The episode list shown below a series, if the current screen is one.
+    pub fn season_page(&self) -> Option<PageKey> {
+        match self.nav.top()? {
+            Route::Item { id } => Some(PageKey::Season {
+                series_id: id.clone(),
+                season_id: self.seasons.get(id)?.clone(),
+            }),
+            _ => None,
         }
     }
 

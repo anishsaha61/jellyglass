@@ -10,7 +10,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-jellyglass-core = { path = "../jellyglass-core" }
+jellyglass-app = { path = "../jellyglass-app" }
 jellyglass-ui = { path = "../jellyglass-ui" }
 log.workspace = true
 serde.workspace = true

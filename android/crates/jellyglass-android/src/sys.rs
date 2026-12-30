@@ -1,6 +1,6 @@
 //! Direct NDK calls, with stand-ins so that the crate also compiles (and is linted) on the host.
 
-use jellyglass_core::redact::redact;
+use jellyglass_app::core::redact::redact;
 use jni::{objects::JObject, Env};
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::{path::PathBuf, ptr::NonNull};
@@ -18,6 +18,10 @@ mod ndk {
     extern "C" {
         pub fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
     }
+    extern "C" {
+        /// `value` must have room for 92 bytes.
+        pub fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -29,6 +33,9 @@ mod ndk {
     }
     pub unsafe fn ANativeWindow_acquire(_: *mut c_void) {}
     pub unsafe fn ANativeWindow_release(_: *mut c_void) {}
+    pub unsafe fn __system_property_get(_: *const c_char, _: *mut c_char) -> c_int {
+        0
+    }
     pub unsafe fn __android_log_write(_: c_int, _: *const c_char, text: *const c_char) -> c_int {
         eprintln!("{}", std::ffi::CStr::from_ptr(text).to_string_lossy());
         0
@@ -111,6 +118,14 @@ pub fn init_tls(env: &mut Env, context: JObject) -> jni::errors::Result<()> {
 #[cfg(not(target_os = "android"))]
 pub fn init_tls(_: &mut Env, _: JObject) -> jni::errors::Result<()> {
     Ok(())
+}
+
+/// A system property, or "".
+pub fn property(name: &std::ffi::CStr) -> String {
+    let mut value = [0u8; 92];
+    // Safety: `name` ends with a zero byte and the buffer has the documented size.
+    let n = unsafe { ndk::__system_property_get(name.as_ptr(), value.as_mut_ptr().cast()) };
+    String::from_utf8_lossy(&value[..(n.max(0) as usize).min(value.len())]).into_owned()
 }
 
 /// The phone's fonts for scripts Inter does not cover. Names differ between Android versions; the

@@ -74,8 +74,31 @@ impl Bridge {
         self.call("keyboard", |env, class| env.call_static_method(class, jni_str!("keyboard"), jni_sig!((jint, jboolean) -> void), &[JValue::Int(kind), JValue::Bool(restart)])?.v());
     }
 
-    pub fn start_player(&self, id: i32) {
-        self.call("startPlayer", |env, class| env.call_static_method(class, jni_str!("startPlayer"), jni_sig!((jint) -> void), &[JValue::Int(id)])?.v());
+    /// False if no Activity is there to open it from.
+    pub fn launch_player(&self, id: &str) -> bool {
+        let opened = self.call("launchPlayer", |env, class| {
+            let id = env.new_string(id)?;
+            env.call_static_method(class, jni_str!("launchPlayer"), jni_sig!((JString) -> jboolean), &[JValue::Object(&id)])?.z()
+        });
+        opened.unwrap_or(false)
+    }
+
+    pub fn player_ready(&self, id: &str) {
+        self.call("playerReady", |env, class| {
+            let id = env.new_string(id)?;
+            env.call_static_method(class, jni_str!("playerReady"), jni_sig!((JString) -> void), &[JValue::Object(&id)])?.v()
+        });
+    }
+
+    pub fn close_player(&self, id: &str) {
+        self.call("closePlayer", |env, class| {
+            let id = env.new_string(id)?;
+            env.call_static_method(class, jni_str!("closePlayer"), jni_sig!((JString) -> void), &[JValue::Object(&id)])?.v()
+        });
+    }
+
+    pub fn download_service(&self, on: bool) {
+        self.call("downloadService", |env, class| env.call_static_method(class, jni_str!("downloadService"), jni_sig!((jboolean) -> void), &[JValue::Bool(on)])?.v());
     }
 
     pub fn leave(&self) {

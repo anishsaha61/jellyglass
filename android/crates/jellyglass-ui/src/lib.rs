@@ -1,51 +1,55 @@
 //! The Jellyglass interface. Knows nothing about Android: the host feeds it input, and gives it a
 //! texture to draw to (see `gpu`).
 //!
-//! Drawing code never does I/O. Screens read state and push [`Action`]s; `App::handle` carries them
-//! out by starting worker tasks whose results come back through `Tasks::reply`. This is the thin
-//! state layer milestone 1 needs, to be replaced by `jellyglass-app` (Action -> Msg).
+//! Drawing code never does I/O. Every frame is drawn from `jellyglass_app::State`; what the user
+//! does goes back as `Msg`s, after the state has been unlocked. Kept here is only what belongs to
+//! the picture itself: scroll positions, text being typed, animations, open menus.
 
 pub mod chrome;
 pub mod gpu;
 pub mod images;
 pub mod screens;
 pub mod scroll;
-pub mod tasks;
 pub mod theme;
 pub mod widgets;
+pub mod words;
 
-use egui::{Context, RawInput};
-use jellyglass_core::{
-    models::{ImageRef, Item, Kind},
-    playback::{self, Conversion, Decoders, PlayOptions, PlayRequest, Playback, Prepared},
-    session::{self, SecretStore},
-    Client, DeviceInfo, Error,
+use egui::{Context, Id, RawInput, Rect};
+use images::Art;
+use jellyglass_app::{
+    core::{images::Artwork, models::Item, models::Kind},
+    Collection, Msg, PlayFrom, Route, State, Tab,
 };
-use screens::{detail::Detail, home::Home, library::Library, login::Login, search::Search, Load};
+use screens::{library, login::Login, search::Search};
 use std::{
+    collections::HashMap,
     path::PathBuf,
-    sync::{mpsc, Arc},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// What the platform provides.
+/// Request a redraw, from any thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// What only the platform has.
 pub trait Host: Send + Sync {
-    fn start_player(&self, client: Client, playback: Playback, request: PlayRequest);
-    /// Back was pressed with nothing left to close.
+    /// Back was pressed on the sign-in screen, where there is nothing left to close.
     fn leave(&self);
     fn clipboard(&self) -> Option<String>;
 }
 
 pub struct Config {
-    pub device: DeviceInfo,
+    pub app: Arc<jellyglass_app::App>,
+    /// Pictures of downloaded items, kept by the app.
+    pub artwork: Arc<Artwork>,
     pub cache_dir: PathBuf,
     /// Extra font files for scripts the bundled font lacks.
     pub fonts: Vec<PathBuf>,
-    pub decoders: Decoders,
-    pub secrets: Arc<dyn SecretStore>,
+    pub version: String,
     pub host: Arc<dyn Host>,
-    /// Ask for another frame, from any thread.
-    pub wake: tasks::Wake,
+    pub wake: Wake,
+    /// Collect the names and places of buttons, for tests (see [`Ui::marks`]).
+    pub trace: bool,
 }
 
 /// Areas covered by system bars and the keyboard, points.
@@ -56,53 +60,28 @@ pub struct Insets {
     pub keyboard: f32,
 }
 
-#[derive(Clone, Debug)]
-pub enum Action {
-    Tab(usize),
-    Open(Item),
-    OpenSeries(String, Option<String>),
-    OpenLibrary(Item),
-    OpenSettings,
-    Back,
-    Refresh,
-    Play(String, PlayOptions),
-    SetPlayed(String, bool),
-    Season(usize),
-    LibraryPage(usize),
-    Sort(screens::library::Sort),
-    Search(String),
-    Connect,
-    SignIn,
-    ChangeServer,
-    AskSignOut,
-    SignOut,
-    Show(Overlay),
-    CloseOverlay,
-    Paste,
+/// What a frame asks for.
+#[derive(Debug)]
+pub enum Act {
+    Send(Msg),
+    /// Put the clipboard into the text field with this id.
+    Paste(Id),
+    /// Glide to the start of the current screen.
+    Top,
+    Menu(Option<Menu>),
 }
 
-#[derive(Clone, Debug)]
-pub enum Overlay {
-    SortMenu(screens::library::Sort),
-    /// The server would have to re-encode the video.
-    ConvertVideo(String, PlayOptions),
-    SignOut,
+/// Small menus that the app's state need not know about.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Menu {
+    Sort,
 }
 
-pub enum Screen {
-    Home(Home),
-    Libraries,
-    Search(Search),
-    Library(Box<Library>),
-    Detail(Box<Detail>),
-    Settings,
-}
-
-pub struct Page {
-    /// Results of old requests find no page with their number and are dropped.
-    pub uid: u64,
-    pub screen: Screen,
+/// Drawing state of one open screen, forgotten when it closes.
+#[derive(Clone, Copy, Default)]
+pub struct View {
     opened: f64,
+    pub expanded: bool,
 }
 
 /// Shared by all drawing code.
@@ -110,47 +89,94 @@ pub struct Cx {
     pub images: images::Images,
     pub scroll: scroll::Scroll,
     pub insets: Insets,
-    pub actions: Vec<Action>,
-    pub wallpaper: Option<ImageRef>,
-    pub libraries: Load<Vec<Item>>,
-    pub session: Option<session::Session>,
+    pub acts: Vec<Act>,
+    pub wallpaper: Option<Art>,
     pub version: String,
     pub ppp: f32,
     pub time: f64,
     pub dt: f32,
+    /// The scrolling screen being drawn.
+    pub page: Id,
+    pub views: HashMap<Id, View>,
+    keyboard: Keyboard,
+    pasted: Option<(Id, String)>,
+    /// Field and keyboard height the page was last scrolled for.
+    revealed: Option<(Id, i32)>,
+    trace: bool,
+    marks: Vec<(String, Rect)>,
 }
 
 impl Cx {
-    pub fn act(&mut self, a: Action) {
-        self.actions.push(a);
+    pub fn send(&mut self, m: Msg) {
+        self.acts.push(Act::Send(m));
     }
+
+    pub fn view(&mut self) -> &mut View {
+        self.views.entry(self.page).or_default()
+    }
+
+    pub fn play(&mut self, item_id: &str, from: PlayFrom) {
+        self.send(Msg::Play { item_id: item_id.to_owned(), from });
+    }
+
+    /// Open whatever an item stands for.
+    pub fn open(&mut self, item: &Item) {
+        let route = match (item.kind(), &item.series_id) {
+            (Kind::Season, Some(series)) => {
+                self.send(Msg::SelectSeason { series_id: series.clone(), season_id: item.id.clone() });
+                Route::Item { id: series.clone() }
+            }
+            (Kind::Library, _) => Route::Library { id: item.id.clone(), collection: Collection::of(item) },
+            _ => Route::Item { id: item.id.clone() },
+        };
+        self.send(Msg::Open(route));
+    }
+
+    pub(crate) fn unmark(&mut self) {
+        self.marks.clear();
+    }
+
+    /// Note where something tappable is.
+    pub fn mark(&mut self, name: &str, rect: Rect) {
+        if self.trace {
+            self.marks.push((name.to_owned(), rect));
+        }
+    }
+}
+
+/// Unix milliseconds, for messages that carry the time.
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 #[derive(Default)]
 struct Wallpaper {
-    shown: Option<ImageRef>,
-    previous: Option<ImageRef>,
+    shown: Option<Art>,
+    previous: Option<Art>,
     since: f64,
 }
 
-pub struct App {
+/// Text being typed and choices being made, per screen.
+#[derive(Default)]
+struct Forms {
+    login: Login,
+    search: Search,
+    dialog: chrome::DialogForm,
+}
+
+pub struct Ui {
+    app: Arc<jellyglass_app::App>,
+    host: Arc<dyn Host>,
     ctx: Context,
     cx: Cx,
-    client: Client,
-    decoders: Decoders,
-    secrets: Arc<dyn SecretStore>,
-    host: Arc<dyn Host>,
-    tasks: tasks::Tasks,
-    replies: mpsc::Receiver<tasks::Reply>,
-    login: Login,
-    tabs: [Vec<Page>; 3],
-    tab: usize,
-    next_uid: u64,
-    overlay: Option<Overlay>,
-    toast: Option<(String, f64)>,
+    forms: Forms,
+    menu: Option<Menu>,
+    /// The notice on screen and when it goes.
+    toast: Option<(u64, f64)>,
     wallpaper: Wallpaper,
     bar: chrome::TabBar,
-    starting_player: bool,
+    /// Whose text is in `forms`.
+    user: Option<String>,
 }
 
 /// Everything the host needs to present a frame.
@@ -165,104 +191,85 @@ pub struct Frame {
     pub repaint_after: Duration,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Keyboard {
     Address,
+    #[default]
     Plain,
     Password,
     Search,
 }
 
-impl App {
+impl Ui {
     pub fn new(config: Config) -> Self {
         let ctx = Context::default();
         theme::install(&ctx, &config.fonts);
-        let version = config.device.version.clone();
-        let mut client = Client::new(config.device);
-        let saved = session::load(&*config.secrets);
-        if let Some(s) = &saved {
-            jellyglass_core::redact::register(&s.token);
-            client = client.with_session(s.clone());
-        }
-        let (tasks, replies) = tasks::Tasks::new(4, config.wake.clone());
-        let mut app = Self {
+        let images = images::Images::new(config.cache_dir.join("images"), config.app.clone(), config.artwork, config.wake);
+        Self {
             cx: Cx {
-                images: images::Images::new(config.cache_dir.join("images"), config.wake),
+                images,
                 scroll: Default::default(),
                 insets: Default::default(),
-                actions: Vec::new(),
+                acts: Vec::new(),
                 wallpaper: None,
-                libraries: Load::default(),
-                session: saved,
-                version,
+                version: config.version,
                 ppp: 1.0,
                 time: 0.0,
                 dt: 0.0,
+                page: Id::NULL,
+                views: HashMap::new(),
+                keyboard: Keyboard::Plain,
+                pasted: None,
+                revealed: None,
+                trace: config.trace,
+                marks: Vec::new(),
             },
             ctx,
-            client,
-            decoders: config.decoders,
-            secrets: config.secrets,
+            app: config.app,
             host: config.host,
-            tasks,
-            replies,
-            login: Login::default(),
-            tabs: Default::default(),
-            tab: 0,
-            next_uid: 1,
-            overlay: None,
+            forms: Forms::default(),
+            menu: None,
             toast: None,
             wallpaper: Wallpaper::default(),
             bar: Default::default(),
-            starting_player: false,
-        };
-        if app.cx.session.is_some() {
-            app.enter();
+            user: None,
         }
-        app
     }
 
-    /// For other threads: run something on the app between frames.
-    pub fn tasks(&self) -> tasks::Tasks {
-        self.tasks.clone()
+    pub fn app(&self) -> &jellyglass_app::App {
+        &self.app
     }
 
-    pub fn is_signed_in(&self) -> bool {
-        self.cx.session.is_some()
-    }
-
-    pub fn act(&mut self, a: Action) {
-        self.handle(a);
+    /// Names and places of what could be tapped in the last frame. Empty unless `Config::trace`.
+    pub fn marks(&self) -> &[(String, Rect)] {
+        &self.cx.marks
     }
 
     pub fn frame(&mut self, input: RawInput, insets: Insets) -> Frame {
-        while let Ok(reply) = self.replies.try_recv() {
-            reply(self);
-        }
         self.cx.insets = insets;
-        let ctx = self.ctx.clone();
+        self.cx.keyboard = Keyboard::Plain;
+        let (ctx, app) = (self.ctx.clone(), self.app.clone());
         let mut first = true;
-        let mut out = ctx.run_ui(input, |ui| {
-            if std::mem::take(&mut first) {
-                self.begin(ui.ctx());
-            }
-            self.draw(ui);
+        // `update` waits while this runs. Nothing in here may block or call the platform.
+        let mut out = app.read(|s| {
+            ctx.run_ui(input, |ui| {
+                if std::mem::take(&mut first) {
+                    self.begin(ui.ctx(), s);
+                }
+                self.cx.marks.clear();
+                self.draw(ui, s);
+            })
         });
-        for a in std::mem::take(&mut self.cx.actions) {
-            self.handle(a);
+        for a in std::mem::take(&mut self.cx.acts) {
+            self.carry_out(a);
             ctx.request_repaint();
         }
         self.settle_wallpaper();
-        if self.cx.images.end_frame(&self.client) {
+        if self.cx.images.end_frame() {
             ctx.request_repaint();
         }
         let restart_input = out.platform_output.ime.as_ref().is_some_and(|i| i.should_interrupt_composition);
-        let keyboard = out.platform_output.ime.map(|ime| match (ime.purpose, &self.cx.session) {
-            (egui::IMEPurpose::Password, _) => Keyboard::Password,
-            (_, Some(_)) => Keyboard::Search,
-            (_, None) if self.login.server.is_none() => Keyboard::Address,
-            _ => Keyboard::Plain,
-        });
+        let keyboard = out.platform_output.ime.map(|_| self.cx.keyboard);
         // Repaints asked for after the pass are not in its output.
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         let repaint_after = if ctx.has_requested_repaint() { Duration::ZERO } else { delay };
@@ -270,54 +277,103 @@ impl App {
         Frame { jobs: ctx.tessellate(std::mem::take(&mut out.shapes), ppp), textures: out.textures_delta, pixels_per_point: ppp, keyboard, restart_input, repaint_after }
     }
 
-    fn begin(&mut self, ctx: &Context) {
+    fn begin(&mut self, ctx: &Context, s: &State) {
         let cx = &mut self.cx;
         cx.wallpaper = None;
         cx.time = ctx.input(|i| i.time);
         cx.dt = ctx.input(|i| i.stable_dt).min(0.05);
         cx.ppp = ctx.pixels_per_point();
         cx.images.begin_frame(ctx);
+        gpu::set_reduced(s.settings.reduce_glass);
         let touch = ctx.input(|i| scroll::Touch { down: i.pointer.primary_down(), pressed: i.pointer.primary_pressed(), pos: i.pointer.latest_pos(), velocity: i.pointer.velocity(), dt: cx.dt });
         let blocked = touch.pos.and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order != egui::Order::Background);
         if cx.scroll.update(&touch, blocked) {
             ctx.request_repaint();
         }
+
+        // Somebody else signed in or out: nothing typed before is theirs.
+        let user = s.account.as_ref().map(|a| format!("{}/{}", a.server_id, a.user_id));
+        if user != self.user {
+            self.user = user;
+            self.forms = Forms::default();
+            self.menu = None;
+        }
+        self.forms.login.prefill(s);
+
+        // Forget screens that were closed.
+        let mut open: Vec<Id> = Tab::ALL.iter().map(|t| screens::id(*t as usize, 0, None)).collect();
+        open.extend(screens::sheet(s).map(screens::sheet_id));
+        open.extend(s.nav.open_screens().map(|(tab, depth, r)| screens::id(tab, depth, Some(r))));
+        let scroll = &mut cx.scroll;
+        cx.views.retain(|id, _| {
+            let keep = open.contains(id);
+            if !keep {
+                scroll.reset(*id);
+            }
+            keep
+        });
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui) {
+    fn draw(&mut self, ui: &mut egui::Ui, s: &State) {
         self.draw_wallpaper(ui);
-        if self.cx.session.is_none() {
-            self.login.draw(ui, &mut self.cx);
+        if !s.ready {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        let cx = &mut self.cx;
+        // Downloads can be watched without a session.
+        if s.account.is_none() && s.nav.tab != Tab::Downloads {
+            cx.page = Id::unique("login");
+            self.forms.login.draw(ui, cx, s);
         } else {
-            let depth = self.tabs[self.tab].len();
-            let page = self.tabs[self.tab].last_mut().expect("tabs are never empty while signed in");
+            let (tab, stack) = (s.nav.tab, s.nav.stack());
+            let sheet = screens::sheet(s);
+            let id = match sheet {
+                Some(o) => screens::sheet_id(o),
+                None => screens::id(tab as usize, stack.len(), stack.last()),
+            };
+            cx.page = id;
             // New pages slide in a little and fade.
-            let t = ((self.cx.time - page.opened) / 0.26).clamp(0.0, 1.0) as f32;
+            let time = cx.time;
+            let opened = cx.views.entry(id).or_insert(View { opened: time, ..Default::default() }).opened;
+            let t = ((time - opened) / 0.26).clamp(0.0, 1.0) as f32;
             if t < 1.0 {
                 ui.ctx().request_repaint();
             }
             let ease = 1.0 - (1.0 - t).powi(3);
-            let slide = if depth > 1 { (1.0 - ease) * 46.0 } else { 0.0 };
+            let slide = if stack.is_empty() && sheet.is_none() { 0.0 } else { (1.0 - ease) * 46.0 };
             let mut body = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect().translate(egui::vec2(slide, 0.0))));
             body.set_opacity(ease);
-            page.draw(&mut body, &mut self.cx);
-            chrome::scrims(ui, &self.cx);
-            page.draw_chrome(ui.ctx(), &mut self.cx, depth);
+            screens::draw(&mut body, cx, s, &mut self.forms, id);
+            chrome::scrims(ui, cx);
+            screens::draw_chrome(ui.ctx(), cx, s, &mut self.forms, id);
             // The keyboard covers the tab bar anyway.
-            if self.cx.insets.keyboard <= 0.0 {
-                self.bar.draw(ui.ctx(), &mut self.cx, self.tab);
+            if cx.insets.keyboard <= 0.0 && sheet.is_none() && s.account.is_some() {
+                self.bar.draw(ui.ctx(), cx, tab, stack.is_empty());
             }
         }
-        if let Some(o) = &self.overlay {
-            chrome::overlay(ui.ctx(), &mut self.cx, o);
+        if let Some(menu) = self.menu {
+            chrome::menu(ui.ctx(), cx, s, menu);
+        } else if let Some(o) = s.nav.overlays.last().filter(|o| !screens::is_sheet(o)) {
+            chrome::overlay(ui.ctx(), cx, s, o, &mut self.forms.dialog);
+        } else {
+            self.forms.dialog = Default::default();
         }
-        if let Some((text, until)) = &self.toast {
-            if self.cx.time < *until {
-                chrome::toast(ui.ctx(), &self.cx, text);
-                ui.ctx().request_repaint_after(Duration::from_secs_f64(until - self.cx.time));
-            } else {
-                self.toast = None;
-            }
+        self.draw_toast(ui.ctx(), s);
+    }
+
+    fn draw_toast(&mut self, ctx: &Context, s: &State) {
+        let Some(n) = s.notices.first() else { return };
+        let until = match self.toast {
+            Some((id, until)) if id == n.id => until,
+            _ => self.cx.time + 4.5,
+        };
+        self.toast = Some((n.id, until));
+        if self.cx.time < until {
+            chrome::toast(ctx, &mut self.cx, &n.text);
+            ctx.request_repaint_after(Duration::from_secs_f64(until - self.cx.time));
+        } else {
+            self.cx.send(Msg::DismissNotice(n.id));
         }
     }
 
@@ -325,7 +381,7 @@ impl App {
         let (p, rect) = (ui.painter(), ui.max_rect());
         p.rect_filled(rect, 0.0, egui::Color32::from_rgb(13, 14, 19));
         let (w, images) = (&mut self.wallpaper, &mut self.cx.images);
-        let mut show = |image: &Option<ImageRef>, alpha: f32| {
+        let mut show = |image: &Option<Art>, alpha: f32| {
             let Some(pic) = image.as_ref().and_then(|i| images.ambient(i)) else { return false };
             p.image(pic.texture, rect, egui::Rect::from_min_max(egui::pos2(0.02, 0.02), egui::pos2(0.98, 0.98)), images::fade(alpha));
             true
@@ -351,385 +407,37 @@ impl App {
         }
     }
 
-    // ---- state ----------------------------------------------------------------------------------
-
-    fn page(&mut self, screen: Screen) -> Page {
-        self.next_uid += 1;
-        Page { uid: self.next_uid, screen, opened: self.cx.time }
-    }
-
-    fn enter(&mut self) {
-        self.tabs = [Screen::Home(Home::default()), Screen::Libraries, Screen::Search(Search::default())].map(|s| vec![self.page(s)]);
-        self.tab = 0;
-        self.load_home();
-    }
-
-    fn top(&self) -> Option<u64> {
-        self.tabs[self.tab].last().map(|p| p.uid)
-    }
-
-    fn find(&mut self, uid: u64) -> Option<&mut Screen> {
-        self.tabs.iter_mut().flatten().find(|p| p.uid == uid).map(|p| &mut p.screen)
-    }
-
-    fn push(&mut self, screen: Screen) -> u64 {
-        let page = self.page(screen);
-        let uid = page.uid;
-        self.tabs[self.tab].push(page);
-        uid
-    }
-
-    /// Run a request, then hand the result to the page that asked, if it still exists.
-    fn load<T: Send + 'static>(&mut self, uid: u64, work: impl FnOnce(&Client) -> Result<T, Error> + Send + 'static, done: impl FnOnce(&mut Screen, Result<T, Error>) + Send + 'static) {
-        let client = self.client.clone();
-        self.tasks.run(
-            move || work(&client),
-            move |app, r| {
-                if app.check(&r) {
-                    if let Some(s) = app.find(uid) {
-                        done(s, r);
-                    }
+    fn carry_out(&mut self, act: Act) {
+        match act {
+            Act::Send(m) => {
+                if let Msg::SetSort { .. } = m {
+                    self.menu = None;
+                    self.cx.scroll.reset(self.cx.page);
                 }
-            },
-        );
-    }
-
-    /// False if the session has ended, in which case everything is already reset.
-    fn check<T>(&mut self, r: &Result<T, Error>) -> bool {
-        if matches!(r, Err(Error::Unauthorized)) && self.cx.session.is_some() {
-            self.end_session();
-            self.login.error = Some(Error::Unauthorized.user_message());
-            return false;
-        }
-        self.cx.session.is_some()
-    }
-
-    fn load_home(&mut self) {
-        let Some(uid) = self.tabs[0].first().map(|p| p.uid) else { return };
-        if let Some(Screen::Home(h)) = self.find(uid) {
-            h.resume.start();
-            h.next_up.start();
-        }
-        self.cx.libraries.start();
-        self.load(uid, |c| c.resume(16), |s, r| if let Screen::Home(h) = s { h.resume.finish(r) });
-        self.load(uid, |c| c.next_up(None, 16), |s, r| if let Screen::Home(h) = s { h.next_up.finish(r) });
-        let client = self.client.clone();
-        self.tasks.run(
-            move || client.libraries(),
-            move |app, r| {
-                if !app.check(&r) {
-                    return;
-                }
-                app.cx.libraries.finish(r);
-                for lib in app.cx.libraries.value.clone().unwrap_or_default() {
-                    let id = lib.id.clone();
-                    app.load(uid, move |c| c.latest(&id, 16), move |s, r| if let (Screen::Home(h), Ok(items)) = (s, r) { h.set_latest(lib, items) });
-                }
-            },
-        );
-    }
-
-    fn load_detail(&mut self, uid: u64) {
-        let Some(Screen::Detail(d)) = self.find(uid) else { return };
-        let (id, kind) = (d.seed.id.clone(), d.seed.kind());
-        d.item.start();
-        let item_id = id.clone();
-        self.load(uid, move |c| c.item(&item_id), |s, r| if let Screen::Detail(d) = s { d.item.finish(r) });
-        match kind {
-            Kind::Series => {
-                let sid = id.clone();
-                self.load(
-                    uid,
-                    move |c| Ok((c.next_up(Some(&sid), 1).unwrap_or_default(), c.seasons(&sid)?)),
-                    move |s, r| {
-                        if let Screen::Detail(d) = s {
-                            d.receive_seasons(r);
-                        }
-                    },
-                );
+                self.app.send(m);
             }
-            Kind::BoxSet => {
-                let bid = id.clone();
-                self.load(uid, move |c| c.collection_items(&bid), |s, r| if let (Screen::Detail(d), Ok(v)) = (s, r) { d.members = v });
-            }
-            _ => {}
-        }
-        if matches!(kind, Kind::Movie | Kind::Series) {
-            self.load(uid, move |c| c.similar(&id, 14), |s, r| if let (Screen::Detail(d), Ok(v)) = (s, r) { d.similar = v });
-        }
-    }
-
-    fn load_season(&mut self, uid: u64, index: usize) {
-        let Some(Screen::Detail(d)) = self.find(uid) else { return };
-        d.season = index;
-        let Some(season) = d.seasons.value.as_ref().and_then(|s| s.get(index)) else { return };
-        let (series, season) = (d.seed.id.clone(), season.id.clone());
-        d.episodes.entry(season.clone()).or_default().start();
-        let key = season.clone();
-        self.load(uid, move |c| c.episodes(&series, &season), move |s, r| if let Screen::Detail(d) = s { d.episodes.entry(key).or_default().finish(r) });
-    }
-
-    fn load_library_page(&mut self, uid: u64, index: usize) {
-        let Some(Screen::Library(l)) = self.find(uid) else { return };
-        let Some((query, generation)) = l.request(index) else { return };
-        self.load(uid, move |c| c.items(&query), move |s, r| if let Screen::Library(l) = s { l.receive(index, generation, r) });
-    }
-
-    fn say(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), self.cx.time + 4.5));
-    }
-
-    fn handle(&mut self, action: Action) {
-        match action {
-            Action::Tab(i) => {
-                if i == self.tab {
-                    // Second tap: back to the tab's start, or to the top of it.
-                    if self.tabs[i].len() > 1 {
-                        self.tabs[i].truncate(1);
-                    } else if let Some(p) = self.tabs[i].first() {
-                        self.cx.scroll.glide_to_top(screens::scroll_id(p.uid));
-                    }
-                }
-                self.tab = i;
-                if let Some(p) = self.tabs[i].last_mut() {
-                    p.opened = self.cx.time - 0.12;
-                }
-            }
-            Action::Open(item) => match item.kind() {
-                Kind::Season => {
-                    if let Some(series) = item.series_id.clone() {
-                        self.handle(Action::OpenSeries(series, Some(item.id)));
-                    }
-                }
-                Kind::Library => self.handle(Action::OpenLibrary(item)),
-                _ => {
-                    let uid = self.push(Screen::Detail(Box::new(Detail::new(item, None))));
-                    self.load_detail(uid);
-                }
-            },
-            Action::OpenSeries(id, season) => {
-                let seed = Item { id, type_name: "Series".into(), ..Default::default() };
-                let uid = self.push(Screen::Detail(Box::new(Detail::new(seed, season))));
-                self.load_detail(uid);
-            }
-            Action::OpenLibrary(item) => {
-                let uid = self.push(Screen::Library(Box::new(Library::new(item))));
-                self.load_library_page(uid, 0);
-            }
-            Action::OpenSettings => {
-                self.push(Screen::Settings);
-            }
-            Action::Back => self.back(),
-            Action::Refresh => {
-                let Some(uid) = self.top() else { return };
-                match self.find(uid) {
-                    Some(Screen::Home(_) | Screen::Libraries) => self.load_home(),
-                    Some(Screen::Detail(_)) => self.load_detail(uid),
-                    Some(Screen::Library(l)) => {
-                        l.reset();
-                        self.load_library_page(uid, 0);
-                    }
-                    _ => {}
-                }
-            }
-            Action::Play(id, opts) => self.play(id, opts),
-            Action::SetPlayed(id, played) => {
-                // Shown at once; a failure is corrected by the reload.
-                for p in self.tabs.iter_mut().flatten() {
-                    if let Screen::Detail(d) = &mut p.screen {
-                        d.mark(&id, played);
-                    }
-                }
-                let client = self.client.clone();
-                self.tasks.run(
-                    move || client.set_played(&id, played),
-                    |app, r| {
-                        if app.check(&r) {
-                            if let Err(e) = r {
-                                app.say(e.user_message());
-                            }
-                            app.refresh_after_change();
-                        }
-                    },
-                );
-            }
-            Action::Season(i) => {
-                if let Some(uid) = self.top() {
-                    self.load_season(uid, i);
-                }
-            }
-            Action::LibraryPage(i) => {
-                if let Some(uid) = self.top() {
-                    self.load_library_page(uid, i);
-                }
-            }
-            Action::Sort(sort) => {
-                self.overlay = None;
-                let Some(uid) = self.top() else { return };
-                if let Some(Screen::Library(l)) = self.find(uid) {
-                    l.sort = sort;
-                    l.reset();
-                    self.cx.scroll.reset(screens::scroll_id(uid));
-                    self.load_library_page(uid, 0);
-                }
-            }
-            Action::Search(term) => {
-                let Some(uid) = self.top() else { return };
-                let Some(Screen::Search(s)) = self.find(uid) else { return };
-                s.results.start();
-                let asked = term.clone();
-                self.load(
-                    uid,
-                    move |c| c.search(&term, 60),
-                    move |s, r| {
-                        if let Screen::Search(s) = s {
-                            if s.asked == asked {
-                                s.results.finish(r);
-                            }
-                        }
-                    },
-                );
-            }
-            Action::Connect => {
-                self.login.busy = true;
-                self.login.error = None;
-                let (client, address) = (self.client.signed_out(), self.login.address.clone());
-                self.tasks.run(
-                    move || client.discover(&address),
-                    |app, r| {
-                        app.login.busy = false;
-                        match r {
-                            Ok(server) => app.login.server = Some(server),
-                            Err(e) => app.login.error = Some(e.user_message()),
-                        }
-                    },
-                );
-            }
-            Action::SignIn => {
-                let Some((base, info)) = self.login.server.clone() else { return };
-                self.login.busy = true;
-                self.login.error = None;
-                let (client, user, password) = (self.client.signed_out(), self.login.user.trim().to_owned(), self.login.password.clone());
-                self.tasks.run(
-                    move || client.login(&base, &info.server_name, &user, &password),
-                    |app, r| {
-                        app.login.busy = false;
-                        match r {
-                            Ok(s) => app.signed_in(s),
-                            Err(Error::Unauthorized) => app.login.error = Some("Wrong user name or password.".into()),
-                            Err(e) => app.login.error = Some(e.user_message()),
-                        }
-                    },
-                );
-            }
-            Action::ChangeServer => {
-                self.login.server = None;
-                self.login.error = None;
-            }
-            Action::Paste => {
-                if let Some(t) = self.host.clipboard() {
-                    self.login.address = t.trim().to_owned();
-                }
-            }
-            Action::AskSignOut => self.overlay = Some(Overlay::SignOut),
-            Action::SignOut => {
-                let client = self.client.clone();
-                self.tasks.run(move || client.logout(), |_, _| {});
-                self.end_session();
-            }
-            Action::Show(o) => self.overlay = Some(o),
-            Action::CloseOverlay => self.overlay = None,
-        }
-    }
-
-    fn signed_in(&mut self, s: session::Session) {
-        jellyglass_core::redact::register(&s.token);
-        if let Err(e) = session::save(&*self.secrets, &s) {
-            log::error!("session not saved: {e}");
-            self.say("Signed in, but this phone couldn't save it. You'll have to sign in again next time.");
-        }
-        self.client = self.client.with_session(s.clone());
-        self.cx.session = Some(s);
-        self.login.password.clear();
-        self.enter();
-    }
-
-    fn end_session(&mut self) {
-        let old = self.cx.session.take();
-        self.secrets.clear(session::JELLYFIN);
-        self.client = self.client.signed_out();
-        self.tabs = Default::default();
-        self.overlay = None;
-        self.cx.libraries = Load::default();
-        self.wallpaper = Wallpaper::default();
-        self.login = Login::default();
-        if let Some(s) = old {
-            self.login.address = s.server_url;
-            self.login.user = s.user_name;
+            Act::Paste(field) => self.cx.pasted = self.host.clipboard().map(|t| (field, t.trim().to_owned())),
+            Act::Top => self.cx.scroll.glide_to_top(self.cx.page),
+            Act::Menu(m) => self.menu = m,
         }
     }
 
     /// The system back gesture.
     pub fn back(&mut self) {
-        if self.overlay.take().is_some() {
+        if self.menu.take().is_some() {
             return;
         }
-        if self.cx.session.is_none() {
-            if self.login.server.take().is_none() {
-                self.host.leave();
-            }
-        } else if self.tabs[self.tab].len() > 1 {
-            if let Some(p) = self.tabs[self.tab].pop() {
-                self.cx.scroll.reset(screens::scroll_id(p.uid));
-            }
-        } else if self.tab != 0 {
-            self.tab = 0;
-        } else {
-            self.host.leave();
+        let (signed_out, choosing_server) = self.app.read(|s| (s.ready && s.account.is_none() && s.nav.tab != Tab::Downloads, s.login.server.is_none()));
+        match (signed_out, choosing_server) {
+            (false, _) => self.app.send(Msg::Back),
+            (true, false) => self.app.send(Msg::ChangeServer),
+            (true, true) => self.host.leave(),
         }
     }
+}
 
-    fn play(&mut self, id: String, opts: PlayOptions) {
-        if std::mem::replace(&mut self.starting_player, true) {
-            return;
-        }
-        self.overlay = None;
-        let (client, decoders, item) = (self.client.clone(), self.decoders.clone(), id.clone());
-        self.tasks.run(
-            move || playback::prepare(&client, &decoders, &item, opts),
-            move |app, r| {
-                app.starting_player = false;
-                if !app.check(&r) {
-                    return;
-                }
-                match r {
-                    Ok(Prepared::Ready(r)) => app.host.start_player(app.client.clone(), r.0, r.1),
-                    Ok(Prepared::AskForVideoConversion) => app.ask_video_conversion(id, opts),
-                    Err(Error::Http { status: 415, .. }) => app.say("The server has no version of this that the phone can play."),
-                    Err(e) => app.say(e.user_message()),
-                }
-            },
-        );
-    }
-
-    /// Also used when the player finds out that the phone cannot decode the picture.
-    pub fn ask_video_conversion(&mut self, id: String, opts: PlayOptions) {
-        self.overlay = Some(Overlay::ConvertVideo(id, PlayOptions { conversion: Conversion::Video, ..opts }));
-    }
-
-    pub fn player_failed(&mut self, message: &str) {
-        self.say(message);
-    }
-
-    /// Resume points and watched marks have changed: bring visible pages up to date.
-    pub fn refresh_after_change(&mut self) {
-        if self.cx.session.is_none() {
-            return;
-        }
-        self.load_home();
-        let open: Vec<u64> = self.tabs.iter().flatten().filter(|p| matches!(p.screen, Screen::Detail(_))).map(|p| p.uid).collect();
-        for uid in open {
-            self.load_detail(uid);
-        }
-    }
+/// The name of a library, as far as it is known.
+pub(crate) fn library_name(s: &State, id: &str) -> String {
+    let known = s.home().and_then(|h| h.libraries.iter().find(|l| l.id == id));
+    known.map_or_else(|| library::UNNAMED.to_owned(), |l| l.name.clone())
 }

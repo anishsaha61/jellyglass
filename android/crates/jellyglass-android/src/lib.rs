@@ -1,20 +1,26 @@
 //! The only crate that knows about Android. Kotlin calls the `Java_..._Native_*` functions in
 //! `exports`; Rust calls back through the static methods of Kotlin's `Bridge` (see `bridge`).
 //!
-//! The runtime belongs to the process: `JellyglassApp.onCreate` starts it, Activities come and go.
+//! The runtime belongs to the process: `JellyglassApp.onCreate` starts it, Activities, the player
+//! and the download service come and go.
 
 mod bridge;
 mod exports;
-mod player;
+mod platform;
 mod render;
 mod sys;
 
 use bridge::Bridge;
-use jellyglass_core::{playback::Decoders, session::SecretStore, DeviceInfo};
-use jellyglass_ui::{tasks::Tasks, Insets};
+use jellyglass_app::{
+    core::{http::tls_client_config, images::Artwork, playback::Decoders, session::SecretStore, DeviceInfo},
+    downloads::{self, http::ReqwestTransport, DownloadEngine},
+    store::Store,
+    App, Msg, Ports,
+};
+use jellyglass_ui::Insets;
 use serde::Deserialize;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
 };
 
@@ -25,8 +31,9 @@ pub(crate) struct Runtime {
     inbox: Mutex<Inbox>,
     /// Signalled when the inbox changes, and when the render thread has let go of a surface.
     signal: Condvar,
-    player: player::Players,
-    tasks: OnceLock<Tasks>,
+    app: OnceLock<Arc<App>>,
+    /// What happened before the app was ready to hear it.
+    early: Mutex<Vec<Msg>>,
 }
 
 /// What Java's main thread leaves for the render thread.
@@ -51,6 +58,7 @@ struct Inbox {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Startup {
+    files_dir: PathBuf,
     private_dir: PathBuf,
     cache_dir: PathBuf,
     device_name: String,
@@ -75,28 +83,94 @@ impl Runtime {
         drop(inbox);
         self.signal.notify_all();
     }
+
+    /// Never blocks on I/O. Messages keep their order, also those from before the app exists.
+    fn send(&self, msg: Msg) {
+        let mut early = self.early.lock().unwrap_or_else(|e| e.into_inner());
+        match self.app.get() {
+            Some(app) => app.send(msg),
+            None => early.push(msg),
+        }
+    }
+
+    fn set_app(&self, app: Arc<App>) {
+        let mut early = self.early.lock().unwrap_or_else(|e| e.into_inner());
+        early.drain(..).for_each(|m| app.send(m));
+        let _ = self.app.set(app);
+    }
 }
 
-fn start(bridge: Bridge, startup: Startup) {
-    let bridge = Arc::new(bridge);
-    let runtime = Runtime { bridge: bridge.clone(), inbox: Mutex::default(), signal: Condvar::new(), player: player::Players::new(), tasks: OnceLock::new() };
-    if RUNTIME.set(runtime).is_err() {
-        return; // already running
-    }
+/// Unix milliseconds.
+fn now() -> i64 {
+    jellyglass_ui::now()
+}
+
+/// Quick: runs on Java's main thread.
+fn init(bridge: Bridge) {
+    let _ = RUNTIME.set(Runtime { bridge: Arc::new(bridge), inbox: Mutex::default(), signal: Condvar::new(), app: OnceLock::new(), early: Mutex::default() });
+}
+
+/// Opens everything on disk, so not on the main thread. The TLS verifier must be ready.
+fn start(startup: Startup) {
+    let Some(r) = Runtime::get().filter(|r| r.app.get().is_none()) else { return };
+    let (store, database_reset) = match Store::open(&startup.files_dir.join("jellyglass.db")) {
+        Ok((store, reset)) => {
+            if let Some(reset) = &reset {
+                log::error!("database replaced: {}", reset.reason);
+            }
+            (store, reset.is_some())
+        }
+        Err(e) => {
+            // E.g. a full disk. Nothing will be remembered, but the app works.
+            log::error!("no database: {e}");
+            match Store::open_in_memory() {
+                Ok(store) => (store, false),
+                Err(e) => return log::error!("no database in memory either: {e}"),
+            }
+        }
+    };
+    let engine = open_engine(&startup.private_dir.join("downloads")).inspect_err(|e| log::error!("no downloads: {e}")).ok();
+    let artwork = Arc::new(Artwork::new(startup.private_dir.join("artwork")));
+    let wake = Arc::new(|| {
+        if let Some(r) = Runtime::get() {
+            r.change(|_| ());
+        }
+    });
+    let version = startup.version.clone();
+    let app = Arc::new(App::new(
+        Ports {
+            platform: Arc::new(platform::Android { bridge: r.bridge.clone() }),
+            secrets: Arc::new(Secrets { dir: startup.private_dir.join("secrets"), bridge: r.bridge.clone() }),
+            store,
+            database_reset,
+            engine: engine.map(Arc::new),
+            artwork: artwork.clone(),
+            device: DeviceInfo { name: startup.device_name, id: startup.device_id, version: startup.version },
+            decoders: Decoders::from_mime_types(startup.decoders.iter().map(String::as_str)),
+        },
+        wake.clone(),
+    ));
+    r.set_app(app.clone());
     let config = move || jellyglass_ui::Config {
-        device: DeviceInfo { name: startup.device_name, id: startup.device_id, version: startup.version },
+        app,
+        artwork,
         cache_dir: startup.cache_dir,
         fonts: sys::fonts(),
-        decoders: Decoders::from_mime_types(startup.decoders.iter().map(String::as_str)),
-        secrets: Arc::new(Secrets { dir: startup.private_dir.join("secrets"), bridge: bridge.clone() }),
-        host: Arc::new(player::AndroidHost),
-        wake: Arc::new(|| {
-            if let Some(r) = Runtime::get() {
-                r.change(|_| ());
-            }
-        }),
+        version,
+        host: Arc::new(platform::Android { bridge: r.bridge.clone() }),
+        wake,
+        // `adb shell setprop debug.jellyglass.trace 1`, for tests: logs where the buttons are.
+        trace: sys::property(c"debug.jellyglass.trace") == "1",
     };
     std::thread::Builder::new().name("jg-render".into()).spawn(move || render::run(config())).expect("spawn render thread");
+}
+
+fn open_engine(dir: &Path) -> Result<DownloadEngine, String> {
+    let tls = tls_client_config().map_err(|e| e.to_string())?;
+    let transport = ReqwestTransport::with_rustls_config(tls).map_err(|e| e.to_string())?;
+    // Enabled only while the foreground service runs.
+    let config = downloads::Config { start_enabled: false, ..downloads::Config::new(dir) };
+    DownloadEngine::open(config, Arc::new(transport)).map_err(|e| e.to_string())
 }
 
 /// Files encrypted with a key that never leaves the Android Keystore.

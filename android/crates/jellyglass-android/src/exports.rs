@@ -4,8 +4,9 @@
 //! `surfaceDestroyed`, which Android requires to wait until the surface is no longer used.
 //! `with_env` catches panics; the policy logs them and returns the type's default.
 
-use crate::{bridge::Bridge, start, sys, Runtime, Startup};
+use crate::{bridge::Bridge, init, now, start, sys, Runtime, Startup};
 use egui::{pos2, Event, ImeEvent, Key, PointerButton};
+use jellyglass_app::{core::playback::PlayerState, DownloadCmd, Msg, PlayerEvent, PlayerFailure, ServiceStop};
 use jni::{
     errors::LogErrorAndDefault,
     objects::{JClass, JObject, JString},
@@ -27,16 +28,24 @@ macro_rules! export {
     };
 }
 
-export!(fn Java_me_anishsaha_jellyglass_Native_init(env, context: JObject<'l>, startup: JString<'l>) -> () {
+export!(fn Java_me_anishsaha_jellyglass_Native_init(env) -> () {
     sys::init_logging();
-    sys::init_tls(env, context)?;
-    let text = startup.try_to_string(env)?;
-    match serde_json::from_str::<Startup>(&text) {
-        Ok(s) => start(Bridge::new(env)?, s),
-        Err(e) => log::error!("bad startup message: {e}"),
-    }
+    init(Bridge::new(env)?);
     Ok(())
 });
+
+export!(
+    /// Call from a worker thread, once, after `init`.
+    fn Java_me_anishsaha_jellyglass_Native_start(env, context: JObject<'l>, startup: JString<'l>) -> () {
+        sys::init_tls(env, context)?;
+        let text = startup.try_to_string(env)?;
+        match serde_json::from_str::<Startup>(&text) {
+            Ok(s) => start(s),
+            Err(e) => log::error!("bad startup message: {e}"),
+        }
+        Ok(())
+    }
+);
 
 export!(fn Java_me_anishsaha_jellyglass_Native_surfaceChanged(env, surface: JObject<'l>, width: jint, height: jint, density: jfloat) -> () {
     let window = sys::Window::from_surface(env, &surface);
@@ -131,27 +140,85 @@ export!(fn Java_me_anishsaha_jellyglass_Native_back(_env) -> () {
     Ok(())
 });
 
+fn send(msg: Msg) {
+    if let Some(r) = Runtime::get() {
+        r.send(msg);
+    }
+}
+
 export!(
-    /// JSON description of what to play, or "" if the process was restarted since.
-    fn Java_me_anishsaha_jellyglass_Native_playRequest(env, id: jint) -> JString<'l> {
-        env.new_string(Runtime::get().and_then(|r| r.player.request(id)).unwrap_or_default())
+    /// Whether any Activity of the app is on screen.
+    fn Java_me_anishsaha_jellyglass_Native_visible(_env, on: jboolean) -> () {
+        send(if on { Msg::Shown } else { Msg::Hidden });
+        Ok(())
     }
 );
 
+export!(fn Java_me_anishsaha_jellyglass_Native_networkAvailable(_env) -> () {
+    send(Msg::NetworkAvailable);
+    Ok(())
+});
+
 export!(
-    /// `kind`: 0 started, 1 progress, 2 stopped. Track numbers are Jellyfin's, -1 for none.
-    fn Java_me_anishsaha_jellyglass_Native_playerEvent(_env, id: jint, kind: jint, position_ms: jlong, paused: jboolean, audio: jint, subtitle: jint) -> () {
-        if let Some(r) = Runtime::get() {
-            r.player.event(id, kind, position_ms, paused, audio, subtitle);
-        }
+    /// JSON description of what to play, or "" if this is not known (yet): the process was
+    /// restarted. Then call `playerRestored` and wait for `Bridge.playerReady` or `closePlayer`.
+    /// Contains the access token.
+    fn Java_me_anishsaha_jellyglass_Native_playRequest(env, id: JString<'l>) -> JString<'l> {
+        let id = id.try_to_string(env)?;
+        let app = Runtime::get().and_then(|r| r.app.get());
+        env.new_string(app.and_then(|a| a.play_request(&id)).unwrap_or_default())
+    }
+);
+
+export!(fn Java_me_anishsaha_jellyglass_Native_playerRestored(env, id: JString<'l>) -> () {
+    send(Msg::PlayerRestored { session_id: id.try_to_string(env)? });
+    Ok(())
+});
+
+export!(
+    /// `kind`: 0 started, 1 progress, 2 stopped, 3 the chosen track needs a new stream,
+    /// failed because of 4 a decoder, 5 the network, 6 something else.
+    /// Track numbers are Jellyfin's, -1 for none.
+    fn Java_me_anishsaha_jellyglass_Native_playerEvent(env, id: JString<'l>, kind: jint, position_ms: jlong, paused: jboolean, audio: jint, subtitle: jint) -> () {
+        let event = match kind {
+            0 => PlayerEvent::Started,
+            1 => PlayerEvent::Progress,
+            2 => PlayerEvent::Stopped,
+            3 => PlayerEvent::SwitchTrack,
+            4 => PlayerEvent::Failed(PlayerFailure::Decoder),
+            5 => PlayerEvent::Failed(PlayerFailure::Network),
+            _ => PlayerEvent::Failed(PlayerFailure::Other),
+        };
+        let track = |i: jint| (i >= 0).then_some(i);
+        let state = PlayerState { position_ms, paused, audio_index: track(audio), subtitle_index: track(subtitle) };
+        send(Msg::Player { session_id: id.try_to_string(env)?, event, state, at: now() });
         Ok(())
     }
 );
 
 export!(
-    /// Blocks on the network: call from a worker thread. `level`: 1 convert audio, 2 convert video.
-    /// Returns a new request, "ask" if only converting the video would work, or "" on failure.
-    fn Java_me_anishsaha_jellyglass_Native_convert(env, id: jint, level: jint, position_ms: jlong, audio: jint, subtitle: jint) -> JString<'l> {
-        env.new_string(Runtime::get().map(|r| r.player.convert(id, level, position_ms, audio, subtitle)).unwrap_or_default())
+    /// `what`: 0 the service runs, 1 Android's time limit ended it, 2 Android refused to start it.
+    fn Java_me_anishsaha_jellyglass_Native_downloadService(_env, what: jint) -> () {
+        send(match what {
+            0 => Msg::DownloadServiceStarted,
+            1 => Msg::DownloadServiceStopped(ServiceStop::TimeLimit),
+            _ => Msg::DownloadServiceStopped(ServiceStop::Refused),
+        });
+        Ok(())
+    }
+);
+
+export!(fn Java_me_anishsaha_jellyglass_Native_pauseDownloads(_env) -> () {
+    send(Msg::Download(DownloadCmd::PauseAll));
+    Ok(())
+});
+
+export!(
+    /// For the notification: JSON with `title`, `text` and `percent` (-1: unknown). May wait for a
+    /// frame to be drawn, so not from the main thread.
+    fn Java_me_anishsaha_jellyglass_Native_downloadStatus(env) -> JString<'l> {
+        let summary = Runtime::get().and_then(|r| r.app.get()).map(|a| a.read(|s| s.downloads.summary())).unwrap_or_default();
+        let (title, text, percent) = jellyglass_ui::words::notification(&summary);
+        env.new_string(serde_json::json!({ "title": title, "text": text, "percent": percent.map_or(-1, i64::from) }).to_string())
     }
 );

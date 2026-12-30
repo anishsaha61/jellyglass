@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A tiny Jellyfin behind TLS for the emulator test. Usage: fake_jellyfin.py DIR PORT
-DIR holds server.pem, video.mkv and poster.jpg; every request is appended to DIR/requests.jsonl."""
+DIR holds server.pem, video.mkv and poster.jpg; every request is appended to DIR/requests.jsonl.
+While DIR/down exists every connection is dropped."""
 import json, os, re, ssl, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -13,7 +14,7 @@ LOG = open(os.path.join(DIR, "requests.jsonl"), "a", buffering=1)
 
 def movie(i, resume=0):
     return {
-        "Id": f"m{i}", "Name": f"Test Film {i}", "Type": "Movie", "ProductionYear": 2000 + i, "RunTimeTicks": 180 * TICKS,
+        "Id": f"m{i}", "Name": f"Test Film {i}", "Type": "Movie", "ProductionYear": 2000 + i, "RunTimeTicks": 1000 * TICKS,
         "CommunityRating": 7.5, "Overview": "A film made of coloured bars. परीक्षण फ़िल्म, টেস্ট চলচ্চিত্র।", "ImageTags": {"Primary": "p"}, "BackdropImageTags": ["b"],
         "UserData": {"PlaybackPositionTicks": resume * TICKS, "Played": False}, "MediaSources": [source(i)],
     }
@@ -37,6 +38,11 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def user_data(self, i, change):
+        """As in Jellyfin 12.4: only the fields that are sent change."""
+        MOVIES[i - 1]["UserData"].update(change)
+        self.reply(MOVIES[i - 1]["UserData"])
+
     def reply(self, body, kind="application/json", status=200, extra=()):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
@@ -57,6 +63,9 @@ class H(BaseHTTPRequestHandler):
         self.reply(data[a:b + 1], kind, 206, [("Accept-Ranges", "bytes"), ("Content-Range", f"bytes {a}-{b}/{len(data)}")])
 
     def handle_any(self):
+        if os.path.exists(os.path.join(DIR, "down")):
+            self.close_connection = True
+            return
         url = urlparse(self.path)
         path, q = url.path, {k: v[0] for k, v in parse_qs(url.query).items()}
         n = int(self.headers.get("Content-Length") or 0)
@@ -87,6 +96,10 @@ class H(BaseHTTPRequestHandler):
             return self.file("video.mkv", "video/x-matroska")
         if m := re.fullmatch(r"/Items/m(\d+)/PlaybackInfo", path):
             return self.reply({"MediaSources": [source(int(m[1]))], "PlaySessionId": "ps"})
+        if m := re.fullmatch(r"/UserItems/m(\d+)/UserData", path):
+            return self.user_data(int(m[1]), body)
+        if path == "/System/Configuration":
+            return self.reply({"MinResumePct": 5, "MaxResumePct": 90, "MinResumeDurationSeconds": 60})
         if m := re.fullmatch(r"/Items/m(\d+)", path):
             return self.reply(MOVIES[int(m[1]) - 1])
         if path.startswith("/Sessions/"):

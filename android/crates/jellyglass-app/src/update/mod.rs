@@ -138,10 +138,9 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Back => match s.nav.back() {
             Back::Leave => fx.push(Effect::MoveToBack),
             Back::Handled => {
-                if let Some(key) = s
-                    .current_page()
-                    .filter(|k| s.pages.get(k).is_none_or(|p| p.value.is_none()))
-                {
+                let missing = |k: &PageKey| s.pages.get(k).is_none_or(|p| p.value.is_none());
+                let keys = s.current_page().into_iter().chain(s.season_page());
+                for key in keys.filter(missing).collect::<Vec<_>>() {
                     open_page(s, key, fx);
                 }
             }
@@ -154,6 +153,15 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
             s.sorts.insert(library, sort);
             open_current(s, fx);
         }
+        Msg::SelectSeason {
+            series_id,
+            season_id,
+        } => {
+            s.seasons.insert(series_id, season_id);
+            if let Some(key) = s.season_page() {
+                open_page(s, key, fx);
+            }
+        }
         Msg::PageCached { key, page } => {
             let Some((mut page, at)) = page else { return };
             s.overlay_pending(|f| page.for_each(f));
@@ -161,6 +169,7 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
             if let Some(load) = s.pages.get_mut(&key).filter(|p| p.value.is_none()) {
                 load.value = Some(page);
                 load.fetched_at = Some(at);
+                pick_season(s, &key, fx);
             }
         }
         Msg::PageLoaded {
@@ -178,6 +187,7 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
                 .is_some_and(|p| p.finish(generation, result, at))
             {
                 heard(s, error.as_ref(), fx);
+                pick_season(s, &key, fx);
             }
         }
         Msg::MoreLoaded {
@@ -321,7 +331,13 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
         | Msg::Jobs { .. }
         | Msg::DownloadFailed(_)
         | Msg::DownloadServiceStarted
-        | Msg::DownloadServiceStopped(_) => downloads::step(s, msg, fx),
+        | Msg::DownloadServiceStopped(_) => {
+            let before = s.downloads.items.len();
+            downloads::step(s, msg, fx);
+            if s.downloads.items.len() != before {
+                keep_artwork(s, fx);
+            }
+        }
 
         Msg::OpenSection(_)
         | Msg::LookupInput(_)
@@ -349,6 +365,7 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
 fn local(s: &mut State, d: LocalData, fx: &mut Fx) {
     s.ready = true;
     s.account = d.account;
+    s.login.expired = d.expired;
     s.settings = d.settings;
     s.nav = d.nav;
     s.requests.radarr.config = d.radarr;
@@ -363,6 +380,9 @@ fn local(s: &mut State, d: LocalData, fx: &mut Fx) {
         s.notify(Level::Error, "Saved data on this phone was damaged and had to be reset. Your downloads are still here.");
     }
     playback::recover(s, d.playbacks, fx);
+    if !s.downloads.items.is_empty() {
+        keep_artwork(s, fx);
+    }
     refresh(s, fx);
     sync(s, true, fx);
 }
@@ -405,12 +425,20 @@ fn signed_in(s: &mut State, account: Account, fx: &mut Fx) {
     s.account = Some(account);
     s.connection = Connection::Online;
     fx.push(Effect::LoadOutbox);
+    if !s.downloads.items.is_empty() {
+        keep_artwork(s, fx);
+    }
     refresh(s, fx);
+}
+
+fn keep_artwork(s: &State, fx: &mut Fx) {
+    fx.push(Effect::SyncArtwork(s.downloads.artwork()));
 }
 
 /// Drop everything on screen that belongs to one user.
 fn forget_user(s: &mut State) {
     s.pages.clear();
+    s.seasons.clear();
     s.pending.clear();
     s.syncing = None;
     s.search = Search::default();
@@ -454,6 +482,9 @@ fn heard(s: &mut State, error: Option<&AppError>, fx: &mut Fx) {
             if s.connection != Connection::Online {
                 s.connection = Connection::Online;
                 sync(s, true, fx);
+                if !s.downloads.items.is_empty() {
+                    keep_artwork(s, fx); // some may be missing because the server was away
+                }
             }
         }
     }
@@ -464,7 +495,7 @@ fn heard(s: &mut State, error: Option<&AppError>, fx: &mut Fx) {
 /// Load whatever is on screen again.
 fn refresh(s: &mut State, fx: &mut Fx) {
     match (s.nav.tab, s.current_page()) {
-        (_, Some(key)) => open_page(s, key, fx),
+        (_, Some(_)) => open_current(s, fx),
         (Tab::Search, _) => search(s, fx),
         (Tab::Requests, _) => requests::refresh(s, fx),
         (Tab::Downloads, _) => fx.push(Effect::Download(DownloadCmd::Refresh)),
@@ -473,8 +504,33 @@ fn refresh(s: &mut State, fx: &mut Fx) {
 }
 
 fn open_current(s: &mut State, fx: &mut Fx) {
-    if let Some(key) = s.current_page() {
+    for key in s.current_page().into_iter().chain(s.season_page()) {
         open_page(s, key, fx);
+    }
+}
+
+/// Which episodes a series page starts with: the season being watched, else the first that is not
+/// Specials. An earlier choice stays unless that season is gone.
+fn pick_season(s: &mut State, key: &PageKey, fx: &mut Fx) {
+    let PageKey::Item { id } = key else { return };
+    let Some(PageData::Item(d)) = s.pages.get(key).and_then(|p| p.value.as_ref()) else {
+        return;
+    };
+    let exists = |id: &String| d.seasons.iter().any(|x| x.id == *id);
+    if d.seasons.is_empty() || s.seasons.get(id).is_some_and(exists) {
+        return;
+    }
+    let watching = d.next_up.as_ref().and_then(|n| n.season_id.clone());
+    let regular = || d.seasons.iter().find(|x| x.index_number != Some(0));
+    let season_id = watching
+        .filter(exists)
+        .or_else(|| regular().or(d.seasons.first()).map(|x| x.id.clone()));
+    s.seasons
+        .insert(id.clone(), season_id.unwrap_or_default());
+    if s.current_page().as_ref() == Some(key) {
+        if let Some(key) = s.season_page() {
+            open_page(s, key, fx);
+        }
     }
 }
 
@@ -484,9 +540,15 @@ fn open_page(s: &mut State, key: PageKey, fx: &mut Fx) {
         return;
     }
     if s.pages.len() >= PAGES_IN_MEMORY && !s.pages.contains_key(&key) {
-        let nav = &s.nav;
-        s.pages
-            .retain(|k, _| *k == PageKey::Home || nav.routes().any(|r| r.needs(k)));
+        let (nav, seasons) = (&s.nav, &s.seasons);
+        s.pages.retain(|k, _| match k {
+            PageKey::Home => true,
+            PageKey::Season {
+                series_id,
+                season_id,
+            } if seasons.get(series_id) == Some(season_id) => true,
+            _ => nav.routes().any(|r| r.needs(k)),
+        });
     }
     let load = s.pages.entry(key.clone()).or_default();
     if load.value.is_none() && !load.refreshing {
@@ -548,7 +610,11 @@ fn refresh_watch_pages(s: &mut State, fx: &mut Fx) {
         return;
     }
     let current = s.current_page().filter(|k| *k != PageKey::Home);
-    for key in current.into_iter().chain([PageKey::Home]) {
+    for key in current
+        .into_iter()
+        .chain(s.season_page())
+        .chain([PageKey::Home])
+    {
         if s.pages.contains_key(&key) {
             reload(s, key, fx);
         }

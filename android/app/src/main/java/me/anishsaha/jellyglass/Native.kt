@@ -5,7 +5,11 @@ import android.view.Surface
 
 /** Kotlin -> Rust. See crates/jellyglass-android/src/exports.rs. */
 object Native {
-    @JvmStatic external fun init(context: Context, startup: String)
+    /** On the main thread, before anything else. */
+    @JvmStatic external fun init()
+
+    /** Opens everything on disk: once, on a worker thread. */
+    @JvmStatic external fun start(context: Context, startup: String)
 
     @JvmStatic external fun surfaceChanged(surface: Surface, width: Int, height: Int, density: Float)
     @JvmStatic external fun surfaceDestroyed()
@@ -16,9 +20,16 @@ object Native {
     @JvmStatic external fun key(key: Int)
     @JvmStatic external fun back()
 
-    @JvmStatic external fun playRequest(id: Int): String
-    @JvmStatic external fun playerEvent(id: Int, kind: Int, positionMs: Long, paused: Boolean, audio: Int, subtitle: Int)
+    @JvmStatic external fun visible(on: Boolean)
+    @JvmStatic external fun networkAvailable()
 
-    /** Blocks on the network. */
-    @JvmStatic external fun convert(id: Int, level: Int, positionMs: Long, audio: Int, subtitle: Int): String
+    @JvmStatic external fun playRequest(id: String): String
+    @JvmStatic external fun playerRestored(id: String)
+    @JvmStatic external fun playerEvent(id: String, kind: Int, positionMs: Long, paused: Boolean, audio: Int, subtitle: Int)
+
+    @JvmStatic external fun downloadService(what: Int)
+    @JvmStatic external fun pauseDownloads()
+
+    /** May wait a moment: not on the main thread. */
+    @JvmStatic external fun downloadStatus(): String
 }

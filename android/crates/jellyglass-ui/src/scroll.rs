@@ -173,6 +173,14 @@ impl Scroll {
         self.states.remove(&id);
     }
 
+    /// Move by `by`, e.g. to bring a text field out from under the keyboard. May go beyond the end;
+    /// it springs back unless the content has grown by then.
+    pub fn nudge(&mut self, id: Id, by: f32) {
+        let s = self.states.entry(id).or_default();
+        s.offset = (s.offset + by).max(0.0);
+        s.velocity = 0.0;
+    }
+
     /// Smoothly return to the top, for a second tap on the current tab.
     pub fn glide_to_top(&mut self, id: Id) {
         if let Some(s) = self.states.get_mut(&id) {
