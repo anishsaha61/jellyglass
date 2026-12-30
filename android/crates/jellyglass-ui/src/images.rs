@@ -222,7 +222,13 @@ fn load((art, usage): &Key, cache: &DiskCache, app: &App, artwork: &Artwork) -> 
     let width = if let Use::Picture(w) = usage { *w } else { 160 };
     let (bytes, cached_as) = match art {
         Art::Jellyfin(image) => {
-            let client = app.client();
+            // Right after the start the saved pages are on screen a moment before there is a client.
+            let client = (0..15).find_map(|i| {
+                if i > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                app.client()
+            });
             let key = client.as_ref().and_then(|c| c.session()).map(|s| cache_key(&s.server_url, image, width));
             // The cache first: it has the right size. A picture saved for a download needs no server.
             let bytes = key.as_ref().and_then(|k| cache.get(k)).or_else(|| artwork.get(image)).or_else(|| fetch(client.as_ref()?, cache, image, width).map_err(|e| log::debug!("image: {e}")).ok());
