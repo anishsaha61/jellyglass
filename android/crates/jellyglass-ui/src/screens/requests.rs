@@ -1,18 +1,19 @@
 //! Sonarr and Radarr: search and add, queue, missing, calendar.
 
-use super::title;
+use super::{title, torrents::Torrents};
 use crate::{images::Art, scroll::Axis, theme::*, widgets::*, Cx, Keyboard};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{pos2, vec2, Color32, Id, Rect, Ui};
 use egui_phosphor::regular as ph;
 use jellyglass_app::{
+    qbit::Filter,
     arr::{format, names::episode_code, ActionState, CalendarEntry, Command, Image, MissingEntry, QueueItem, QueueState, ReleaseTarget, Service},
     ArrAction, Load, Media, Msg, Overlay, Section, State, Tab,
 };
 use std::collections::HashSet;
 
 pub(crate) const BOTH: [Service; 2] = [Service::Radarr, Service::Sonarr];
-const SECTIONS: [(Section, &str); 4] = [(Section::Search, "Search"), (Section::Queue, "Queue"), (Section::Missing, "Missing"), (Section::Calendar, "Calendar")];
+const SECTIONS: [(Section, &str); 5] = [(Section::Search, "Search"), (Section::Queue, "Queue"), (Section::Torrents, "Torrents"), (Section::Missing, "Missing"), (Section::Calendar, "Calendar")];
 
 #[derive(Default)]
 pub struct Requests {
@@ -29,22 +30,22 @@ fn kind(service: Service) -> &'static str {
 }
 
 impl Requests {
-    pub(crate) fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, s: &State, top: f32, id: Id) -> f32 {
-        let screen = ui.max_rect();
+    pub(crate) fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, s: &State, torrents: &mut Torrents, top: f32, id: Id) -> f32 {
         let mut y = title(ui, cx, top, "Requests");
-        if BOTH.iter().all(|v| s.requests.server(*v).config.is_none()) {
-            icon(ui.painter(), pos2(screen.center().x, y + 90.0), ph::STACK_PLUS, 44.0, TEXT_3, false);
-            centred(ui.painter(), pos2(screen.center().x, y + 136.0), "Connect Radarr and Sonarr", HEADING, TEXT, screen.width() - 40.0);
-            centred(ui.painter(), pos2(screen.center().x, y + 162.0), "Search, add and follow films and series from here.", BODY, TEXT_2, screen.width() - 40.0);
-            let r = Rect::from_center_size(pos2(screen.center().x, y + 212.0), vec2(180.0, 48.0));
-            if button(ui, cx, r, "Set up", None, Tone::Accent, id.with("setup")) {
-                cx.send(Msg::SelectTab(Tab::Settings));
-            }
-            return y + 250.0;
+        let arr = BOTH.iter().any(|v| s.requests.server(*v).config.is_some());
+        if !arr && s.qbit.config.is_none() {
+            return set_up(ui, cx, y, "Connect your servers", "Radarr, Sonarr and qBittorrent.", id);
         }
         super::home::pull_to_refresh(ui, cx, id);
         y = self.sections(ui, cx, s, y, id);
+        if s.requests.section == Section::Torrents {
+            return torrents.draw(ui, cx, s, y, id);
+        }
+        if !arr {
+            return set_up(ui, cx, y, "Connect Radarr and Sonarr", "Search, add and follow films and series from here.", id);
+        }
         match s.requests.section {
+            Section::Torrents => y,
             Section::Search => self.search(ui, cx, s, y, id),
             Section::Queue => queue(ui, cx, s, y, id),
             Section::Missing => self.missing(ui, cx, s, y, id),
@@ -60,6 +61,7 @@ impl Requests {
         for (section, name) in SECTIONS {
             let count: usize = match section {
                 Section::Queue => BOTH.iter().filter_map(|v| s.requests.server(*v).queue.value.as_ref()).map(|q| q.total).sum(),
+                Section::Torrents => s.qbit.main.count(Filter::Downloading),
                 _ => 0,
             };
             let label = if count > 0 { format!("{name} {count}") } else { name.to_owned() };
@@ -226,13 +228,30 @@ fn section_title(ui: &Ui, y: f32, name: &str) -> f32 {
     y + 40.0
 }
 
+/// Nothing to show before a server is connected.
+pub(crate) fn set_up(ui: &Ui, cx: &mut Cx, y: f32, what: &str, why: &str, id: Id) -> f32 {
+    let screen = ui.max_rect();
+    let at = |dy: f32| pos2(screen.center().x, y + dy);
+    icon(ui.painter(), at(90.0), ph::STACK_PLUS, 44.0, TEXT_3, false);
+    centred(ui.painter(), at(136.0), what, HEADING, TEXT, screen.width() - 40.0);
+    centred(ui.painter(), at(162.0), why, BODY, TEXT_2, screen.width() - 40.0);
+    if button(ui, cx, Rect::from_center_size(at(212.0), vec2(180.0, 48.0)), "Set up", None, Tone::Accent, id.with("setup")) {
+        cx.send(Msg::SelectTab(Tab::Settings));
+    }
+    y + 250.0
+}
+
 /// What went wrong with a server, with its advice. Returns the y below.
 pub(crate) fn trouble<T>(ui: &Ui, y: f32, service: Service, load: &Load<T>) -> f32 {
+    trouble_with(ui, y, service.label(), load)
+}
+
+pub(crate) fn trouble_with<T>(ui: &Ui, y: f32, name: &str, load: &Load<T>) -> f32 {
     let Some(e) = load.error.as_ref().filter(|_| !load.refreshing) else { return y };
     let s = ui.max_rect();
     let w = s.width() - 2.0 * MARGIN;
     let y = text(ui.painter(), pos2(s.left() + MARGIN, y), &e.message, LABEL, DANGER, w, 3).bottom() + 2.0;
-    let hint = if e.detail.is_empty() { format!("Check {} in Settings.", service.label()) } else { e.detail.clone() };
+    let hint = if e.detail.is_empty() { format!("Check {name} in Settings.") } else { e.detail.clone() };
     text(ui.painter(), pos2(s.left() + MARGIN, y), &hint, CAPTION, TEXT_2, w, 5).bottom() + 16.0
 }
 

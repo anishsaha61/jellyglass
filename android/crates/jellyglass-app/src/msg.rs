@@ -11,6 +11,7 @@ use jellyglass_core::{
     playback::{Conversion, PlayerState, Report},
 };
 use jellyglass_downloads::{Event, RecoveryIssue, Snapshot};
+use jellyglass_qbit as qbit;
 use jellyglass_store::{PlaybackSession, Progress};
 use std::fmt;
 
@@ -29,6 +30,7 @@ pub enum Timer {
     Search,
     Lookup,
     QueuePoll,
+    TorrentPoll,
     /// No player came back for the playbacks an earlier process left behind.
     DiscardInterrupted,
 }
@@ -81,6 +83,7 @@ pub struct LocalData {
     pub issues: Vec<RecoveryIssue>,
     pub radarr: Option<ArrInfo>,
     pub sonarr: Option<ArrInfo>,
+    pub qbit: Option<QbitInfo>,
     /// The database had to be replaced by an empty one.
     pub database_reset: bool,
 }
@@ -269,6 +272,14 @@ pub enum Msg {
         title: String,
         year: Option<i64>,
     },
+    /// Test and save. An existing setup stays if the test fails.
+    SaveQbit {
+        url: String,
+        username: String,
+        password: Secret,
+    },
+    ForgetQbit,
+    Torrent(qbit::Action),
 
     // ---- from the platform
     /// First message of the process.
@@ -375,6 +386,27 @@ pub enum Msg {
         result: Result<(), AppError>,
     },
     FoundInJellyfin(Result<Option<String>, AppError>),
+    QbitSaved {
+        generation: u64,
+        result: Result<(qbit::Server, QbitInfo), AppError>,
+        at: i64,
+    },
+    TorrentsSynced {
+        generation: u64,
+        result: Result<Box<qbit::Delta>, AppError>,
+        at: i64,
+    },
+    TorrentLoaded {
+        generation: u64,
+        hash: String,
+        result: Result<qbit::Details, AppError>,
+        at: i64,
+    },
+    TorrentDone {
+        generation: u64,
+        action: qbit::Action,
+        result: Result<(), AppError>,
+    },
     Timer {
         timer: Timer,
         generation: u64,
@@ -495,6 +527,27 @@ pub enum Effect {
         service: arr::Service,
         title: String,
         year: Option<i64>,
+    },
+
+    SaveQbit {
+        generation: u64,
+        url: String,
+        username: String,
+        password: Secret,
+    },
+    ForgetQbit,
+    /// `rid`: of the last answer that was applied.
+    SyncTorrents {
+        generation: u64,
+        rid: i64,
+    },
+    LoadTorrent {
+        generation: u64,
+        hash: String,
+    },
+    TorrentAct {
+        generation: u64,
+        action: qbit::Action,
     },
 
     StartTimer {

@@ -48,6 +48,7 @@ the glass. winit is not used: it allows one event loop per process, and its Andr
   The player: [below](#the-player).
 - Download films, episodes and seasons over several connections, in the background, and play them offline. Progress made
   offline is sent later with its original date, unless the server has something newer.
+- qBittorrent on the server (Settings, then Requests > Torrents): follow, pause, force, check, reorder, limit, delete and add torrents. [Below](#qbittorrent).
 - Radarr and Sonarr (Settings): search and add, queue, missing (one entry per series), calendar, interactive search.
 
 Downloads belong to the app: uninstalling deletes them. From Android 15 on, background downloads get six hours a day; after
@@ -79,6 +80,20 @@ Buttons above the seek bar, and touches anywhere on the picture:
 
 There is no audio delay: Media3 has no such setting, and shifting its audio clock breaks the sync it keeps itself.
 
+## qBittorrent
+
+Settings > qBittorrent takes the address of its Web UI (with the path if a proxy adds one), user name and password. For
+qBittorrent 4.1 and newer; it must have "Web User Interface" switched on.
+
+- With `http://` the password travels unencrypted; the app says so. The app follows no redirects, so enter the `https://`
+  address if a proxy redirects to it. A private CA works like for the other servers.
+- "Refused this address": qBittorrent checks the name and port it is called by. Behind a proxy or a changed Docker port, add the
+  name under Web UI > Server domains, or switch off Host header validation.
+- A wrong password is tried once, never again by itself, because qBittorrent bans a phone after five failures.
+- Password and session are kept like the other secrets, encrypted with a key of the Android Keystore, and are deleted by "Sign out".
+- The list is refreshed every two seconds while it is on screen, and never in the background.
+- Not there: .torrent files from the phone, choosing files, categories and tags of existing torrents, API keys (5.2 and newer).
+
 ## Develop
 
     cargo test --workspace
@@ -90,8 +105,13 @@ With `home` as a third argument it shows only the home page, on phones and table
 `shot` signs in as demo / demo and expects a mock server's titles; for the request screens also a Radarr on port 17878 and a
 Sonarr on 18989, e.g. `ci/fake_arr.py DIR 17878 18989` (DIR with a `poster.jpg` and no `server.pem`).
 
+With `qbit ADDRESS` as further arguments it shows only qBittorrent, against `ci/fake_qbit.py DIR PORT 5.3`. The fake follows the
+source of 4.6, 5.1 and 5.3. To run the client against a real one (it adds a torrent and deletes it):
+
+    QBIT_URL=127.0.0.1:8080 QBIT_USER=admin QBIT_PASSWORD=... cargo test -p jellyglass-qbit real_server -- --nocapture
+
 CI builds the APK (`build-native.sh`, then Gradle) and runs it in Android 14 and 15 emulators against small fake servers with
 a private CA (`ci/`): untrusted certificate, user-installed CA, sign-in, browsing, playback, killed processes, offline pages
-and progress, downloads (notification, pause, kill, offline playback, Android 15's time limit), Radarr and Sonarr. Buttons are
+and progress, downloads (notification, pause, kill, offline playback, Android 15's time limit), Radarr, Sonarr and qBittorrent. Buttons are
 found by name: with `adb shell setprop debug.jellyglass.trace 1` the app logs what is on screen and where.
-No fake proves anything about a real Jellyfin, Radarr or Sonarr.
+No fake proves anything about a real Jellyfin, Radarr or Sonarr. The qBittorrent client was also run against real 4.6.3 and 5.1.2 (December 2026).

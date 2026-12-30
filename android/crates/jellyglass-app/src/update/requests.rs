@@ -170,6 +170,7 @@ pub(super) fn refresh(s: &mut State, fx: &mut Fx) {
     let query = match s.requests.section {
         Section::Search => return lookup(s, fx),
         Section::Queue => return poll(s, fx),
+        Section::Torrents => return super::qbit::sync(s, fx),
         Section::Missing => ArrQuery::Missing,
         Section::Calendar => ArrQuery::Calendar,
     };

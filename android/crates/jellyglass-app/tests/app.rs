@@ -613,3 +613,94 @@ fn radarr_is_tested_saved_and_linked_to_jellyfin_items() {
     save(&app, Service::Radarr, "");
     until(&app, "kept key", |s| s.requests.radarr.test.value.is_some());
 }
+
+/// Against `ci/fake_qbit.py`. Needs `python3`.
+#[test]
+fn qbittorrent_is_remembered_and_forgotten() {
+    const PASSWORD: &str = "p&ss+w0rd %41";
+    struct Fake(std::process::Child);
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ci/fake_qbit.py");
+    let mut fake = Fake(
+        std::process::Command::new("python3")
+            .arg(script)
+            .arg(dir.path())
+            .args(["0", "5.3"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut port = String::new();
+    BufReader::new(fake.0.stdout.take().unwrap())
+        .read_line(&mut port)
+        .unwrap();
+    let address = format!("127.0.0.1:{}", port.trim());
+    let requests = |path: &str| {
+        let log = std::fs::read_to_string(dir.path().join("qbit.jsonl")).unwrap();
+        log.lines().filter(|l| l.contains(path)).count()
+    };
+    let secret = || std::fs::read_to_string(dir.path().join("secrets/qbittorrent")).ok();
+
+    let (url, _server) = server();
+    let (app, _) = start(dir.path());
+    sign_in(&app, &url);
+    let save = |app: &App, password: &str| {
+        app.send(Msg::SaveQbit {
+            url: address.clone(),
+            username: "admin".into(),
+            password: Secret(password.into()),
+        })
+    };
+    save(&app, "wrong");
+    until(&app, "refused", |s| s.qbit.test.error.is_some());
+    assert!(app.read(|s| s.qbit.config.is_none() && s.account.is_some()) && secret().is_none());
+    save(&app, PASSWORD);
+    until(&app, "saved", |s| s.qbit.config.is_some());
+    assert_eq!(requests("sync/maindata"), 0, "not on screen");
+    app.send(Msg::SelectTab(Tab::Requests));
+    until(&app, "torrents", |s| s.qbit.main.torrents.len() > 5);
+    let seen = app.read(|s| s.qbit.main.rid);
+    until(&app, "and their changes", |s| s.qbit.main.rid > seen);
+    assert!(!app.read(|s| format!("{s:?}")).contains(PASSWORD));
+
+    app.send(Msg::Hidden);
+    until(&app, "hidden", |s| !s.visible && !s.qbit.sync.refreshing);
+    let n = requests("sync/maindata");
+    std::thread::sleep(Duration::from_millis(2600));
+    assert_eq!(requests("sync/maindata"), n, "silent in the background");
+    drop(app);
+
+    // The next start goes on with the saved session.
+    let logins = requests("auth/login");
+    let (app, _) = start(dir.path());
+    app.send(Msg::SelectTab(Tab::Requests));
+    until(&app, "torrents again", |s| s.qbit.main.torrents.len() > 5);
+    assert_eq!(requests("auth/login"), logins);
+    // An expired session is replaced, also in the file.
+    let before = secret().unwrap();
+    std::fs::write(dir.path().join("qbit-expire"), "").unwrap();
+    wait("new session stored", || {
+        secret().filter(|s| *s != before && s.contains("QBT_SID_"))
+    });
+    assert_eq!(requests("auth/login"), logins + 1);
+
+    let database = ["jellyglass.db", "jellyglass.db-wal"]
+        .map(|f| std::fs::read(dir.path().join(f)).unwrap_or_default());
+    for part in ["w0rd", "QBT_SID", "Neon.Harbor"] {
+        let found = |d: &Vec<u8>| d.windows(part.len()).any(|w| w == part.as_bytes());
+        assert!(!database.iter().any(found), "{part} is in the database");
+    }
+    app.send(Msg::ForgetQbit);
+    wait("signed out", || {
+        (requests("auth/logout") == 1 && secret().is_none()).then_some(())
+    });
+    drop(app);
+    let (app, _) = start(dir.path());
+    assert!(app.read(|s| s.qbit.config.is_none()));
+}

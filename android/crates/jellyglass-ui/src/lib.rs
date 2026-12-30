@@ -20,7 +20,7 @@ use jellyglass_app::{
     core::{images::Artwork, models::Item, models::Kind},
     Collection, Msg, PlayFrom, Route, State, Tab,
 };
-use screens::{add::Add, library, login::Login, releases::Releases, requests::Requests, search::Search, settings::ArrForms};
+use screens::{add::Add, library, login::Login, releases::Releases, requests::Requests, search::Search, settings::{ArrForms, QbitForm}, torrents::Torrents};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -148,6 +148,17 @@ impl Cx {
             self.marks.push((name.to_owned(), rect));
         }
     }
+
+    pub(crate) fn trace_len(&self) -> usize {
+        self.marks.len()
+    }
+
+    /// Tell equal choices of different things apart.
+    pub(crate) fn prefix_marks(&mut self, from: usize, prefix: &str) {
+        for m in &mut self.marks[from..] {
+            m.0 = format!("{prefix} {}", m.0);
+        }
+    }
 }
 
 /// Unix milliseconds, for messages that carry the time.
@@ -174,6 +185,8 @@ struct Forms {
     add: Add,
     releases: Releases,
     arr: ArrForms,
+    qbit: QbitForm,
+    torrents: Torrents,
 }
 
 pub struct Ui {

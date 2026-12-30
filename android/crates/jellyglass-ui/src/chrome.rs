@@ -8,7 +8,7 @@ use crate::{
 };
 use egui::{pos2, vec2, Align2, Area, Color32, Context, Id, LayerId, Mesh, Order, Pos2, Rect, Sense, Shape, Ui};
 use egui_phosphor::regular as ph;
-use jellyglass_app::{arr::releases::warning_reasons, ArrAction, DownloadCmd, Msg, Overlay, Route, Sort, State, Tab};
+use jellyglass_app::{arr::releases::warning_reasons, qbit::Action as TorrentAction, ArrAction, DownloadCmd, Msg, Overlay, Route, Sort, State, Tab};
 
 /// Space the tab bar takes at the bottom, above the system inset.
 pub const BAR_SPACE: f32 = 86.0;
@@ -288,8 +288,15 @@ pub fn overlay(ctx: &Context, cx: &mut Cx, s: &State, o: &Overlay, form: &mut Di
                 cx.send(Msg::Arr(*service, ArrAction::Delete { id: *id, delete_files: form.on[0] }));
             }
         }
+        Overlay::ConfirmDeleteTorrent { hash } => {
+            let name = s.qbit.main.torrents.get(hash).map_or("This torrent", |t| t.name.as_str());
+            let body = format!("{name} will be removed from qBittorrent.");
+            if dialog(ctx, cx, form, danger("Delete torrent?", &body, &["Also delete its files on the server"], "Delete")) {
+                cx.send(Msg::Torrent(TorrentAction::Delete { hash: hash.clone(), files: form.on[0] }));
+            }
+        }
         // Drawn as pages.
-        Overlay::AddMedia { .. } | Overlay::Releases { .. } => {}
+        Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits => {}
     }
     if close && cx.acts.is_empty() {
         cx.send(Msg::CloseOverlay);

@@ -12,6 +12,7 @@ use jellyglass_core::{
     playback::Conversion,
 };
 use jellyglass_downloads::{RecoveryIssue, Snapshot, Status};
+use jellyglass_qbit as qbit;
 use jellyglass_store::{PlaybackSession, Progress};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -429,6 +430,8 @@ pub enum Section {
     #[default]
     Search,
     Queue,
+    /// What qBittorrent is doing on the server.
+    Torrents,
     Missing,
     Calendar,
 }
@@ -477,6 +480,55 @@ impl Requests {
                 "Can't reach {}. Requests are not saved for later.",
                 s.label()
             )),
+            _ => None,
+        }
+    }
+}
+
+// ---- qBittorrent ----------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QbitInfo {
+    pub url: String,
+    pub username: String,
+    pub encrypted: bool,
+}
+
+/// Followed only while the torrents are on screen. Nothing of it is written to disk.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Qbit {
+    pub config: Option<QbitInfo>,
+    /// "Test and save".
+    pub test: Load<qbit::Server>,
+    pub main: qbit::Main,
+    /// How the last update of `main` went. `value` is set once there was one.
+    pub sync: Load<()>,
+    /// The torrent whose page is open.
+    pub details: Option<(String, Load<qbit::Details>)>,
+    /// Running actions, by `Action::key`. They stay until the list shows their effect.
+    pub busy: HashSet<String>,
+    /// Done, waiting for the next list.
+    pub(crate) settling: HashSet<String>,
+    /// The torrents are on screen and being followed.
+    pub(crate) live: bool,
+    /// Tells answers to actions of an earlier setup.
+    pub(crate) setup: u64,
+    pub(crate) poll_generation: u64,
+    pub(crate) polls: u32,
+}
+
+impl Qbit {
+    pub fn is_busy(&self, action: &qbit::Action) -> bool {
+        self.busy.contains(&action.key())
+    }
+
+    /// Why nothing can be done right now, or `None`.
+    pub fn blocked(&self) -> Option<&'static str> {
+        match (&self.config, &self.sync.error) {
+            (None, _) => Some("qBittorrent is not set up. Add it in Settings."),
+            (_, Some(e)) if is_offline(e) => {
+                Some("Can't reach qBittorrent. Nothing is saved for later.")
+            }
             _ => None,
         }
     }
@@ -541,6 +593,7 @@ pub struct State {
     pub playing: Option<Playing>,
     pub preparing: Option<Preparing>,
     pub requests: Requests,
+    pub qbit: Qbit,
     pub settings: Settings,
     pub notices: Vec<Notice>,
     /// Watch state the server does not know yet, by item id. Laid over every page.

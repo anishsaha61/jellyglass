@@ -2,6 +2,7 @@
 
 mod downloads;
 mod playback;
+mod qbit;
 mod requests;
 
 use crate::{
@@ -22,6 +23,7 @@ const SEARCH_DELAY_MS: u64 = 300;
 pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
     let mut fx = Vec::new();
     step(state, msg, &mut fx);
+    qbit::follow(state, &mut fx);
     fx
 }
 
@@ -131,6 +133,7 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
                 requests::load_choices(s, service, fx);
             }
             s.nav.overlays.push(overlay);
+            qbit::load_open(s, fx);
         }
         Msg::CloseOverlay => {
             s.nav.overlays.pop();
@@ -357,6 +360,18 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
             timer: Timer::Lookup | Timer::QueuePoll,
             ..
         } => requests::step(s, msg, fx),
+
+        Msg::SaveQbit { .. }
+        | Msg::ForgetQbit
+        | Msg::Torrent(_)
+        | Msg::QbitSaved { .. }
+        | Msg::TorrentsSynced { .. }
+        | Msg::TorrentLoaded { .. }
+        | Msg::TorrentDone { .. }
+        | Msg::Timer {
+            timer: Timer::TorrentPoll,
+            ..
+        } => qbit::step(s, msg, fx),
     }
 }
 
@@ -370,6 +385,8 @@ fn local(s: &mut State, d: LocalData, fx: &mut Fx) {
     s.nav = d.nav;
     s.requests.radarr.config = d.radarr;
     s.requests.sonarr.config = d.sonarr;
+    s.qbit.config = d.qbit;
+    qbit::choose_section(s);
     add_pending(s, d.outbox);
     fx.push(Effect::SetDownloadLimits {
         connections: s.settings.download_connections,

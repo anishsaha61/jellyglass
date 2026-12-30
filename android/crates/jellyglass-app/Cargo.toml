@@ -10,6 +10,7 @@ publish.workspace = true
 jellyglass-arr = { path = "../jellyglass-arr" }
 jellyglass-core = { path = "../jellyglass-core" }
 jellyglass-downloads = { path = "../jellyglass-downloads" }
+jellyglass-qbit = { path = "../jellyglass-qbit" }
 jellyglass-store = { path = "../jellyglass-store" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 log.workspace = true

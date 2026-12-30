@@ -1,6 +1,7 @@
 //! Drive the real app against a Jellyfin server and write PNGs of each screen at phone size.
 //! `cargo run -p jellyglass-ui --example shot -- http://127.0.0.1:8196 OUTDIR` (user demo / demo)
 //! With `home` as a third argument: only the home page, on phones and tablets, both ways up.
+//! With `qbit ADDRESS`: only qBittorrent, against `ci/fake_qbit.py` at that address.
 
 use egui::{pos2, vec2, Event, Key, PointerButton, Pos2, RawInput, Rect};
 use jellyglass_app::{
@@ -265,7 +266,13 @@ fn main() {
     p.insets.keyboard = 0.0;
     p.until("home", |s| s.home().is_some());
     p.settle(1.0);
-    if args.next().as_deref() == Some("home") {
+    let mode = args.next();
+    if mode.as_deref() == Some("qbit") {
+        torrents(&mut p, &args.next().expect("address of fake_qbit.py"));
+        let _ = std::fs::remove_dir_all(state);
+        return;
+    }
+    if mode.as_deref() == Some("home") {
         p.pace = Some(0.05);
         home(&mut p, &args.next().unwrap_or_default());
         let _ = std::fs::remove_dir_all(state);
@@ -406,6 +413,96 @@ fn browse(p: &mut Phone) {
     p.ui.back();
     p.press("Home");
     p.settle(0.3);
+}
+
+fn torrents(p: &mut Phone, address: &str) {
+    p.slow_frame = Duration::ZERO;
+    p.press("Requests");
+    p.shot("phone-01-not-set-up");
+    p.press("Set up");
+    p.scroll(400.0);
+    p.shot("phone-02-form");
+    p.press("qBittorrent address, e.g. 192.168.0.111:8080");
+    p.type_text(address);
+    p.press("qBittorrent user name");
+    p.type_text("admin");
+    p.press("qBittorrent password");
+    p.type_text("wrong");
+    p.enter();
+    p.until("refused", |s| s.qbit.test.error.is_some());
+    p.settle(0.3);
+    p.scroll(200.0);
+    p.shot("phone-03-wrong-password");
+    p.press("qBittorrent password");
+    for _ in 0..5 {
+        p.frame(vec![Event::Key { key: Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+    }
+    p.type_text("p&ss+w0rd %41");
+    p.enter();
+    p.until("saved", |s| s.qbit.config.is_some());
+    p.settle(0.3);
+    p.shot("phone-04-saved");
+    let tablet = |p: &mut Phone, land: bool| {
+        p.size = if land { [2560, 1600] } else { [1600, 2560] };
+        p.insets = Insets { top: 24.0, bottom: 20.0, ..Default::default() };
+        p.settle(0.4);
+    };
+    let phone = (p.size, p.insets);
+    for name in ["phone", "tablet", "tablet-land"] {
+        (p.size, p.insets) = phone;
+        if name != "phone" {
+            tablet(p, name == "tablet-land");
+        }
+        p.press("Requests");
+        p.until("torrents", |s| !s.qbit.main.torrents.is_empty());
+        p.shot(&format!("{name}-10-list"));
+        p.scroll(420.0);
+        p.shot(&format!("{name}-11-list-end"));
+        p.scroll(-900.0);
+        p.press("sort torrents");
+        p.press("Progress");
+        p.shot(&format!("{name}-12-sorted"));
+        p.press("Added");
+        p.press("sort torrents");
+        p.press("torrents Paused");
+        p.shot(&format!("{name}-13-paused"));
+        p.press("torrents All");
+        p.press("torrent Neon.Harbor.2009.1080p.BluRay.x264-FAKE");
+        p.until("details", |s| s.qbit.details.as_ref().is_some_and(|d| d.1.value.is_some()));
+        p.shot(&format!("{name}-20-torrent"));
+        for i in 1..if name == "phone" { 4 } else { 2 } {
+            p.scroll(600.0);
+            p.shot(&format!("{name}-2{i}-torrent"));
+        }
+        p.scroll(-900.0);
+        p.scroll(-900.0);
+        p.scroll(-900.0);
+        p.press("Delete");
+        p.shot(&format!("{name}-30-delete"));
+        p.ui.back();
+        p.ui.back();
+        p.press("speed limits");
+        p.press("Download limit Other");
+        p.shot(&format!("{name}-31-limits"));
+        p.ui.back();
+        p.press("add torrent");
+        p.press("Magnet link or .torrent address");
+        p.type_text("magnet:?xt=urn:btih:00112233445566778899aabbccddeeff00112233&dn=New+Film");
+        p.shot(&format!("{name}-32-add"));
+        p.ui.back();
+    }
+    (p.size, p.insets) = phone;
+    p.press("Pause Neon.Harbor.2009.1080p.BluRay.x264-FAKE");
+    p.until("paused", |s| s.qbit.main.torrents.values().any(|t| t.name.starts_with("Neon") && t.state.is_stopped()));
+    p.shot("phone-40-after-pause");
+    p.press("speed limits");
+    p.press("Alternative limits");
+    p.until("alternative", |s| s.qbit.main.totals.alternative_limits);
+    p.shot("phone-41-alternative");
+    p.ui.back();
+    println!("stop fake_qbit.py now");
+    p.until("offline", |s| s.qbit.sync.error.is_some());
+    p.shot("phone-42-offline");
 }
 
 /// Against the mocks of the web app's tests.

@@ -104,6 +104,26 @@ impl From<jellyglass_arr::ArrError> for AppError {
     }
 }
 
+impl From<jellyglass_qbit::Error> for AppError {
+    fn from(e: jellyglass_qbit::Error) -> Self {
+        use jellyglass_qbit::ErrorKind as K;
+        let kind = match e.kind {
+            K::Network | K::Timeout | K::Unavailable => ErrorKind::Offline,
+            K::Tls => ErrorKind::CertificateUntrusted,
+            K::NotFound => ErrorKind::NotFound,
+            // Never SignedOut: that is about Jellyfin.
+            K::Config | K::WrongPassword | K::Banned | K::HostRefused | K::ProxyLogin
+            | K::NotQbittorrent | K::Refused => ErrorKind::ServerRefused,
+        };
+        let (title, detail) = e.explain();
+        let mut out = Self::new(kind, title, detail);
+        if matches!(e.kind, K::Config | K::WrongPassword | K::HostRefused | K::ProxyLogin | K::NotQbittorrent) {
+            out.action = Action::OpenSettings;
+        }
+        out
+    }
+}
+
 impl From<jellyglass_downloads::Error> for AppError {
     fn from(e: jellyglass_downloads::Error) -> Self {
         use jellyglass_downloads::ErrorKind as K;

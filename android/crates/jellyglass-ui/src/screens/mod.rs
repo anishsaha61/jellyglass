@@ -9,6 +9,7 @@ pub mod releases;
 pub mod requests;
 pub mod search;
 pub mod settings;
+pub mod torrents;
 
 use crate::{chrome, scroll::Axis, theme::*, Cx, Forms};
 use egui::{pos2, Context, Id, Ui};
@@ -26,7 +27,7 @@ pub(crate) fn id(tab: usize, depth: usize, route: Option<&Route>) -> Id {
 
 /// Overlays that need the whole screen are drawn like pages.
 pub(crate) fn is_sheet(o: &Overlay) -> bool {
-    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. })
+    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits)
 }
 
 pub(crate) fn sheet(s: &State) -> Option<&Overlay> {
@@ -37,6 +38,9 @@ pub(crate) fn sheet_id(o: &Overlay) -> Id {
     match o {
         Overlay::AddMedia { service, index } => Id::unique(("add", *service, *index)),
         Overlay::Releases { target, .. } => Id::unique(("releases", *target)),
+        Overlay::Torrent { hash } => Id::unique(("torrent", hash)),
+        Overlay::AddTorrent => Id::unique("add-torrent"),
+        Overlay::TorrentLimits => Id::unique("torrent-limits"),
         _ => Id::unique("dialog"),
     }
 }
@@ -48,6 +52,9 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: I
     let sheet = sheet(s).map(|o| match o {
         Overlay::AddMedia { service, index } => forms.add.draw(ui, cx, s, *service, *index, top),
         Overlay::Releases { target, title } => forms.releases.draw(ui, cx, s, *target, title, top),
+        Overlay::Torrent { hash } => forms.torrents.draw_one(ui, cx, s, hash, top),
+        Overlay::AddTorrent => forms.torrents.draw_add(ui, cx, s, top),
+        Overlay::TorrentLimits => forms.torrents.draw_limits(ui, cx, s, top),
         _ => top,
     });
     let end = match (s.nav.top(), s.nav.tab) {
@@ -58,8 +65,8 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: I
         (None, Tab::Home) => home::draw(ui, cx, s, top, id),
         (None, Tab::Search) => forms.search.draw(ui, cx, s, top, id),
         (None, Tab::Downloads) => downloads::draw(ui, cx, s, top),
-        (None, Tab::Requests) => forms.requests.draw(ui, cx, s, top, id),
-        (None, Tab::Settings) => settings::draw(ui, cx, s, &mut forms.arr, top),
+        (None, Tab::Requests) => forms.requests.draw(ui, cx, s, &mut forms.torrents, top, id),
+        (None, Tab::Settings) => settings::draw(ui, cx, s, &mut forms.arr, &mut forms.qbit, top),
     };
     let bottom = (cx.insets.bottom + chrome::BAR_SPACE).max(cx.insets.keyboard + 16.0);
     cx.scroll.region(id, Axis::Y, screen, end - top + bottom);
@@ -71,7 +78,13 @@ pub(crate) fn draw_chrome(ctx: &Context, cx: &mut Cx, s: &State, forms: &mut For
         chrome::back_button(ctx, cx);
     }
     if let Some(o) = sheet {
-        let name = if matches!(o, Overlay::AddMedia { .. }) { "Add" } else { "Releases" };
+        let name = match o {
+            Overlay::AddMedia { .. } => "Add",
+            Overlay::Torrent { .. } => "Torrent",
+            Overlay::AddTorrent => "Add torrent",
+            Overlay::TorrentLimits => "Speed limits",
+            _ => "Releases",
+        };
         return chrome::title_capsule(ctx, cx, name, 1.0);
     }
     match (s.nav.top(), s.nav.tab) {

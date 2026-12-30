@@ -78,6 +78,15 @@ pub enum Overlay {
         id: i64,
         title: String,
     },
+    /// One torrent of qBittorrent, by hash.
+    Torrent {
+        hash: String,
+    },
+    AddTorrent,
+    TorrentLimits,
+    ConfirmDeleteTorrent {
+        hash: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

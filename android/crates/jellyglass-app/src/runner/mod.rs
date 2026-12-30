@@ -4,6 +4,7 @@ mod arr;
 mod jellyfin;
 mod lanes;
 mod media;
+mod qbit;
 
 use crate::{
     app::{lock, Inbox, Platform, Ports},
@@ -89,6 +90,7 @@ pub(crate) struct Runner {
     signed_out: Client,
     signed: Mutex<Option<Signed>>,
     arr: Mutex<[Option<ArrClient>; 2]>,
+    qbit: Mutex<Option<jellyglass_qbit::Client>>,
     active: Mutex<Vec<Active>>,
     ids: AtomicUsize,
     reports_waiting: AtomicUsize,
@@ -101,6 +103,8 @@ pub(crate) struct Runner {
     downloads: Lane<()>,
     /// Asks the server first, so it must not hold up a tap on "Pause".
     adding: Lane<()>,
+    /// One thread: answers of `sync` build on each other, and a slow server must not pile up requests.
+    torrents: Lane<()>,
     store: Lane<Store>,
     timers: Timers,
 }
@@ -156,6 +160,7 @@ impl Runner {
             report: lane("jg-report", 1),
             downloads: lane("jg-downloads", 1),
             adding: lane("jg-adding", 1),
+            torrents: lane("jg-torrents", 1),
             store: Lane::new("jg-store", vec![p.store], inbox.clone()),
             timers: Timers::new(inbox.clone()),
             signed_out: Client::new(p.device),
@@ -170,6 +175,7 @@ impl Runner {
             inbox,
             signed: Mutex::default(),
             arr: Mutex::default(),
+            qbit: Mutex::default(),
             active: Mutex::default(),
             ids: AtomicUsize::new(0),
             reports_waiting: AtomicUsize::new(0),
@@ -540,6 +546,39 @@ impl Runner {
                 )
             }),
 
+            Effect::SaveQbit {
+                generation,
+                url,
+                username,
+                password,
+            } => self.save_qbit(generation, url, username, password),
+            Effect::ForgetQbit => self.forget_qbit(),
+            Effect::SyncTorrents { generation, rid } => self.with_qbit(move |c| {
+                let result = c.and_then(|c| Ok(Box::new(c.sync(rid)?)));
+                Msg::TorrentsSynced {
+                    generation,
+                    result,
+                    at: now(),
+                }
+            }),
+            Effect::LoadTorrent { generation, hash } => self.with_qbit(move |c| {
+                let result = c.and_then(|c| Ok(c.details(&hash)?));
+                Msg::TorrentLoaded {
+                    generation,
+                    hash,
+                    result,
+                    at: now(),
+                }
+            }),
+            Effect::TorrentAct { generation, action } => self.with_qbit(move |c| {
+                let result = c.and_then(|c| Ok(c.act(&action)?));
+                Msg::TorrentDone {
+                    generation,
+                    action,
+                    result,
+                }
+            }),
+
             Effect::StartTimer {
                 timer,
                 generation,
@@ -601,6 +640,7 @@ impl Runner {
                 .unwrap_or_default(),
             radarr: self.arr(Service::Radarr).as_ref().map(arr_info),
             sonarr: self.arr(Service::Sonarr).as_ref().map(arr_info),
+            qbit: self.load_qbit(),
             database_reset: self.database_reset,
             account,
             expired,

@@ -27,6 +27,7 @@ android/
     jellyglass-core/       Jellyfin API, models, PlaybackInfo, device profile, image fetch + disk cache, TLS config, redaction
     jellyglass-downloads/  download engine and its own on-disk records
     jellyglass-arr/        Sonarr/Radarr client and pure view logic
+    jellyglass-qbit/       qBittorrent Web API client (its version differences: `lib.rs`), list, filters, sorting
     jellyglass-store/      NEW  SQLite: cached pages, progress outbox, playback sessions, settings
     jellyglass-app/        NEW  State, Msg, Effect, update(), navigation, effect runner, ports (traits)
     jellyglass-ui/         toolkit code: widgets, glass renderer, State -> screen, input -> Msg
@@ -37,7 +38,7 @@ android/
 Dependencies point one way:
 
 ```
-jellyglass-android -> jellyglass-ui -> jellyglass-app -> { store, downloads, arr } -> core
+jellyglass-android -> jellyglass-ui -> jellyglass-app -> { store, downloads, arr, qbit } -> core
 ```
 
 - `downloads` need not depend on `core`; it takes its transport from outside.
@@ -87,6 +88,7 @@ fn update(state: &mut State, msg: Msg) -> Vec<Effect>;   // pure, synchronous, n
 | UI + `update` | the toolkit's native thread (not Java's main thread) |
 | Jellyfin + arr calls | blocking `ureq` on a bounded pool (6 threads) |
 | Interactive release search (up to 90 s) and grabs | separate pool of 2, so they cannot starve browsing |
+| qBittorrent | one thread: answers build on each other |
 | Image fetch + decode | separate pool of 4, newest request first |
 | SQLite | one thread owning the connection |
 | Downloads | the engine's own Tokio runtime |
@@ -169,7 +171,7 @@ internet or a Tailscale route may never match **[verify]**.
 
 | Data | Where | Why |
 |---|---|---|
-| Session token, arr API keys | Keystore-encrypted file | secrets |
+| Session token, arr API keys, qBittorrent password and cookie | Keystore-encrypted file | secrets |
 | Cached pages, outbox, playback sessions, settings | `files/jellyglass.db` | transactions, queries |
 | Downloads: media, subtitles, records | `noBackupFilesDir/downloads/<id>/` | engine-owned, never backed up |
 | Artwork of downloaded items | `noBackupFilesDir/artwork/` | must survive a cache clear |
@@ -291,6 +293,10 @@ pick the wrong winner; accepted.
 - Downloads and playback of completed items need no server and no valid token.
 - Marking watched is optimistic and goes through the outbox. Arr actions are **not** queued offline: a request firing
   hours later would surprise the user. Disable them and say why.
+- qBittorrent (`update/qbit.rs`): `follow` runs after every message and starts or stops the polling, so it cannot go on off
+  screen. `State` holds the merged list and the id of its last answer; a lost or dropped answer is repaired by the server. Only
+  "can't be reached" is retried by itself. A rejected password is remembered as such, also across restarts, until it is entered
+  anew. Tracker addresses are cut to the host: private ones hold the user's key.
 - Cached pages are keyed by server and user. Signing out deletes secrets and cache; ask before deleting downloads.
 
 ## 11. Errors and logs
@@ -333,7 +339,7 @@ known secret values, `ApiKey`/`api_key`/`apikey` parameters, `Authorization` and
 | **M3** | Requests (arr) | search, add, queue, missing, calendar, interactive search |
 | **M4** | UIDT on 14+, FFmpeg audio, glass polish, `targetSdk 37` | |
 
-State on 2026-12-30: M0 to M3 are built and pass in the emulator against fake servers. The "done when" checks on a real phone,
+State on 2026-12-30: M0 to M3 and qBittorrent are built and pass in the emulator against fake servers. The "done when" checks on a real phone,
 and section 14, are still open. Not built: "Copy diagnostics", the battery settings page, TalkBack support.
 
 M0 comes before screens: three of its checks can overturn the toolkit choice.
