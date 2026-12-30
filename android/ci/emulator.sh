@@ -107,6 +107,9 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null || true
 adb logcat -c
 
+# A fresh emulator may still be moving from its mobile network to its Wi-Fi.
+for _ in $(seq 40); do adb shell cmd wifi status | grep "is connected" && break; sleep 1; done
+
 echo "== starts and draws"
 open_app; await_ui "Connect" 60; alive start; shot 01-start
 PID=$(adb shell pidof "$PKG")
