@@ -17,7 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PPP: f32 = 2.625;
+const PPP: f32 = 2.0;
+const SIZE: [u32; 2] = [780, 1688];
 
 #[derive(Default)]
 struct Fake {
@@ -123,8 +124,8 @@ fn main() {
     });
     let gpu = gpu::headless::gpu().expect("gpu");
     println!("{:?}", gpu.device.adapter_info());
-    let mut p = Phone { app, gpu, size: [1080, 2340], start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO };
-    let (w, h) = (1080.0 / PPP, 2340.0 / PPP);
+    let mut p = Phone { app, gpu, size: SIZE, start: Instant::now(), insets: Insets { top: 36.0, bottom: 20.0, keyboard: 0.0 }, out, frames: 0, slowest: Duration::ZERO };
+    let (w, h) = (SIZE[0] as f32 / PPP, SIZE[1] as f32 / PPP);
 
     p.shot("01-connect");
     p.tap(w * 0.4, h * 0.27 + 72.0 + 40.0 + 44.0 + 30.0);
@@ -161,7 +162,7 @@ fn main() {
     p.app.back();
     p.app.back();
     p.settle(0.2);
-    p.tap(w * 0.5, 180.0 + 190.0);
+    p.tap(w * 0.5, 180.0 + 230.0);
     p.settle(0.8);
     p.tap(w * 0.2, 250.0);
     p.shot("10-series");
@@ -176,8 +177,10 @@ fn main() {
         p.app.back();
     }
     p.settle(0.3);
-    p.tap(w - 40.0, 80.0);
+    p.app.act(jellyglass_ui::Action::OpenSettings);
     p.shot("13-settings");
+    p.app.act(jellyglass_ui::Action::AskSignOut);
+    p.shot("14-sign-out");
     println!("frames {}, slowest ui frame {:?}, plays {}, left {}", p.frames, p.slowest, host.plays.load(Ordering::SeqCst), host.left.load(Ordering::SeqCst));
     let _ = std::fs::remove_dir_all(state);
 }

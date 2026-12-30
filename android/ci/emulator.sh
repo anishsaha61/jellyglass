@@ -8,7 +8,9 @@ URL=https://10.0.2.2:8443
 REQ="$SRV/requests.jsonl"
 mkdir -p "$OUT"; touch "$REQ"
 
-fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120; echo "--- requests"; tail -40 "$REQ"; exit 1; }
+# Small copies in the job log, readable without downloading the artifact.
+print_shots() { local f; for f in "$OUT"/*.png; do echo "SHOT $(basename "$f") $(convert "$f" -resize 400x -quality 55 jpg:- | base64 -w0)"; done; }
+fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120; echo "--- requests"; tail -40 "$REQ"; print_shots; exit 1; }
 alive() { adb shell pidof "$PKG" >/dev/null || fail "app is not running after: $1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
 seen() { jq -se "any(.[]; $1)" "$REQ" >/dev/null 2>&1; }
@@ -21,6 +23,8 @@ tap() { local x y; x=$(echo "$1*$DPI/160" | bc); case "$2" in *%+*) y=$(echo "$H
 ADDRESS="27%+199" USER_FIELD="27%+165"
 enter() { adb shell input keyevent KEYCODE_ENTER; }
 
+curl -sf --cacert "$SRV/ca.crt" --connect-to 10.0.2.2:8443:127.0.0.1:8443 "$URL/System/Info/Public" || { cat "$SRV/out.txt"; echo "::error::the fake server is not running"; exit 1; }
+echo; : > "$REQ"
 adb install -r "$APK"
 adb logcat -c
 
@@ -82,7 +86,4 @@ grep -E "GPU:|AndroidRuntime" "$OUT/logcat.txt" | tail -20 || true
 ! grep -qE "FATAL EXCEPTION|panic:|cannot draw" "$OUT/logcat.txt" || fail "crash or panic in the log"
 ! grep -q "ci-token" "$OUT/logcat.txt" || fail "the access token is in the log"
 
-# Small copies for the job log, readable without downloading the artifact.
-for f in "$OUT"/*.png; do
-  echo "SHOT $(basename "$f") $(convert "$f" -resize 400x -quality 55 jpg:- | base64 -w0)"
-done
+print_shots
