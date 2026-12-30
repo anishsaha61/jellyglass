@@ -10,7 +10,7 @@ mkdir -p "$OUT"; touch "$REQ"
 
 # Small copies in the job log, readable without downloading the artifact.
 print_shots() { local f; for f in "$OUT"/*.png; do echo "SHOT $(basename "$f") $(convert "$f" -resize 400x400^ -quality 60 jpg:- | base64 -w0)"; done; }
-fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120 || true; echo "--- requests"; tail -40 "$REQ"; tail -15 "$SRV/arr.jsonl" || true; print_shots; exit 1; }
+fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120 || true; echo "--- requests"; tail -40 "$REQ"; tail -15 "$SRV/arr.jsonl" || true; tail -15 "$SRV/qbit.jsonl" || true; print_shots; exit 1; }
 alive() { adb shell pidof "$PKG" >/dev/null || fail "app is not running after: $1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
 seen() { jq -se "any(.[]; $1)" "$REQ" >/dev/null 2>&1; }
@@ -84,6 +84,7 @@ up() { rm -f "$SRV/down"; }
 # A request for m2 from the middle of one of the 16 MiB parts.
 resumed() { jq -r 'select(.path=="/Videos/m2/stream.mkv" and .auth) | .range // "bytes=0-"' "$REQ" 2>/dev/null | sed -E 's/bytes=([0-9]+)-.*/\1/' | awk '$1 % 16777216 {found=1} END {exit !found}'; }
 asked() { jq -se "any(.[]; $1)" "$SRV/arr.jsonl" >/dev/null 2>&1; }
+torrents_asked() { jq -se "any(.[]; $1)" "$SRV/qbit.jsonl" >/dev/null 2>&1; }
 count() { screen | cut -d' ' -f3- | grep -cxF -- "$1" || true; }
 # Is the download service in the foreground?
 serving() { adb shell dumpsys activity services "$PKG" | grep -q 'isForeground=true'; }
@@ -382,6 +383,46 @@ until_ok "removed" asked '.app=="Sonarr" and .method=="DELETE" and (.path|starts
 adb shell "grep -rlE '$RADARR|$SONARR|ci-token' /data/data/$PKG" | grep . && fail "a secret is stored in plain text"
 asked '.auth|not' && [ "$(jq -s 'map(select(.auth|not))|length' "$SRV/arr.jsonl")" -gt 1 ] && fail "requests without the right key"
 
+echo "== signs in to qBittorrent"
+QBIT=ci-qbit-word NEON=Neon.Harbor.2009.1080p.BluRay.x264-FAKE MAGNET=00112233445566778899aabbccddeeff00112233
+syncs() { jq -s 'map(select(.path|endswith("sync/maindata")))|length' "$SRV/qbit.jsonl"; }
+press "Settings"; fill "qBittorrent address, e.g. 192.168.0.111:8080" "https://10.0.2.2:8446"
+fill "qBittorrent user name" admin; fill "qBittorrent password" wrong
+until_ok "the password was refused" torrents_asked '.version=="5.3" and .path=="/api/v2/auth/login"'; sleep 3; shot 60-qbit-wrong
+fill "qBittorrent password" "$QBIT"; await_ui "sign out of qBittorrent"; sleep 1; shot 61-qbit-saved
+[ "$(jq -s 'map(select(.path=="/api/v2/auth/login"))|length' "$SRV/qbit.jsonl")" = 2 ] || fail "not one login per try"
+
+echo "== torrents"
+press "Requests"; press "section Torrents"; await_ui "torrent $NEON"; sleep 3; shot 62-torrents
+until_ok "asks only for changes" torrents_asked '.path=="/api/v2/sync/maindata" and .query!="rid=0"'
+press "Pause $NEON"; await_ui "Resume $NEON"
+torrents_asked '.version=="5.3" and .path=="/api/v2/torrents/stop" and .method=="POST"' || fail "not stopped the new way"
+press "Resume $NEON"; await_ui "Pause $NEON"
+adb shell input keyevent KEYCODE_HOME; sleep 5; N=$(syncs); sleep 6
+[ "$(syncs)" = "$N" ] || fail "goes on asking in the background"
+open_app; await_ui "torrent $NEON"; press "torrent $NEON"; await_ui "queue to the end"; sleep 3; shot 63-torrent
+until_ok "files and trackers" torrents_asked '.path=="/api/v2/torrents/trackers"'
+reach "Download limit 2.0 MB/s"
+until_ok "limit" torrents_asked '.path=="/api/v2/torrents/setDownloadLimit" and .body.limit=="2097152"'
+back; press "speed limits"; press "Alternative limits"; await_ui "Alternative download limit"; sleep 1; shot 64-limits; back
+press "add torrent"; fill "Magnet link or .torrent address" "'magnet:?xt=urn:btih:$MAGNET&dn=New.Film'"; await_ui "torrent New.Film"; shot 65-added
+torrents_asked '.path=="/api/v2/torrents/add" and (.body.urls|endswith("&dn=New.Film"))' || fail "the link arrived damaged"
+press "torrent New.Film"; press "Delete"; await_ui "Also delete its files on the server"; shot 66-delete; press "Delete"
+until_ok "deleted, files kept" torrents_asked '.path=="/api/v2/torrents/delete" and .body.deleteFiles=="false"'
+await_ui "torrent $NEON"
+
+echo "== qBittorrent: an expired session, a restart, an older version behind a path, signing out"
+touch "$SRV/qbit-expire"; until_ok "signs in again" eval '[ "$(jq -s "map(select(.path==\"/api/v2/auth/login\"))|length" "$SRV/qbit.jsonl")" = 3 ]'
+sleep 3; adb shell am force-stop "$PKG"; fresh_log; open_app; press "Requests"; press "section Torrents"; await_ui "torrent $NEON"
+[ "$(jq -s 'map(select(.path=="/api/v2/auth/login"))|length' "$SRV/qbit.jsonl")" = 3 ] || fail "signed in again although the session was saved"
+adb shell "grep -rlE '$QBIT|QBT_SID|$NEON' /data/data/$PKG" | grep . && fail "something of qBittorrent is stored in plain text"
+press "Settings"; press "change qBittorrent"; press "clear qBittorrent address, e.g. 192.168.0.111:8080"; adb shell input text "https://10.0.2.2:8447/qbit/"; sleep 1; enter
+press "Test and save qBittorrent"; await_ui "sign out of qBittorrent"
+press "Requests"; press "section Torrents"; press "Pause $NEON"; await_ui "Resume $NEON"
+torrents_asked '.version=="4.6" and .path=="/qbit/api/v2/torrents/pause"' || fail "not paused the old way"
+press "Settings"; press "sign out of qBittorrent"; until_ok "signed out" torrents_asked '.path=="/qbit/api/v2/auth/logout"'
+until_ok "nothing is kept" not adb shell "ls /data/data/$PKG/no_backup/secrets/qbittorrent"
+
 echo "== player on a tablet"
 adb shell am force-stop "$PKG"; adb shell wm size 1600x2560; adb shell wm density 320; sleep 3
 PHONE="$W $H $DPI"; W=1600 H=2560 DPI=320
@@ -412,6 +453,6 @@ fresh_log
 grep -E "GPU:|AndroidRuntime" "$OUT/logcat.txt" | tail -20 || true
 ! grep -qE "FATAL EXCEPTION|panic:|cannot draw" "$OUT/logcat.txt" || fail "crash or panic in the log"
 ! grep -q "ANR in $PKG" "$OUT/logcat.txt" || fail "the app stopped responding"
-! grep -qE "ci-token|$RADARR|$SONARR" "$OUT/logcat.txt" || fail "the access token is in the log"
+! grep -qE "ci-token|$RADARR|$SONARR|$QBIT|QBT_SID_[0-9]+=|$MAGNET" "$OUT/logcat.txt" || fail "the access token is in the log"
 
 print_shots
