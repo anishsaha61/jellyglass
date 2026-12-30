@@ -78,8 +78,8 @@ open_app; await_ui "Connect" 60; alive start; shot 01-start
 PID=$(adb shell pidof "$PKG")
 
 echo "== refuses a server whose CA is unknown, without trying plain http"
-press "https://192.168.0.111:18096"; sleep 2
-adb shell input text "10.0.2.2:8443"; sleep 1; enter; sleep 6
+fill "https://192.168.0.111:18096" "10.0.2.2:8443"
+await "handshake refused" '.tls_error'; sleep 5
 alive "untrusted server"; shot 02-untrusted
 seen '.path' && fail "a request got through without the CA"
 [ "$(jq -s 'map(select(.tls_error)) | length' "$REQ")" = 1 ] || fail "expected exactly one refused handshake"
@@ -99,7 +99,7 @@ adb shell mkdir -p /data/misc/user/0/cacerts-added
 adb push "$SRV/$CA" /data/misc/user/0/cacerts-added/
 adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added"
 adb shell am force-stop "$PKG"; fresh_log; open_app
-press "https://192.168.0.111:18096"; sleep 1; adb shell input text "$URL"; sleep 1; enter
+fill "https://192.168.0.111:18096" "$URL"
 await "Rust reached the server through the user CA" '.path=="/System/Info/Public"'
 await_ui "Sign in"; shot 04-server
 
