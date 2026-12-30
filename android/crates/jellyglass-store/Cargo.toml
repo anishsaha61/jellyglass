@@ -1,0 +1,15 @@
+[package]
+name = "jellyglass-store"
+description = "SQLite storage: cached pages, progress outbox, playback sessions, settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+thiserror.workspace = true
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+
+[dev-dependencies]
+tempfile = "3"
