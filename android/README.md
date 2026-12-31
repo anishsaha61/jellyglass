@@ -5,10 +5,16 @@ the ExoPlayer screen. Design: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Install
 
-Open the repository's **Releases** page on the phone, pick **Android (latest build)** and download the APK.
+Open the repository's **Releases** page on the phone and download `jellyglass.apk`:
 
-`jellyglass-debug.apk` means that no signing key is set up yet: it installs as a separate app and every new build needs
-the old one uninstalled. `jellyglass.apk` updates in place.
+- **Jellyglass for Android X.Y.Z**: a release. `jellyglass.apk.sha256` is its checksum. None has been made yet.
+- **Android (latest build)**: a test build of the newest tested commit on main, version `0.0.0-dev.N`.
+
+Both have the same key and rising build numbers, so the newer build installs over the older one, whichever kind it is.
+Android refuses the older one, whatever its version name says.
+
+`jellyglass-debug.apk` is a build without the signing key: it installs as a separate app and every new build needs
+the old one uninstalled. What changed: [CHANGELOG.md](CHANGELOG.md). How to release: [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ### Set up signing (once)
 
@@ -110,7 +116,7 @@ source of 4.6, 5.1 and 5.3. To run the client against a real one (it adds a torr
 
     QBIT_URL=127.0.0.1:8080 QBIT_USER=admin QBIT_PASSWORD=... cargo test -p jellyglass-qbit real_server -- --nocapture
 
-CI builds the APK (`build-native.sh`, then Gradle) and runs it in Android 14 and 15 emulators against small fake servers with
+For every pull request and on main, CI builds the APK (`build-native.sh`, then Gradle) and runs it in Android 14 and 15 emulators against small fake servers with
 a private CA (`ci/`): untrusted certificate, user-installed CA, sign-in, browsing, playback, killed processes, offline pages
 and progress, downloads (notification, pause, kill, offline playback, Android 15's time limit), Radarr, Sonarr and qBittorrent. Buttons are
 found by name: with `adb shell setprop debug.jellyglass.trace 1` the app logs what is on screen and where.

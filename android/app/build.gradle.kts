@@ -19,7 +19,8 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
-        versionName = "0.1.$versionCode"
+        // CI: X.Y.Z from the tag android-vX.Y.Z, otherwise 0.0.0-dev.N (ci/release.sh).
+        versionName = System.getenv("VERSION_NAME") ?: "0.0.0-dev.$versionCode"
         // The native libraries are built by build-native.sh, not by Gradle.
         ndk { abiFilters += (System.getenv("ABIS") ?: "arm64-v8a").split(",") }
     }
