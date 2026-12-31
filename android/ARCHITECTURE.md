@@ -327,7 +327,7 @@ known secret values, `ApiKey`/`api_key`/`apikey` parameters, `Authorization` and
 - **Signing must be stable from the first APK the user installs.** Runner-generated debug keys differ, so an update would
   need an uninstall, which deletes all downloads. The user creates one keystore, keeps a backup, and adds it with its
   passwords as Actions secrets. Without the secrets, CI builds `*.debug` with a separate application id. No secrets on fork PRs.
-- `versionCode` = CI run number. Every release build keeps its unstripped symbols as an artifact.
+- `versionCode` = CI run number; `versionName` from the release tag, else `0.0.0-dev.N`. Releases: [CONTRIBUTING.md](../CONTRIBUTING.md). Every release build keeps its unstripped symbols as an artifact.
 
 ## 13. Milestones and ownership
 

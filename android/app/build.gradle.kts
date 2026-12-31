@@ -19,7 +19,8 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
-        versionName = "0.1.$versionCode"
+        // CI: X.Y.Z from the tag android-vX.Y.Z, otherwise 0.0.0-dev.N (ci/release.sh).
+        versionName = System.getenv("VERSION_NAME") ?: "0.0.0-dev.$versionCode"
         // Only for ci/update.sh: a server to ask for releases instead of GitHub. Empty in every published APK.
         resValue("string", "test_releases", System.getenv("TEST_RELEASES") ?: "")
         // The native libraries are built by build-native.sh, not by Gradle.

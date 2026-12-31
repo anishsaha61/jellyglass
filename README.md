@@ -13,7 +13,8 @@ npm run build      # outputs dist/
 npm run preview
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for structure, ownership and conventions.
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for structure, ownership and conventions, [CONTRIBUTING.md](./CONTRIBUTING.md) for
+branches, commits and releases, and [android/](./android/README.md) for the native Android app.
 
 ## Swipe between tabs
 
