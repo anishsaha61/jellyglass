@@ -101,6 +101,30 @@ impl Bridge {
         self.call("downloadService", |env, class| env.call_static_method(class, jni_str!("downloadService"), jni_sig!((jboolean) -> void), &[JValue::Bool(on)])?.v());
     }
 
+    /// JSON, or `None` if Android cannot read the file.
+    pub fn inspect_apk(&self, path: &str) -> Option<String> {
+        self.call("inspectApk", |env, class| {
+            let path = env.new_string(path)?;
+            let r = env.call_static_method(class, jni_str!("inspectApk"), jni_sig!((JString) -> JString), &[JValue::Object(&path)])?.l()?;
+            Self::text(env, r)
+        })?
+    }
+
+    pub fn install_apk(&self, path: &str, sha256: &str) {
+        self.call("installApk", |env, class| {
+            let (path, sha256) = (env.new_string(path)?, env.new_string(sha256)?);
+            env.call_static_method(class, jni_str!("installApk"), jni_sig!((JString, JString) -> void), &[JValue::Object(&path), JValue::Object(&sha256)])?.v()
+        });
+    }
+
+    pub fn cancel_install(&self) {
+        self.call("cancelInstall", |env, class| env.call_static_method(class, jni_str!("cancelInstall"), jni_sig!(() -> void), &[])?.v());
+    }
+
+    pub fn ask_install_permission(&self) {
+        self.call("askInstallPermission", |env, class| env.call_static_method(class, jni_str!("askInstallPermission"), jni_sig!(() -> void), &[])?.v());
+    }
+
     pub fn leave(&self) {
         self.call("leave", |env, class| env.call_static_method(class, jni_str!("leave"), jni_sig!(() -> void), &[])?.v());
     }

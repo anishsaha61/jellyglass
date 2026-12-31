@@ -351,6 +351,7 @@ impl Ui {
             return;
         }
         let cx = &mut self.cx;
+        let mut bar = false;
         // Downloads can be watched without a session.
         if s.account.is_none() && s.nav.tab != Tab::Downloads {
             cx.page = Id::unique("login");
@@ -380,8 +381,14 @@ impl Ui {
             screens::draw_chrome(ui.ctx(), cx, s, &mut self.forms, id);
             // The keyboard covers the tab bar anyway.
             if cx.insets.keyboard <= 0.0 && sheet.is_none() && s.account.is_some() {
+                bar = true;
                 self.bar.draw(ui.ctx(), cx, tab, stack.is_empty());
             }
+        }
+        // Settings has the same panel in its page, and sheets have their own buttons at the bottom.
+        let in_page = s.nav.tab == Tab::Settings && s.nav.stack().is_empty() && s.account.is_some();
+        if self.menu.is_none() && s.nav.overlays.is_empty() && cx.insets.keyboard <= 0.0 && !in_page {
+            screens::app_update::prompt(ui.ctx(), cx, s, bar);
         }
         if let Some(menu) = self.menu {
             chrome::menu(ui.ctx(), cx, s, menu);

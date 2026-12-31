@@ -20,6 +20,8 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         versionName = "0.1.$versionCode"
+        // Only for ci/update.sh: a server to ask for releases instead of GitHub. Empty in every published APK.
+        resValue("string", "test_releases", System.getenv("TEST_RELEASES") ?: "")
         // The native libraries are built by build-native.sh, not by Gradle.
         ndk { abiFilters += (System.getenv("ABIS") ?: "arm64-v8a").split(",") }
     }

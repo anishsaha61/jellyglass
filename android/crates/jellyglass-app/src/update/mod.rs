@@ -1,5 +1,6 @@
 //! The state machine. Split by subject; every function here is pure.
 
+mod app_update;
 mod downloads;
 mod playback;
 mod qbit;
@@ -39,6 +40,7 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
                 fx.push(Effect::Download(DownloadCmd::Refresh));
                 refresh(s, fx);
                 sync(s, true, fx);
+                app_update::shown(s, fx);
             }
         }
         Msg::Hidden => {
@@ -372,6 +374,12 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
             timer: Timer::TorrentPoll,
             ..
         } => qbit::step(s, msg, fx),
+
+        Msg::AppUpdate(_)
+        | Msg::AppInstall(_)
+        | Msg::AppUpdateChecked { .. }
+        | Msg::AppUpdateProgress { .. }
+        | Msg::AppUpdateDownloaded { .. } => app_update::step(s, msg, fx),
     }
 }
 
@@ -387,6 +395,7 @@ fn local(s: &mut State, d: LocalData, fx: &mut Fx) {
     s.requests.sonarr.config = d.sonarr;
     s.qbit.config = d.qbit;
     qbit::choose_section(s);
+    app_update::load(s, d.installed, d.app_update, fx);
     add_pending(s, d.outbox);
     fx.push(Effect::SetDownloadLimits {
         connections: s.settings.download_connections,

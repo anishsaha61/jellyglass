@@ -13,6 +13,7 @@ use jellyglass_core::{
 use jellyglass_downloads::{Event, RecoveryIssue, Snapshot};
 use jellyglass_qbit as qbit;
 use jellyglass_store::{PlaybackSession, Progress};
+use jellyglass_updates::{Package, Release};
 use std::fmt;
 
 /// A password or API key on its way to a worker. Never printed.
@@ -84,6 +85,9 @@ pub struct LocalData {
     pub radarr: Option<ArrInfo>,
     pub sonarr: Option<ArrInfo>,
     pub qbit: Option<QbitInfo>,
+    /// `None`: this build says nothing about updates.
+    pub installed: Option<Package>,
+    pub app_update: SavedUpdate,
     /// The database had to be replaced by an empty one.
     pub database_reset: bool,
 }
@@ -194,6 +198,42 @@ pub enum ArrData {
     Episodes(Vec<arr::Episode>),
 }
 
+/// What the user can say about a new version of the app. Those with a time are Unix ms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateCmd {
+    /// "Check for updates".
+    Check,
+    /// Download and install, or try that again.
+    Start,
+    /// Remind me tomorrow.
+    Later(i64),
+    /// Never mention this version again.
+    Skip,
+    /// Stop the download or the installation.
+    Cancel,
+    /// Go on without the panel in the way.
+    Hide,
+    Install,
+    OpenPermission,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Checked {
+    /// It is not time yet.
+    NotDue,
+    /// `None`: nothing newer.
+    Asked(Option<Release>),
+}
+
+/// How installing went. If it succeeds, Android ends the process.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstallResult {
+    NeedsPermission,
+    /// The user said no, or was not there to be asked.
+    Declined,
+    Failed(AppError),
+}
+
 /// Fields named `at` are Unix milliseconds: `update` has no clock.
 #[derive(Debug)]
 pub enum Msg {
@@ -280,6 +320,7 @@ pub enum Msg {
     },
     ForgetQbit,
     Torrent(qbit::Action),
+    AppUpdate(UpdateCmd),
 
     // ---- from the platform
     /// First message of the process.
@@ -300,6 +341,7 @@ pub enum Msg {
     },
     DownloadServiceStarted,
     DownloadServiceStopped(ServiceStop),
+    AppInstall(InstallResult),
 
     // ---- answers to effects
     Local(Box<LocalData>),
@@ -405,6 +447,21 @@ pub enum Msg {
     TorrentDone {
         generation: u64,
         action: qbit::Action,
+        result: Result<(), AppError>,
+    },
+    AppUpdateChecked {
+        generation: u64,
+        result: Result<Checked, AppError>,
+        /// GitHub said when to ask again.
+        retry_at: Option<i64>,
+        at: i64,
+    },
+    AppUpdateProgress {
+        generation: u64,
+        done: u64,
+    },
+    AppUpdateDownloaded {
+        generation: u64,
         result: Result<(), AppError>,
     },
     Timer {
@@ -549,6 +606,23 @@ pub enum Effect {
         generation: u64,
         action: qbit::Action,
     },
+
+    /// Skipped before `not_before` (Unix ms).
+    CheckAppUpdate {
+        generation: u64,
+        not_before: i64,
+    },
+    /// Delete downloaded APKs, except of this release.
+    CleanAppUpdates(Option<Release>),
+    /// Replaces a running one.
+    DownloadAppUpdate {
+        generation: u64,
+        release: Release,
+    },
+    CancelAppUpdate,
+    InstallAppUpdate,
+    AskInstallPermission,
+    SaveAppUpdate(SavedUpdate),
 
     StartTimer {
         timer: Timer,

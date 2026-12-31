@@ -83,6 +83,8 @@ pub enum Overlay {
         hash: String,
     },
     AddTorrent,
+    /// The new version of the app: notes and progress.
+    AppUpdate,
     TorrentLimits,
     ConfirmDeleteTorrent {
         hash: String,

@@ -1,0 +1,21 @@
+[package]
+name = "jellyglass-updates"
+description = "Finds, downloads and checks new releases of the app itself on GitHub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jellyglass-core = { path = "../jellyglass-core" }
+log.workspace = true
+# Already here as the crypto of rustls.
+ring = "0.17"
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -43,6 +43,8 @@ class JellyglassApp : Application() {
             .put("deviceId", deviceId())
             .put("version", version)
             .put("decoders", JSONArray(decoders))
+            .put("installed", SelfUpdate.installed(this))
+            .put("testReleases", getString(R.string.test_releases))
             .toString()
     }
 

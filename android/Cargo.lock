@@ -1093,6 +1093,7 @@ dependencies = [
  "jellyglass-downloads",
  "jellyglass-qbit",
  "jellyglass-store",
+ "jellyglass-updates",
  "log",
  "serde",
  "serde_json",
@@ -1181,6 +1182,21 @@ dependencies = [
  "log",
  "pollster",
  "wgpu",
+]
+
+[[package]]
+name = "jellyglass-updates"
+version = "0.1.0"
+dependencies = [
+ "jellyglass-core",
+ "log",
+ "ring",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "url",
 ]
 
 [[package]]

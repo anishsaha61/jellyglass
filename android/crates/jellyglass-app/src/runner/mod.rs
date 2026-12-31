@@ -1,5 +1,6 @@
 //! Carries out [`Effect`]s. The only code that knows both messages and the outside world.
 
+mod app_update;
 mod arr;
 mod jellyfin;
 mod lanes;
@@ -93,6 +94,7 @@ pub(crate) struct Runner {
     qbit: Mutex<Option<jellyglass_qbit::Client>>,
     active: Mutex<Vec<Active>>,
     ids: AtomicUsize,
+    updater: Option<app_update::Updater>,
     reports_waiting: AtomicUsize,
 
     api: Lane<()>,
@@ -105,6 +107,8 @@ pub(crate) struct Runner {
     adding: Lane<()>,
     /// One thread: answers of `sync` build on each other, and a slow server must not pile up requests.
     torrents: Lane<()>,
+    /// Downloads of the app itself: one at a time.
+    updates: Lane<()>,
     store: Lane<Store>,
     timers: Timers,
 }
@@ -161,6 +165,8 @@ impl Runner {
             downloads: lane("jg-downloads", 1),
             adding: lane("jg-adding", 1),
             torrents: lane("jg-torrents", 1),
+            updates: lane("jg-updates", 1),
+            updater: p.self_update.map(app_update::Updater::new),
             store: Lane::new("jg-store", vec![p.store], inbox.clone()),
             timers: Timers::new(inbox.clone()),
             signed_out: Client::new(p.device),
@@ -579,6 +585,14 @@ impl Runner {
                 }
             }),
 
+            effect @ (Effect::CheckAppUpdate { .. }
+            | Effect::CleanAppUpdates(_)
+            | Effect::DownloadAppUpdate { .. }
+            | Effect::CancelAppUpdate
+            | Effect::InstallAppUpdate
+            | Effect::AskInstallPermission) => self.app_update(effect),
+            Effect::SaveAppUpdate(saved) => self.save_setting(app_update::APP_UPDATE, &saved),
+
             Effect::StartTimer {
                 timer,
                 generation,
@@ -641,6 +655,8 @@ impl Runner {
             radarr: self.arr(Service::Radarr).as_ref().map(arr_info),
             sonarr: self.arr(Service::Sonarr).as_ref().map(arr_info),
             qbit: self.load_qbit(),
+            installed: self.updater.as_ref().map(|u| u.installed()),
+            app_update: setting::<SavedUpdate>(store, app_update::APP_UPDATE),
             database_reset: self.database_reset,
             account,
             expired,

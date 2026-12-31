@@ -291,6 +291,7 @@ fn start(dir: &Path) -> (App, Arc<Phone>) {
             },
             artwork: Arc::new(Artwork::new(dir.join("artwork"))),
             decoders: Decoders::default(),
+            self_update: None,
         },
         Arc::new(|| {}),
     );

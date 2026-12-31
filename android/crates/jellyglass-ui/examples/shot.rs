@@ -1,6 +1,7 @@
 //! Drive the real app against a Jellyfin server and write PNGs of each screen at phone size.
 //! `cargo run -p jellyglass-ui --example shot -- http://127.0.0.1:8196 OUTDIR` (user demo / demo)
 //! With `home` as a third argument: only the home page, on phones and tablets, both ways up.
+//! With `update ADDRESS`: only updates of the app, against `ci/fake_releases.py DIR PORT http` at that address.
 //! With `qbit ADDRESS`: only qBittorrent, against `ci/fake_qbit.py` at that address.
 
 use egui::{pos2, vec2, Event, Key, PointerButton, Pos2, RawInput, Rect};
@@ -8,7 +9,8 @@ use jellyglass_app::{
     core::{http::tls_client_config, images::Artwork, playback::Decoders, playback::PlayerState, session::FileStore, DeviceInfo},
     downloads::{http::ReqwestTransport, DownloadEngine},
     store::Store,
-    App, Msg, Platform, PlayerEvent, Ports, State,
+    updates::{Package, Source, APP_ID},
+    App, InstallResult, Installer, Msg, Platform, PlayerEvent, Ports, SelfUpdate, State, UpdateCmd, UpdateStage,
 };
 use jellyglass_ui::{gpu, Config, Frame, Host, Insets, Ui};
 use std::{
@@ -61,6 +63,27 @@ impl Platform for Fake {
     fn move_to_back(&self) {
         self.note("left");
     }
+}
+
+/// Every file is a newer build with the right key; Android first wants a permission, then asks the
+/// user, who says no.
+impl Installer for Fake {
+    fn inspect(&self, _: &std::path::Path) -> Result<Package, String> {
+        Ok(Package { version_name: "0.2.0".into(), version_code: 20, ..installed(APP_ID) })
+    }
+    fn install(&self, _: &std::path::Path, _: &str) {
+        self.note("install");
+    }
+    fn cancel(&self) {
+        self.note("cancel install");
+    }
+    fn ask_permission(&self) {
+        self.note("settings");
+    }
+}
+
+fn installed(id: &str) -> Package {
+    Package { package: id.into(), version_name: "0.1.0".into(), version_code: 10, signers: vec!["aa".into()] }
 }
 
 impl Host for Fake {
@@ -217,6 +240,14 @@ fn main() {
     let artwork = Arc::new(Artwork::new(state.join("artwork")));
     let transport = ReqwestTransport::with_rustls_config(tls_client_config().unwrap()).unwrap();
     let engine = DownloadEngine::open(jellyglass_app::downloads::Config { start_enabled: false, ..jellyglass_app::downloads::Config::new(state.join("downloads")) }, Arc::new(transport)).unwrap();
+    let mode = args.next();
+    let address = args.next();
+    let self_update = SelfUpdate {
+        installed: installed(if mode.as_deref() == Some("update") { APP_ID } else { "me.anishsaha.jellyglass.debug" }),
+        source: address.as_deref().and_then(Source::test).unwrap_or_else(Source::github),
+        dir: state.join("updates"),
+        installer: fake.clone(),
+    };
     let app = Arc::new(App::new(
         Ports {
             platform: fake.clone(),
@@ -227,6 +258,7 @@ fn main() {
             artwork: artwork.clone(),
             device: DeviceInfo { name: "Screenshot".into(), id: "shot".into(), version: "0.1.0".into() },
             decoders: Decoders::default(),
+            self_update: Some(self_update),
         },
         Arc::new(|| {}),
     ));
@@ -266,15 +298,19 @@ fn main() {
     p.insets.keyboard = 0.0;
     p.until("home", |s| s.home().is_some());
     p.settle(1.0);
-    let mode = args.next();
+    if mode.as_deref() == Some("update") {
+        update(&mut p);
+        let _ = std::fs::remove_dir_all(state);
+        return;
+    }
     if mode.as_deref() == Some("qbit") {
-        torrents(&mut p, &args.next().expect("address of fake_qbit.py"));
+        torrents(&mut p, &address.expect("address of fake_qbit.py"));
         let _ = std::fs::remove_dir_all(state);
         return;
     }
     if mode.as_deref() == Some("home") {
         p.pace = Some(0.05);
-        home(&mut p, &args.next().unwrap_or_default());
+        home(&mut p, &address.unwrap_or_default());
         let _ = std::fs::remove_dir_all(state);
         return;
     }
@@ -413,6 +449,44 @@ fn browse(p: &mut Phone) {
     p.ui.back();
     p.press("Home");
     p.settle(0.3);
+}
+
+fn update(p: &mut Phone) {
+    p.slow_frame = Duration::ZERO;
+    let stage = |want: fn(&UpdateStage) -> bool| move |s: &State| want(&s.app_update.stage);
+    p.until("offer", |s| s.app_update.prompt);
+    p.shot("u01-offer");
+    p.press("What's new");
+    p.shot("u02-notes");
+    p.ui.back();
+    p.press("Settings");
+    p.shot("u03-settings");
+    p.press("Home");
+    p.press("Update");
+    p.until("some progress", |s| matches!(s.app_update.stage, UpdateStage::Downloading { done } if done > 3_000_000));
+    p.shot("u04-downloading");
+    p.press("Settings");
+    p.shot("u05-downloading-settings");
+    p.press("Home");
+    p.until("installing", stage(|s| *s == UpdateStage::Installing));
+    p.shot("u06-installing");
+    p.send(Msg::AppInstall(InstallResult::NeedsPermission));
+    p.shot("u07-permission");
+    p.send(Msg::Shown);
+    p.send(Msg::AppInstall(InstallResult::Declined));
+    p.shot("u08-ready");
+    p.press("Install");
+    p.send(Msg::AppInstall(InstallResult::Failed(jellyglass_app::updates::Refusal::OtherSigner.into())));
+    p.shot("u09-failed");
+    let phone = (p.size, p.insets);
+    p.size = [2560, 1600];
+    p.shot("u10-tablet-land");
+    (p.size, p.insets) = phone;
+    p.press("Skip this version");
+    assert!(!p.ui.app().read(|s| s.app_update.prompt));
+    p.send(Msg::AppUpdate(UpdateCmd::Check));
+    p.press("Settings");
+    p.shot("u11-skipped");
 }
 
 fn torrents(p: &mut Phone, address: &str) {

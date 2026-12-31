@@ -15,7 +15,8 @@ use jellyglass_app::{
     core::{http::tls_client_config, images::Artwork, playback::Decoders, session::SecretStore, DeviceInfo},
     downloads::{self, http::ReqwestTransport, DownloadEngine},
     store::Store,
-    App, Msg, Ports,
+    updates::{Package, Source},
+    App, Msg, Ports, SelfUpdate,
 };
 use jellyglass_ui::Insets;
 use serde::Deserialize;
@@ -65,6 +66,9 @@ struct Startup {
     device_id: String,
     version: String,
     decoders: Vec<String>,
+    installed: Package,
+    /// Empty, except in the build for `ci/update.sh`.
+    test_releases: String,
 }
 
 impl Runtime {
@@ -136,10 +140,16 @@ fn start(startup: Startup) {
             r.change(|_| ());
         }
     });
-    let version = startup.version.clone();
+    let version = format!("{} (build {})", startup.version, startup.installed.version_code);
+    let source = match startup.test_releases.as_str() {
+        "" => Some(Source::github()),
+        url => Source::test(url).filter(|_| url.starts_with("https://")),
+    };
+    let platform = Arc::new(platform::Android { bridge: r.bridge.clone() });
+    let self_update = source.map(|source| SelfUpdate { installed: startup.installed, source, dir: startup.cache_dir.join("updates"), installer: platform.clone() });
     let app = Arc::new(App::new(
         Ports {
-            platform: Arc::new(platform::Android { bridge: r.bridge.clone() }),
+            platform: platform.clone(),
             secrets: Arc::new(Secrets { dir: startup.private_dir.join("secrets"), bridge: r.bridge.clone() }),
             store,
             database_reset,
@@ -147,6 +157,7 @@ fn start(startup: Startup) {
             artwork: artwork.clone(),
             device: DeviceInfo { name: startup.device_name, id: startup.device_id, version: startup.version },
             decoders: Decoders::from_mime_types(startup.decoders.iter().map(String::as_str)),
+            self_update,
         },
         wake.clone(),
     ));
@@ -157,7 +168,7 @@ fn start(startup: Startup) {
         cache_dir: startup.cache_dir,
         fonts: sys::fonts(),
         version,
-        host: Arc::new(platform::Android { bridge: r.bridge.clone() }),
+        host: platform,
         wake,
         // `adb shell setprop debug.jellyglass.trace 1`, for tests: logs where the buttons are.
         trace: sys::property(c"debug.jellyglass.trace") == "1",

@@ -4,7 +4,7 @@
 //! `surfaceDestroyed`, which Android requires to wait until the surface is no longer used.
 //! `with_env` catches panics; the policy logs them and returns the type's default.
 
-use crate::{bridge::Bridge, init, now, start, sys, Runtime, Startup};
+use crate::{bridge::Bridge, init, now, platform::install_result, start, sys, Runtime, Startup};
 use egui::{pos2, Event, ImeEvent, Key, PointerButton};
 use jellyglass_app::{core::playback::PlayerState, DownloadCmd, Msg, PlayerEvent, PlayerFailure, ServiceStop};
 use jni::{
@@ -212,6 +212,17 @@ export!(fn Java_me_anishsaha_jellyglass_Native_pauseDownloads(_env) -> () {
     send(Msg::Download(DownloadCmd::PauseAll));
     Ok(())
 });
+
+export!(
+    /// `status`: see `install_result`.
+    fn Java_me_anishsaha_jellyglass_Native_appInstall(env, status: jint, detail: JString<'l>) -> () {
+        let detail = detail.try_to_string(env)?;
+        if let Some(result) = install_result(status, &detail) {
+            send(Msg::AppInstall(result));
+        }
+        Ok(())
+    }
+);
 
 export!(
     /// For the notification: JSON with `title`, `text` and `percent` (-1: unknown). May wait for a

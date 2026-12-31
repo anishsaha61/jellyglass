@@ -52,6 +52,9 @@
     <string name="pause">Pause</string>
     <string name="downloads_stopped">Downloads stopped</string>
     <string name="downloads_continue">Android\'s daily limit was reached. Open Jellyglass to continue.</string>
+    <string name="updates">App updates</string>
+    <string name="updated">Jellyglass is now version %1$s</string>
+    <string name="updated_open">Tap to open it.</string>
     <color name="base">#0D0E13</color>
     <style name="Theme.Jellyglass" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/base</item>
