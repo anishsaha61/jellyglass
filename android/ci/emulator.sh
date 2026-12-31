@@ -263,7 +263,7 @@ for _ in 1 2 3 4; do
   flick 60 40 80; [ "$V" = 0 ] || break
 done
 [ "$V" -gt $((SOFT * 3)) ] && [ "$D" -gt $((SOFT_WENT * 3)) ] || fail "a hard flick is no faster than a soft one"
-flick 30 80 400; flick 30 80 400
+flick 30 80 400; flick 30 80 400; sleep 3 # until the places of the buttons are logged again
 await_ui "no self-update"
 
 arr_up Radarr 7878 8444 wrong; sleep 3; shot 21-wrong-key
