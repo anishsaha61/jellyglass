@@ -6,7 +6,7 @@ mkdir -p "$OUT"; touch "$REQ"
 
 # Small copies in the job log, readable without downloading the artifact.
 print_shots() { local f; for f in "$OUT"/*.png; do echo "SHOT $(basename "$f") $(convert "$f" -resize 400x400^ -quality 60 jpg:- | base64 -w0)"; done; }
-fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120 || true; echo "--- requests"; tail -40 "$REQ"; tail -15 "$SRV/arr.jsonl" || true; tail -15 "$SRV/qbit.jsonl" || true; print_shots; exit 1; }
+fail() { echo "::error::$1"; shot failure; adb logcat -d | grep -E "Jellyglass|AndroidRuntime|ExoPlayer|DEBUG  " | tail -120 || true; echo "--- requests"; tail -40 "$REQ"; tail -15 "$SRV/arr.jsonl" || true; tail -15 "$SRV/qbit.jsonl" || true; tail -15 "$SRV/seerr.jsonl" || true; print_shots; exit 1; }
 alive() { adb shell pidof "$PKG" >/dev/null || fail "app is not running after: $1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
 seen() { jq -se "any(.[]; $1)" "$REQ" >/dev/null 2>&1; }
@@ -39,9 +39,9 @@ press() {
   done
   screen; fail "cannot tap: $1"
 }
-# Something further down the page, which is not on screen until scrolled to.
+# Something further down the page, which is not on screen until scrolled to. $2: how many swipes at most.
 reach() {
-  for _ in $(seq 8); do
+  for _ in $(seq "${2:-8}"); do
     # Twice: the page may still be gliding, e.g. back to its top.
     [ -n "$(place "$1")" ] && sleep 1.5 && [ -n "$(place "$1")" ] && break
     adb shell input swipe $((W / 2)) $((H * 65 / 100)) $((W / 2)) $((H * 40 / 100)) 600; sleep 2
@@ -81,6 +81,7 @@ up() { rm -f "$SRV/down"; }
 # A request for m2 from the middle of one of the 16 MiB parts.
 resumed() { jq -r 'select(.path=="/Videos/m2/stream.mkv" and .auth) | .range // "bytes=0-"' "$REQ" 2>/dev/null | sed -E 's/bytes=([0-9]+)-.*/\1/' | awk '$1 % 16777216 {found=1} END {exit !found}'; }
 asked() { jq -se "any(.[]; $1)" "$SRV/arr.jsonl" >/dev/null 2>&1; }
+seerr_asked() { jq -se "any(.[]; $1)" "$SRV/seerr.jsonl" >/dev/null 2>&1; }
 torrents_asked() { jq -se "any(.[]; $1)" "$SRV/qbit.jsonl" >/dev/null 2>&1; }
 count() { screen | cut -d' ' -f3- | grep -cxF -- "$1" || true; }
 # Is the download service in the foreground?

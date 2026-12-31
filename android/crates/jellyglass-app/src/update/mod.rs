@@ -5,6 +5,7 @@ mod downloads;
 mod playback;
 mod qbit;
 mod requests;
+mod seerr;
 
 use crate::{
     error::{AppError, ErrorKind},
@@ -133,6 +134,9 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Show(overlay) => {
             if let Overlay::AddMedia { service, .. } = overlay {
                 requests::load_choices(s, service, fx);
+            }
+            if let Overlay::Seerr { kind, id } = overlay {
+                seerr::load(s, kind, id, fx);
             }
             s.nav.overlays.push(overlay);
             qbit::load_open(s, fx);
@@ -375,6 +379,15 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
             ..
         } => qbit::step(s, msg, fx),
 
+        Msg::SaveSeerr { .. }
+        | Msg::ForgetSeerr
+        | Msg::LoadSeerr { .. }
+        | Msg::RequestSeerr { .. }
+        | Msg::SeerrSaved { .. }
+        | Msg::SeerrRow { .. }
+        | Msg::SeerrLoaded { .. }
+        | Msg::SeerrRequested { .. } => seerr::step(s, msg, fx),
+
         Msg::AppUpdate(_)
         | Msg::AppInstall(_)
         | Msg::AppUpdateChecked { .. }
@@ -394,6 +407,7 @@ fn local(s: &mut State, d: LocalData, fx: &mut Fx) {
     s.requests.radarr.config = d.radarr;
     s.requests.sonarr.config = d.sonarr;
     s.qbit.config = d.qbit;
+    s.seerr.config = d.seerr;
     qbit::choose_section(s);
     app_update::load(s, d.installed, d.app_update, fx);
     add_pending(s, d.outbox);
@@ -564,6 +578,9 @@ fn pick_season(s: &mut State, key: &PageKey, fx: &mut Fx) {
 fn open_page(s: &mut State, key: PageKey, fx: &mut Fx) {
     if s.account.is_none() {
         return;
+    }
+    if key == PageKey::Home {
+        seerr::rows(s, fx);
     }
     if s.pages.len() >= PAGES_IN_MEMORY && !s.pages.contains_key(&key) {
         let (nav, seasons) = (&s.nav, &s.seasons);

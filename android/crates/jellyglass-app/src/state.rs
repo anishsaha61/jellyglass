@@ -13,6 +13,7 @@ use jellyglass_core::{
 };
 use jellyglass_downloads::{RecoveryIssue, Snapshot, Status};
 use jellyglass_qbit as qbit;
+use jellyglass_seerr as seerr;
 use jellyglass_store::{PlaybackSession, Progress};
 use jellyglass_updates::{Package, Release, Unavailable};
 use serde::{Deserialize, Serialize};
@@ -535,6 +536,44 @@ impl Qbit {
     }
 }
 
+// ---- Seerr ----------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeerrInfo {
+    pub url: String,
+    pub encrypted: bool,
+}
+
+/// Discovery and requests. Its failures stay in here: nothing of it says anything about Jellyfin.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Seerr {
+    pub config: Option<SeerrInfo>,
+    /// "Test and save".
+    pub test: Load<seerr::Connected>,
+    /// In the order of `seerr::Row::ALL`.
+    pub rows: [Load<Vec<seerr::Title>>; 3],
+    /// Of the titles that were opened.
+    pub details: HashMap<(seerr::Kind, i64), Load<seerr::Details>>,
+    /// Requests on their way.
+    pub busy: HashSet<(seerr::Kind, i64)>,
+    pub(crate) setup: u64,
+}
+
+impl Seerr {
+    pub fn row(&self, row: seerr::Row) -> &Load<Vec<seerr::Title>> {
+        &self.rows[row as usize]
+    }
+
+    /// A title as some row has it, to show while its details load.
+    pub fn title(&self, kind: seerr::Kind, id: i64) -> Option<&seerr::Title> {
+        self.rows
+            .iter()
+            .filter_map(|r| r.value.as_ref())
+            .flatten()
+            .find(|t| (t.kind, t.id) == (kind, id))
+    }
+}
+
 // ---- updates of the app itself ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -663,6 +702,7 @@ pub struct State {
     pub preparing: Option<Preparing>,
     pub requests: Requests,
     pub qbit: Qbit,
+    pub seerr: Seerr,
     pub app_update: AppUpdate,
     pub settings: Settings,
     pub notices: Vec<Notice>,

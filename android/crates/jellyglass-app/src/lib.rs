@@ -26,5 +26,5 @@ pub use watch::{judge, Thresholds};
 /// The crates whose types appear in [`State`] and [`Msg`], so that users need no version of their own.
 pub use {
     jellyglass_arr as arr, jellyglass_core as core, jellyglass_downloads as downloads,
-    jellyglass_qbit as qbit, jellyglass_store as store, jellyglass_updates as updates,
+    jellyglass_qbit as qbit, jellyglass_seerr as seerr, jellyglass_store as store, jellyglass_updates as updates,
 };

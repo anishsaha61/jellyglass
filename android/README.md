@@ -58,6 +58,7 @@ the glass. winit is not used: it allows one event loop per process, and its Andr
   offline is sent later with its original date, unless the server has something newer.
 - qBittorrent on the server (Settings, then Requests > Torrents): follow, pause, force, check, reorder, limit, delete and add torrents. [Below](#qbittorrent).
 - Radarr and Sonarr (Settings): search and add, queue, missing (one entry per series), calendar, interactive search.
+- Seerr (Settings): rows on Home with what is trending, popular and upcoming, and requests from there. [Below](#seerr).
 
 Downloads belong to the app: uninstalling deletes them. From Android 15 on, background downloads get six hours a day; after
 that the app has to be opened again. After a restart of the phone or a kill, downloads go on when the app is opened.
@@ -116,6 +117,20 @@ qBittorrent 4.1 and newer; it must have "Web User Interface" switched on.
 - The list is refreshed every two seconds while it is on screen, and never in the background.
 - Not there: .torrent files from the phone, choosing files, categories and tags of existing torrents, API keys (5.2 and newer).
 
+## Seerr
+
+Settings > Seerr takes its address (with the path if a proxy adds one) and the API key from Seerr's Settings > General.
+The key acts as Seerr's first administrator: requests carry that name and are approved at once, whoever uses the phone.
+Signing in as another Seerr user is not supported.
+
+- Home gets the rows Trending, Popular and Upcoming below Jellyfin's. A poster says if a title is requested or there
+  already; a tap shows details and "Request". For series, choose the seasons (if Seerr allows single ones).
+- "CSRF protection is on": Seerr then refuses every request made with a key. Switch off Settings > Network > "Enable
+  CSRF Protection" and restart it.
+- Posters come from Seerr if it caches images, else from image.tmdb.org, as on its web page.
+- The key is kept like the other secrets. With `http://` it travels unencrypted. A private CA works like elsewhere.
+- Not there: searching Seerr, 4K requests, choosing profile or folder, approving or cancelling requests.
+
 ## Develop
 
     cargo test --workspace
@@ -134,6 +149,6 @@ source of 4.6, 5.1 and 5.3. To run the client against a real one (it adds a torr
 
 For every pull request and on main, CI builds the APK (`build-native.sh`, then Gradle) and runs it in Android 14 and 15 emulators against small fake servers with
 a private CA (`ci/`): untrusted certificate, user-installed CA, sign-in, browsing, playback, killed processes, offline pages
-and progress, downloads (notification, pause, kill, offline playback, Android 15's time limit), Radarr, Sonarr and qBittorrent. Buttons are
+and progress, downloads (notification, pause, kill, offline playback, Android 15's time limit), Radarr, Sonarr, qBittorrent and Seerr. Buttons are
 found by name: with `adb shell setprop debug.jellyglass.trace 1` the app logs what is on screen and where.
-No fake proves anything about a real Jellyfin, Radarr or Sonarr. The qBittorrent client was also run against real 4.6.3 and 5.1.2 (December 2026).
+No fake proves anything about a real Jellyfin, Radarr, Sonarr or Seerr. The qBittorrent client was also run against real 4.6.3 and 5.1.2 (December 2026).

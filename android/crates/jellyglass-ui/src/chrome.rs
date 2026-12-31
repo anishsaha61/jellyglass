@@ -296,7 +296,7 @@ pub fn overlay(ctx: &Context, cx: &mut Cx, s: &State, o: &Overlay, form: &mut Di
             }
         }
         // Drawn as pages.
-        Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits | Overlay::AppUpdate => {}
+        Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits | Overlay::AppUpdate | Overlay::Seerr { .. } => {}
     }
     if close && cx.acts.is_empty() {
         cx.send(Msg::CloseOverlay);

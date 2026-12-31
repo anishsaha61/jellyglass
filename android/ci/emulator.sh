@@ -376,11 +376,34 @@ if [ "$SDK" -ge 35 ]; then
   rm "$SRV/slow"; press "Downloads"; await_ui "play Test Film 3" 60; shot 31-after-limit
 fi
 
+echo "== Seerr: rows on the home page, a film and two seasons requested"
+SEERR=00112233445566778899seerrkey
+adb shell am force-stop "$PKG"; fresh_log; open_app; press "Settings"
+fill "Seerr address, e.g. 192.168.0.111:5055" "https://10.0.2.2:8449"; fill "Seerr API key" "$SEERR"; await_ui "change Seerr"
+there() { [ -n "$(place "$1")" ]; }
+press "Home"; press "Home"; reach "Trending Amber Road" 24
+until_ok "the page of a film" there "Request"; sleep 2; shot 71-seerr-film
+until_ok "posters through Seerr, without the key" seerr_asked '.path=="/imageproxy/tmdb/t/p/w342/poster1.jpg" and (.key|not)'
+press "Request"
+until_ok "film requested" seerr_asked '.method=="POST" and .path=="/api/v1/request" and .auth and .body.mediaType=="movie" and .body.mediaId==1'
+await_ui "Requested"; back; sleep 3; shot 70-seerr-rows
+press "Trending Salt Marsh"; press "Season 2 (8 episodes)"; press "Season 3 (8 episodes)"; sleep 1; shot 72-seerr-series; press "Request 2 seasons"
+until_ok "seasons requested" seerr_asked '.method=="POST" and .body.mediaType=="tv" and .body.mediaId==2 and .body.seasons==[2,3]'
+sleep 3; shot 73-seerr-requested; back
+
+echo "== Seerr away: the home page still works"
+touch "$SRV/seerr-down"; adb shell am force-stop "$PKG"; fresh_log; : > "$REQ"; open_app; press "Home"; press "Home"
+until_ok "asked while down" seerr_asked '.down and .path=="/api/v1/discover/trending"'
+await "Jellyfin's home page is loaded" '.path=="/UserItems/Resume" and .auth'
+await_ui "hero Test Film"; sleep 3; alive "Seerr down"; shot 74-seerr-down
+rm "$SRV/seerr-down"
+adb shell "grep -rl '$SEERR' /data/data/$PKG" | grep . && fail "the Seerr key is stored in plain text"
+
 echo "== log"
 fresh_log
 grep -E "GPU:|AndroidRuntime" "$OUT/logcat.txt" | tail -20 || true
 ! grep -qE "FATAL EXCEPTION|panic:|cannot draw" "$OUT/logcat.txt" || fail "crash or panic in the log"
 ! grep -q "ANR in $PKG" "$OUT/logcat.txt" || fail "the app stopped responding"
-! grep -qE "ci-token|$RADARR|$SONARR|$QBIT|QBT_SID_[0-9]+=|$MAGNET" "$OUT/logcat.txt" || fail "the access token is in the log"
+! grep -qE "ci-token|$RADARR|$SONARR|$SEERR|$QBIT|QBT_SID_[0-9]+=|$MAGNET" "$OUT/logcat.txt" || fail "the access token is in the log"
 
 print_shots

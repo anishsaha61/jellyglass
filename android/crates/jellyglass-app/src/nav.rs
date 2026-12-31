@@ -83,6 +83,11 @@ pub enum Overlay {
         hash: String,
     },
     AddTorrent,
+    /// A film or series of Seerr: what it is, and requesting it.
+    Seerr {
+        kind: jellyglass_seerr::Kind,
+        id: i64,
+    },
     /// The new version of the app: notes and progress.
     AppUpdate,
     TorrentLimits,

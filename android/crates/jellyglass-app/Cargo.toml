@@ -11,6 +11,7 @@ jellyglass-arr = { path = "../jellyglass-arr" }
 jellyglass-core = { path = "../jellyglass-core" }
 jellyglass-downloads = { path = "../jellyglass-downloads" }
 jellyglass-qbit = { path = "../jellyglass-qbit" }
+jellyglass-seerr = { path = "../jellyglass-seerr" }
 jellyglass-store = { path = "../jellyglass-store" }
 jellyglass-updates = { path = "../jellyglass-updates" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

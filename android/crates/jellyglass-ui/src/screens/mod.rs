@@ -1,6 +1,7 @@
 pub mod add;
 pub mod app_update;
 pub mod detail;
+pub mod discover;
 pub mod downloads;
 pub mod hero;
 pub mod home;
@@ -28,7 +29,7 @@ pub(crate) fn id(tab: usize, depth: usize, route: Option<&Route>) -> Id {
 
 /// Overlays that need the whole screen are drawn like pages.
 pub(crate) fn is_sheet(o: &Overlay) -> bool {
-    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits | Overlay::AppUpdate)
+    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits | Overlay::AppUpdate | Overlay::Seerr { .. })
 }
 
 pub(crate) fn sheet(s: &State) -> Option<&Overlay> {
@@ -43,6 +44,7 @@ pub(crate) fn sheet_id(o: &Overlay) -> Id {
         Overlay::AddTorrent => Id::unique("add-torrent"),
         Overlay::TorrentLimits => Id::unique("torrent-limits"),
         Overlay::AppUpdate => Id::unique("app-update-page"),
+        Overlay::Seerr { kind, id } => Id::unique(("seerr", *kind, *id)),
         _ => Id::unique("dialog"),
     }
 }
@@ -58,6 +60,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: I
         Overlay::AddTorrent => forms.torrents.draw_add(ui, cx, s, top),
         Overlay::TorrentLimits => forms.torrents.draw_limits(ui, cx, s, top),
         Overlay::AppUpdate => app_update::draw(ui, cx, s, top),
+        Overlay::Seerr { kind, id } => forms.discover.draw(ui, cx, s, *kind, *id, top),
         _ => top,
     });
     let end = match (s.nav.top(), s.nav.tab) {
@@ -69,7 +72,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: I
         (None, Tab::Search) => forms.search.draw(ui, cx, s, top, id),
         (None, Tab::Downloads) => downloads::draw(ui, cx, s, top),
         (None, Tab::Requests) => forms.requests.draw(ui, cx, s, &mut forms.torrents, top, id),
-        (None, Tab::Settings) => settings::draw(ui, cx, s, &mut forms.arr, &mut forms.qbit, top),
+        (None, Tab::Settings) => settings::draw(ui, cx, s, &mut forms.arr, &mut forms.qbit, &mut forms.seerr, top),
     };
     let bottom = (cx.insets.bottom + chrome::BAR_SPACE).max(cx.insets.keyboard + 16.0);
     cx.scroll.region(id, Axis::Y, screen, end - top + bottom);
@@ -87,6 +90,7 @@ pub(crate) fn draw_chrome(ctx: &Context, cx: &mut Cx, s: &State, forms: &mut For
             Overlay::AddTorrent => "Add torrent",
             Overlay::TorrentLimits => "Speed limits",
             Overlay::AppUpdate => "What's new",
+            Overlay::Seerr { kind, .. } => discover::kind_name(*kind),
             _ => "Releases",
         };
         return chrome::title_capsule(ctx, cx, name, 1.0);

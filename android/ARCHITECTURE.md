@@ -27,6 +27,7 @@ android/
     jellyglass-core/       Jellyfin API, models, PlaybackInfo, device profile, image fetch + disk cache, TLS config, redaction
     jellyglass-downloads/  download engine and its own on-disk records
     jellyglass-arr/        Sonarr/Radarr client and pure view logic
+    jellyglass-seerr/      Seerr client: discovery rows, availability, requests
     jellyglass-qbit/       qBittorrent Web API client (its version differences: `lib.rs`), list, filters, sorting
     jellyglass-updates/    releases of this app on GitHub: which is newer, download, what may be installed
     jellyglass-store/      NEW  SQLite: cached pages, progress outbox, playback sessions, settings
@@ -39,7 +40,7 @@ android/
 Dependencies point one way:
 
 ```
-jellyglass-android -> jellyglass-ui -> jellyglass-app -> { store, downloads, arr, qbit } -> core
+jellyglass-android -> jellyglass-ui -> jellyglass-app -> { store, downloads, arr, qbit, seerr } -> core
 ```
 
 - `downloads` need not depend on `core`; it takes its transport from outside.
@@ -88,6 +89,7 @@ fn update(state: &mut State, msg: Msg) -> Vec<Effect>;   // pure, synchronous, n
 |---|---|
 | UI + `update` | the toolkit's native thread (not Java's main thread) |
 | Jellyfin + arr calls | blocking `ureq` on a bounded pool (6 threads) |
+| Seerr | pool of 3 of its own, so that a hanging Seerr does not hold up Jellyfin |
 | Interactive release search (up to 90 s) and grabs | separate pool of 2, so they cannot starve browsing |
 | qBittorrent | one thread: answers build on each other |
 | Image fetch + decode | separate pool of 4, newest request first |
@@ -172,7 +174,7 @@ internet or a Tailscale route may never match **[verify]**.
 
 | Data | Where | Why |
 |---|---|---|
-| Session token, arr API keys, qBittorrent password and cookie | Keystore-encrypted file | secrets |
+| Session token, arr and Seerr API keys, qBittorrent password and cookie | Keystore-encrypted file | secrets |
 | Cached pages, outbox, playback sessions, settings | `files/jellyglass.db` | transactions, queries |
 | Downloads: media, subtitles, records | `noBackupFilesDir/downloads/<id>/` | engine-owned, never backed up |
 | Artwork of downloaded items | `noBackupFilesDir/artwork/` | must survive a cache clear |

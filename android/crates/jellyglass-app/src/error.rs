@@ -124,6 +124,24 @@ impl From<jellyglass_qbit::Error> for AppError {
     }
 }
 
+impl From<jellyglass_seerr::Error> for AppError {
+    fn from(e: jellyglass_seerr::Error) -> Self {
+        use jellyglass_seerr::ErrorKind as K;
+        let kind = match e.kind {
+            K::Network | K::Timeout => ErrorKind::Offline,
+            K::Tls => ErrorKind::CertificateUntrusted,
+            // Never SignedOut: that is about Jellyfin.
+            K::Config | K::Auth | K::NotSeerr | K::Csrf | K::Refused => ErrorKind::ServerRefused,
+        };
+        let (title, detail) = e.explain();
+        let mut out = Self::new(kind, title, detail);
+        if matches!(e.kind, K::Config | K::Auth | K::NotSeerr | K::Csrf) {
+            out.action = Action::OpenSettings;
+        }
+        out
+    }
+}
+
 impl From<jellyglass_downloads::Error> for AppError {
     fn from(e: jellyglass_downloads::Error) -> Self {
         use jellyglass_downloads::ErrorKind as K;

@@ -12,6 +12,7 @@ use jellyglass_core::{
 };
 use jellyglass_downloads::{Event, RecoveryIssue, Snapshot};
 use jellyglass_qbit as qbit;
+use jellyglass_seerr as seerr;
 use jellyglass_store::{PlaybackSession, Progress};
 use jellyglass_updates::{Package, Release};
 use std::fmt;
@@ -85,6 +86,7 @@ pub struct LocalData {
     pub radarr: Option<ArrInfo>,
     pub sonarr: Option<ArrInfo>,
     pub qbit: Option<QbitInfo>,
+    pub seerr: Option<SeerrInfo>,
     /// `None`: this build says nothing about updates.
     pub installed: Option<Package>,
     pub app_update: SavedUpdate,
@@ -320,6 +322,22 @@ pub enum Msg {
     },
     ForgetQbit,
     Torrent(qbit::Action),
+    /// Test and save. An existing setup stays if the test fails.
+    SaveSeerr {
+        url: String,
+        api_key: Secret,
+    },
+    ForgetSeerr,
+    /// Load a title of Seerr again, after it could not be.
+    LoadSeerr {
+        kind: seerr::Kind,
+        id: i64,
+    },
+    RequestSeerr {
+        kind: seerr::Kind,
+        id: i64,
+        seasons: seerr::Seasons,
+    },
     AppUpdate(UpdateCmd),
 
     // ---- from the platform
@@ -448,6 +466,30 @@ pub enum Msg {
         generation: u64,
         action: qbit::Action,
         result: Result<(), AppError>,
+    },
+    SeerrSaved {
+        generation: u64,
+        result: Result<(seerr::Connected, SeerrInfo), AppError>,
+        at: i64,
+    },
+    SeerrRow {
+        generation: u64,
+        row: seerr::Row,
+        result: Result<Vec<seerr::Title>, AppError>,
+        at: i64,
+    },
+    SeerrLoaded {
+        generation: u64,
+        kind: seerr::Kind,
+        id: i64,
+        result: Result<Box<seerr::Details>, AppError>,
+        at: i64,
+    },
+    SeerrRequested {
+        setup: u64,
+        kind: seerr::Kind,
+        id: i64,
+        result: Result<seerr::Requested, AppError>,
     },
     AppUpdateChecked {
         generation: u64,
@@ -605,6 +647,29 @@ pub enum Effect {
     TorrentAct {
         generation: u64,
         action: qbit::Action,
+    },
+
+    SaveSeerr {
+        generation: u64,
+        url: String,
+        api_key: Secret,
+    },
+    ForgetSeerr,
+    SeerrRow {
+        generation: u64,
+        row: seerr::Row,
+    },
+    SeerrTitle {
+        generation: u64,
+        kind: seerr::Kind,
+        id: i64,
+    },
+    /// `setup`: tells answers to requests of an earlier setup.
+    SeerrRequest {
+        setup: u64,
+        kind: seerr::Kind,
+        id: i64,
+        seasons: seerr::Seasons,
     },
 
     /// Skipped before `not_before` (Unix ms).
