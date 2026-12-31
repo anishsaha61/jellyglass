@@ -14,7 +14,7 @@ pub mod theme;
 pub mod widgets;
 pub mod words;
 
-use egui::{Context, Id, RawInput, Rect};
+use egui::{Context, Id, RawInput, Rect, Vec2};
 use images::Art;
 use jellyglass_app::{
     core::{images::Artwork, models::Item, models::Kind},
@@ -25,7 +25,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Request a redraw, from any thread.
@@ -200,6 +200,9 @@ pub struct Ui {
     toast: Option<(u64, f64)>,
     wallpaper: Wallpaper,
     bar: chrome::TabBar,
+    /// Speed of the finger that has just left, from the platform.
+    lifted: Option<Vec2>,
+    readout: Readout,
     /// Whose text is in `forms`.
     user: Option<String>,
 }
@@ -258,6 +261,8 @@ impl Ui {
             toast: None,
             wallpaper: Wallpaper::default(),
             bar: Default::default(),
+            lifted: None,
+            readout: Default::default(),
             user: None,
         }
     }
@@ -271,7 +276,15 @@ impl Ui {
         &self.cx.marks
     }
 
+    /// The next frame's input lifts the finger, which moved at `velocity`, points per second.
+    /// egui's own estimate is poor: it sees one position per frame, all dated with the frame's time,
+    /// so it halves the speed of a flick, or misses a quick one altogether.
+    pub fn lifted(&mut self, velocity: Vec2) {
+        self.lifted = Some(velocity);
+    }
+
     pub fn frame(&mut self, input: RawInput, insets: Insets) -> Frame {
+        let started = Instant::now();
         self.cx.insets = insets;
         self.cx.keyboard = Keyboard::Plain;
         let (ctx, app) = (self.ctx.clone(), self.app.clone());
@@ -298,7 +311,9 @@ impl Ui {
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         let repaint_after = if again { Duration::ZERO } else { delay };
         let ppp = out.pixels_per_point;
-        Frame { jobs: ctx.tessellate(std::mem::take(&mut out.shapes), ppp), textures: out.textures_delta, pixels_per_point: ppp, keyboard, restart_input, repaint_after }
+        let jobs = ctx.tessellate(std::mem::take(&mut out.shapes), ppp);
+        self.readout.note(started, again || delay.is_zero());
+        Frame { jobs, textures: out.textures_delta, pixels_per_point: ppp, keyboard, restart_input, repaint_after }
     }
 
     fn begin(&mut self, ctx: &Context, s: &State) {
@@ -308,11 +323,16 @@ impl Ui {
         cx.dt = ctx.input(|i| i.stable_dt).min(0.05);
         cx.ppp = ctx.pixels_per_point();
         cx.images.begin_frame(ctx);
+        let lifted = self.lifted.take();
         gpu::set_reduced(s.settings.reduce_glass);
-        let touch = ctx.input(|i| scroll::Touch { down: i.pointer.primary_down(), pressed: press(&i.events), pos: i.pointer.latest_pos(), velocity: i.pointer.velocity(), dt: cx.dt });
+        let touch = ctx.input(|i| scroll::Touch { down: i.pointer.primary_down(), pressed: press(&i.events), pos: i.pointer.latest_pos(), velocity: lifted.unwrap_or_else(|| i.pointer.velocity()), dt: cx.dt });
         let blocked = touch.pressed.or(touch.pos).and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order != egui::Order::Background);
+        let flick = cx.scroll.last_flick();
         if cx.scroll.update(&touch, blocked) {
             ctx.request_repaint();
+        }
+        if let Some(f) = cx.scroll.last_flick().filter(|f| cx.trace && flick != Some(*f)) {
+            log::info!("FLICK {:.0} {:.0}", f.speed, f.distance);
         }
 
         // Somebody else signed in or out: nothing typed before is theirs.
@@ -398,6 +418,9 @@ impl Ui {
             self.forms.dialog = Default::default();
         }
         self.draw_toast(ui.ctx(), s);
+        if s.settings.show_stats {
+            self.readout.draw(ui.ctx(), &self.cx);
+        }
     }
 
     fn draw_toast(&mut self, ctx: &Context, s: &State) {
@@ -475,6 +498,40 @@ impl Ui {
             (true, false) => self.app.send(Msg::ChangeServer),
             (true, true) => self.host.leave(),
         }
+    }
+}
+
+/// Speed of drawing and of the last flick, for people who switch it on in Settings.
+#[derive(Default)]
+struct Readout {
+    last: Option<Instant>,
+    /// Between frames, and spent on one before it goes to the GPU; smoothed, milliseconds.
+    every: f32,
+    work: f32,
+}
+
+impl Readout {
+    /// `more`: the next frame follows at once, so the time until then says how fast frames come.
+    fn note(&mut self, started: Instant, more: bool) {
+        let mix = |old: f32, new: f32| if old == 0.0 { new } else { old + (new - old) * 0.1 };
+        if let Some(last) = self.last {
+            self.every = mix(self.every, (started - last).as_secs_f32() * 1000.0);
+        }
+        self.work = mix(self.work, started.elapsed().as_secs_f32() * 1000.0);
+        self.last = more.then_some(started);
+    }
+
+    fn draw(&self, ctx: &Context, cx: &Cx) {
+        let mut line = format!("{:.0} fps \u{00b7} {:.1} ms", 1000.0 / self.every.max(1.0), self.work);
+        if let Some(f) = cx.scroll.last_flick() {
+            line += &format!(" \u{00b7} flick {:.0}/s, went {:.0}", f.speed.abs(), f.distance.abs());
+        }
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("readout")));
+        let g = theme::layout(&p, &line, theme::CAPTION, theme::TEXT, 400.0, 1);
+        let screen = ctx.content_rect();
+        let r = Rect::from_center_size(egui::pos2(screen.center().x, screen.top() + cx.insets.top + g.size().y / 2.0), g.size());
+        p.rect_filled(r.expand2(egui::vec2(8.0, 2.0)), 9.0, egui::Color32::from_black_alpha(190));
+        p.galley(r.min, g, theme::TEXT);
     }
 }
 

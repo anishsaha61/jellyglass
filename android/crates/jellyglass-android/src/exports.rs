@@ -5,7 +5,7 @@
 //! `with_env` catches panics; the policy logs them and returns the type's default.
 
 use crate::{bridge::Bridge, init, now, platform::install_result, start, sys, Runtime, Startup};
-use egui::{pos2, Event, ImeEvent, Key, PointerButton};
+use egui::{pos2, vec2, Event, ImeEvent, Key, PointerButton};
 use jellyglass_app::{core::playback::PlayerState, DownloadCmd, Msg, PlayerEvent, PlayerFailure, ServiceStop};
 use jni::{
     errors::LogErrorAndDefault,
@@ -82,8 +82,8 @@ export!(fn Java_me_anishsaha_jellyglass_Native_insets(_env, top: jint, bottom: j
 });
 
 export!(
-    /// `action`: 0 down, 1 move, 2 up, 3 cancel. Pixels.
-    fn Java_me_anishsaha_jellyglass_Native_touch(_env, action: jint, x: jfloat, y: jfloat) -> () {
+    /// `action`: 0 down, 1 move, 2 up, 3 cancel. Pixels; with 2 also the finger's speed, per second.
+    fn Java_me_anishsaha_jellyglass_Native_touch(_env, action: jint, x: jfloat, y: jfloat, speed_x: jfloat, speed_y: jfloat) -> () {
         if let Some(r) = Runtime::get() {
             r.change(|i| {
                 let p = pos2(x, y) / i.density.max(0.1);
@@ -94,6 +94,7 @@ export!(
                     2 => {
                         i.events.push(button(false));
                         i.lifted = true;
+                        i.speed = vec2(speed_x, speed_y);
                     }
                     // Released far away, so that it is no tap.
                     _ => i.events.extend([Event::PointerMoved(pos2(-9999.0, -9999.0)), button(false), Event::PointerGone]),

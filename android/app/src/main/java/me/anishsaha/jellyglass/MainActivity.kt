@@ -11,6 +11,8 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -65,18 +67,37 @@ private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.C
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            display?.let { holder.surface.setFrameRate(it.mode.refreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
-        }
         Native.surfaceChanged(holder.surface, width, height, resources.displayMetrics.density)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = Native.surfaceDestroyed()
 
+    /**
+     * The display's fastest rate while something is being moved, otherwise Android's choice. Never
+     * its rate of the moment: a display that rests at 60 Hz would be held there.
+     */
+    private fun fast(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 30 || !holder.surface.isValid) return
+        val screen = display ?: return
+        val now = screen.mode
+        val rates = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+        val best = rates.maxOfOrNull { it.refreshRate } ?: return
+        holder.surface.setFrameRate(if (on) best else 0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+    }
+
+    private val rest = Runnable { fast(false) }
+
     // ---- touch: one finger
+
+    /** Sees every position between two frames, with its time. */
+    private var tracker: VelocityTracker? = null
+    private val fastest = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        val t = tracker ?: VelocityTracker.obtain().also { tracker = it }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) t.clear()
+        t.addMovement(e)
         val action = when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> 0
             MotionEvent.ACTION_MOVE -> 1
@@ -84,7 +105,16 @@ private class RustView(context: Context) : SurfaceView(context), SurfaceHolder.C
             MotionEvent.ACTION_CANCEL -> 3
             else -> return true
         }
-        Native.touch(action, e.x, e.y)
+        if (action == 2) t.computeCurrentVelocity(1000, fastest)
+        Native.touch(action, e.x, e.y, if (action == 2) t.xVelocity else 0f, if (action == 2) t.yVelocity else 0f)
+        if (action == 0) {
+            removeCallbacks(rest)
+            fast(true)
+        } else if (action >= 2) {
+            t.recycle()
+            tracker = null
+            postDelayed(rest, 3500) // the longest fling is over
+        }
         return true
     }
 

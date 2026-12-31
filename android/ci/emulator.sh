@@ -243,6 +243,15 @@ echo "== sets up Radarr and Sonarr"
 arr_up() { fill "$1 address, e.g. 192.168.0.111:$2" "https://10.0.2.2:$3"; fill "$1 API key" "$4"; }
 RADARR=0123456789abcdef0123456789abcdef SONARR=fedcba9876543210fedcba9876543210
 press "Settings"; await_ui "no self-update" # this build has a throw-away key
+
+echo "== a harder flick goes farther"
+flick() { adb shell input swipe $((W / 2)) $((H * $1 / 100)) $((W / 2)) $((H * $2 / 100)) "$3"; sleep 4; adb logcat -d -s Jellyglass:I | tr -d '\r-' | sed -n 's/.*FLICK //p' | tail -1; }
+read -r SOFT SOFT_WENT < <(flick 60 40 400); flick 30 80 100 >/dev/null
+read -r HARD HARD_WENT < <(flick 60 40 60); flick 30 80 100 >/dev/null; flick 30 80 100 >/dev/null
+echo "soft: $SOFT dp/s, went $SOFT_WENT dp; hard: $HARD dp/s, went $HARD_WENT dp"
+[ "${HARD:-0}" -gt $((${SOFT:-9999} * 3)) ] && [ "${HARD_WENT:-0}" -gt $((${SOFT_WENT:-9999} * 3)) ] || fail "a hard flick is no faster than a soft one"
+await_ui "no self-update"
+
 arr_up Radarr 7878 8444 wrong; sleep 3; shot 21-wrong-key
 asked '.app=="Radarr" and (.auth|not)' || fail "Radarr was not asked"
 fill "clear Radarr API key" "$RADARR"; await_ui "change Radarr"

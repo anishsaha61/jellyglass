@@ -106,7 +106,11 @@ pub fn run(config: Config) {
         let density = inbox.density.max(0.5);
         let covered = insets(inbox.insets_px, density);
         let lifted = std::mem::take(&mut inbox.lifted);
+        let speed = inbox.speed / density;
         drop(inbox);
+        if lifted {
+            ui.lifted(speed);
+        }
         if std::mem::take(&mut gone) && !events.iter().any(|e| matches!(e, Event::PointerButton { .. })) {
             events.insert(0, Event::PointerGone);
         }
