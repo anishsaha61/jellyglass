@@ -97,6 +97,8 @@ jobs:
             ID=$ID.debug
           fi
           grep -qF "name='$ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$PACKAGE"
+          # Updates come from GitHub only; the test of the updater uses a build of its own.
+          if "$TOOLS/aapt2" dump strings "$NAME" | grep -F "10.0.2.2"; then echo "::error::built for a test server"; exit 1; fi
           ls -l "$NAME"
       - name: Forget the signing key
         if: always()
@@ -152,8 +154,63 @@ jobs:
         if: always()
         with: { name: "emulator-${{ matrix.api }}", path: android/smoke }
 
+  # A build with a throw-away "release" key updates itself from a fake GitHub.
+  update:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 30: Android always asks the user. 35: it may update without asking.
+        api: [30, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: android, key: x86_64 }
+      - name: Three APKs and the fake servers
+        env:
+          ABIS: x86_64
+          TEST_RELEASES: https://10.0.2.2:8448
+          ANDROID_KEYSTORE_PASSWORD: only-for-this-run
+          ANDROID_KEY_PASSWORD: only-for-this-run
+          ANDROID_KEY_ALIAS: test
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          export ANDROID_NDK_VERSION="$(basename "$ANDROID_NDK_HOME")"
+          ./build-native.sh x86_64
+          build() { # file, key, version, code
+            [ -f "$RUNNER_TEMP/$2.jks" ] || keytool -genkeypair -keystore "$RUNNER_TEMP/$2.jks" -alias test -keyalg RSA -keysize 2048 -validity 2 -dname "CN=CI $2" -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>/dev/null
+            ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/$2.jks" VERSION_NAME=$3 VERSION_CODE=$4 ./gradlew --no-daemon -q :app:assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$1.apk"
+          }
+          build old key 0.1.0 1
+          build new key 0.2.0 2
+          build other other-key 0.2.0 2
+          sudo apt-get update -qq; sudo apt-get install -y -qq imagemagick ffmpeg jq bc >/dev/null
+          ./ci/prepare.sh "$RUNNER_TEMP/server"
+          nohup python3 ci/fake_jellyfin.py "$RUNNER_TEMP/server" 8443 > "$RUNNER_TEMP/server/out.txt" 2>&1 &
+          nohup python3 ci/fake_releases.py "$RUNNER_TEMP/server" 8448 > "$RUNNER_TEMP/server/releases.txt" 2>&1 &
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android
+          script: ./ci/update.sh "$RUNNER_TEMP/old.apk" "$RUNNER_TEMP/new.apk" "$RUNNER_TEMP/other.apk" smoke me.anishsaha.jellyglass "$RUNNER_TEMP/server"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "update-${{ matrix.api }}", path: android/smoke }
+
   publish:
-    needs: [test, apk, emulator]
+    needs: [test, apk, emulator, update]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/android-v'))
     runs-on: ubuntu-latest
     concurrency: { group: android-publish, cancel-in-progress: false }

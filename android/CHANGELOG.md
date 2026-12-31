@@ -18,6 +18,8 @@ No version has been released yet. This is what the test builds contain.
   repeat from A to B, sleep timer, lock, small window, subtitle delay and size, stats for nerds.
 - Downloads of films, episodes and seasons in the background, and offline playback. Progress made offline is sent later.
 - Radarr and Sonarr: search and add, queue, missing, calendar, interactive search.
+- Updates from within the app: it looks for new releases on GitHub when opened (twice a day at most) or from Settings,
+  shows what is new and, after a tap, downloads, checks and installs them. Not in test builds with a throw-away key.
 - qBittorrent 4.1 and newer: follow, pause, force, check, reorder, limit, delete and add torrents.
 
 ### Known limits
@@ -27,4 +29,5 @@ No version has been released yet. This is what the test builds contain.
   Radarr or Sonarr server.
 - No audio delay. Downloads keep no seek thumbnails.
 - From Android 15 on, background downloads get six hours a day, then the app has to be opened again.
-- The app does not look for updates.
+- Android usually asks to confirm an update, and once for the permission to install apps. The app closes for an update
+  and has to be opened again.

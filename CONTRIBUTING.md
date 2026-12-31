@@ -41,6 +41,8 @@ the tag or changelog section is wrong, or the version is not newer than the last
 - A test failed by chance: "Re-run failed jobs". If a newer build was published meanwhile, choose the tag under Actions >
   Android > Run workflow, which gives a new build number.
 - Never move or reuse a published tag. Fix forward with the next PATCH version.
+- The app finds releases by what `ci/release.sh` writes: the tag, both file names, and "(build N)" in the notes. Changing
+  these cuts off the installed versions.
 - `versionCode` is the run number of `.github/workflows/android.yml`. Do not rename that file: numbering would restart.
 - The emulators run an x86_64 build with a throw-away key, made from the same commit. The arm64 APK itself is checked for
   signature, name and version, but never started by CI.
