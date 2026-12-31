@@ -45,8 +45,6 @@ jobs:
 
   apk:
     runs-on: ubuntu-latest
-    outputs:
-      name: ${{ steps.apk.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 } # to check that a tag is on main
@@ -80,7 +78,6 @@ jobs:
             echo "NAME=jellyglass-debug.apk" >> "$GITHUB_ENV"
           fi
       - name: APK
-        id: apk
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ env.TRUSTED == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ env.TRUSTED == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
@@ -101,7 +98,6 @@ jobs:
           fi
           grep -qF "name='$ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$PACKAGE"
           ls -l "$NAME"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - name: Forget the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
@@ -165,12 +161,13 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      APK: ${{ needs.apk.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
-        with: { name: apk, path: android }
+        with: { name: apk, path: android/apk }
+      # Not a job output: GitHub drops outputs that contain a secret, and the key's alias is part of the name.
+      - run: echo "APK=$(echo apk/*.apk)" | tee -a "$GITHUB_ENV"
       - name: Test build (android-latest)
         if: github.ref_type == 'branch'
         run: ./ci/release.sh rolling "$APK"

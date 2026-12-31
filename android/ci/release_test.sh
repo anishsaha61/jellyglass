@@ -30,7 +30,7 @@ secret plans
 MD
 export T PATH="$T/bin:$PATH" CHANGELOG="$T/CHANGELOG.md" GITHUB_REPOSITORY=o/r VERSION_CODE=50
 export TAGS="android-latest android-v1.9.0" BODIES=$'from abc (build 42).\nfrom def (build 9).'
-echo apk > jellyglass.apk; echo apk > jellyglass-debug.apk
+mkdir apk; echo apk > apk/jellyglass.apk; echo apk > apk/jellyglass-debug.apk
 on() { export GITHUB_REF=$1 GITHUB_REF_NAME=${1#refs/*/} GITHUB_SHA=${2:-$MAIN}; : > "$T/calls"; }
 bad() { echo "FAILED: $1"; cat "$T/out" "$T/calls"; exit 1; }
 ok() { local what=$1; shift; : > "$T/calls"; bash "$SCRIPT" "$@" > "$T/out" 2>&1 || bad "$what"; echo "ok: $what"; }
@@ -51,21 +51,21 @@ on refs/tags/android-v1.10.0 "$SIDE"; no "refuses a commit outside main" "not on
 on refs/tags/android-v1.8.0;  no "refuses an empty changelog section" "has no text" version
 on refs/tags/android-v2.0.0;  no "refuses a missing changelog section" "has no text" version
 
-on refs/tags/android-v1.10.0; ok "publishes a release" release jellyglass.apk
-grep -q '^release create android-v1.10.0 jellyglass.apk ./jellyglass.apk.sha256 --verify-tag' "$T/calls" || bad "release files"
+on refs/tags/android-v1.10.0; ok "publishes a release" release apk/jellyglass.apk
+grep -q '^release create android-v1.10.0 apk/jellyglass.apk apk/jellyglass.apk.sha256 --verify-tag' "$T/calls" || bad "release files"
 ! grep -q -- --prerelease "$T/calls" || bad "release marked as prerelease"
-sha256sum -c --quiet jellyglass.apk.sha256
+(cd apk; sha256sum -c --quiet jellyglass.apk.sha256)
 grep -q 'The new thing' notes.md && grep -q '(build 50)' notes.md && ! grep -qE 'Old thing|secret' notes.md || bad "release notes"
-no "refuses a throw-away key" "not signed" release jellyglass-debug.apk
-VERSION_CODE=42 no "refuses a used versionCode" "not above" release jellyglass.apk
-TAGS="android-v1.10.0" no "refuses to release twice" "already released" release jellyglass.apk
-TAGS="android-v1.11.0" no "refuses an older version" "older than" release jellyglass.apk
-BODIES="" TAGS="" ok "publishes the first release" release jellyglass.apk
-on refs/heads/main; no "refuses a release without a tag" "tags only" release jellyglass.apk
+no "refuses a throw-away key" "not signed" release apk/jellyglass-debug.apk
+VERSION_CODE=42 no "refuses a used versionCode" "not above" release apk/jellyglass.apk
+TAGS="android-v1.10.0" no "refuses to release twice" "already released" release apk/jellyglass.apk
+TAGS="android-v1.11.0" no "refuses an older version" "older than" release apk/jellyglass.apk
+BODIES="" TAGS="" ok "publishes the first release" release apk/jellyglass.apk
+on refs/heads/main; no "refuses a release without a tag" "tags only" release apk/jellyglass.apk
 
-ok "updates android-latest" rolling jellyglass.apk
-grep -q '^release upload android-latest jellyglass.apk --clobber' "$T/calls" && grep -q '^release edit android-latest --prerelease' "$T/calls" || bad "rolling calls"
-ok "names a throw-away key" rolling jellyglass-debug.apk; grep -q 'throw-away key' notes.md || bad "throw-away note"
-on refs/heads/main; VERSION_CODE=41 ok "leaves a newer android-latest alone" rolling jellyglass.apk
+ok "updates android-latest" rolling apk/jellyglass.apk
+grep -q '^release upload android-latest apk/jellyglass.apk --clobber' "$T/calls" && grep -q '^release edit android-latest --prerelease' "$T/calls" || bad "rolling calls"
+ok "names a throw-away key" rolling apk/jellyglass-debug.apk; grep -q 'throw-away key' notes.md || bad "throw-away note"
+on refs/heads/main; VERSION_CODE=41 ok "leaves a newer android-latest alone" rolling apk/jellyglass.apk
 ! grep -q '^release' "$T/calls" || bad "android-latest set back"
 echo "all release checks passed"
