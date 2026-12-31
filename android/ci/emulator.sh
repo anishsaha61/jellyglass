@@ -329,7 +329,7 @@ until_ok "nothing is kept" not adb shell "ls /data/data/$PKG/no_backup/secrets/q
 echo "== player on a tablet"
 adb shell am force-stop "$PKG"; adb shell wm size 1600x2560; adb shell wm density 320; sleep 3
 PHONE="$W $H $DPI"; W=1600 H=2560 DPI=320
-fresh_log; open_app; sleep 3; shot 32-tablet-home; press "Home"; press "Home"; reach "Test Film 1"; : > "$REQ"; 
+fresh_log; open_app; sleep 3; shot 32-tablet-home; press "Home"; press "Home"; reach "Test Film 1"; : > "$REQ"
 # The slow emulator sometimes loses this tap.
 for _ in 1 2 3; do press "Resume"; sleep 8; seen '.path=="/Sessions/Playing"' && break; done; await "playing" '.path=="/Sessions/Playing"'
 sleep 4; key I; sleep 3; key MEDIA_PAUSE; sleep 2; shot 58-tablet-player; player_press "Chapters"; shot 59-tablet-menu; back; back
