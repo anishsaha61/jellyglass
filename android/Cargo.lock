@@ -1092,6 +1092,7 @@ dependencies = [
  "jellyglass-core",
  "jellyglass-downloads",
  "jellyglass-qbit",
+ "jellyglass-seerr",
  "jellyglass-store",
  "jellyglass-updates",
  "log",
@@ -1153,6 +1154,16 @@ version = "0.1.0"
 dependencies = [
  "jellyglass-core",
  "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "jellyglass-seerr"
+version = "0.1.0"
+dependencies = [
+ "jellyglass-core",
  "serde_json",
  "ureq",
  "url",

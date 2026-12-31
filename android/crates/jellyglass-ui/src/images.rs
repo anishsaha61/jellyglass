@@ -29,6 +29,8 @@ pub enum Art {
     Jellyfin(ImageRef),
     /// The poster of something in Radarr or Sonarr: on their server, or on a public one.
     Arr { service: Service, url: Option<String>, remote: Option<String> },
+    /// A poster of TMDB, by the path Seerr gives.
+    Seerr(String),
 }
 
 impl From<ImageRef> for Art {
@@ -241,6 +243,15 @@ fn load((art, usage): &Key, cache: &DiskCache, app: &App, artwork: &Artwork) -> 
             let key = format!("arr|{}", source.url);
             let bytes = cache.get(&key).or_else(|| {
                 let bytes = client.fetch_image(&source).map_err(|e| log::debug!("poster: {e:?}")).ok()?;
+                cache.put(&key, &bytes);
+                Some(bytes)
+            });
+            (bytes?, Some(key))
+        }
+        Art::Seerr(path) => {
+            let key = format!("seerr|{path}");
+            let bytes = cache.get(&key).or_else(|| {
+                let bytes = app.seerr()?.poster(path).map_err(|e| log::debug!("poster: {e}")).ok()?;
                 cache.put(&key, &bytes);
                 Some(bytes)
             });

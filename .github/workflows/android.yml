@@ -137,6 +137,7 @@ jobs:
           nohup python3 ci/fake_jellyfin.py "$RUNNER_TEMP/server" 8443 > "$RUNNER_TEMP/server/out.txt" 2>&1 &
           nohup python3 ci/fake_arr.py "$RUNNER_TEMP/server" 8444 8445 > "$RUNNER_TEMP/server/arr.txt" 2>&1 &
           nohup python3 ci/fake_qbit.py "$RUNNER_TEMP/server" 8446 5.3 password=ci-qbit-word > "$RUNNER_TEMP/server/qbit5.txt" 2>&1 &
+          nohup python3 ci/fake_seerr.py "$RUNNER_TEMP/server" 8449 > "$RUNNER_TEMP/server/seerr.txt" 2>&1 &
           nohup python3 ci/fake_qbit.py "$RUNNER_TEMP/server" 8447 4.6 /qbit password=ci-qbit-word > "$RUNNER_TEMP/server/qbit4.txt" 2>&1 &
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm

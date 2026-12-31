@@ -6,6 +6,7 @@ mod jellyfin;
 mod lanes;
 mod media;
 mod qbit;
+mod seerr;
 
 use crate::{
     app::{lock, Inbox, Platform, Ports},
@@ -92,6 +93,7 @@ pub(crate) struct Runner {
     signed: Mutex<Option<Signed>>,
     arr: Mutex<[Option<ArrClient>; 2]>,
     qbit: Mutex<Option<jellyglass_qbit::Client>>,
+    seerr: Mutex<Option<jellyglass_seerr::Client>>,
     active: Mutex<Vec<Active>>,
     ids: AtomicUsize,
     updater: Option<app_update::Updater>,
@@ -107,6 +109,8 @@ pub(crate) struct Runner {
     adding: Lane<()>,
     /// One thread: answers of `sync` build on each other, and a slow server must not pile up requests.
     torrents: Lane<()>,
+    /// Its own, so that a Seerr that hangs does not hold up Jellyfin.
+    discovery: Lane<()>,
     /// Downloads of the app itself: one at a time.
     updates: Lane<()>,
     store: Lane<Store>,
@@ -166,6 +170,7 @@ impl Runner {
             adding: lane("jg-adding", 1),
             torrents: lane("jg-torrents", 1),
             updates: lane("jg-updates", 1),
+            discovery: lane("jg-seerr", 3),
             updater: p.self_update.map(app_update::Updater::new),
             store: Lane::new("jg-store", vec![p.store], inbox.clone()),
             timers: Timers::new(inbox.clone()),
@@ -182,6 +187,7 @@ impl Runner {
             signed: Mutex::default(),
             arr: Mutex::default(),
             qbit: Mutex::default(),
+            seerr: Mutex::default(),
             active: Mutex::default(),
             ids: AtomicUsize::new(0),
             reports_waiting: AtomicUsize::new(0),
@@ -585,6 +591,12 @@ impl Runner {
                 }
             }),
 
+            effect @ (Effect::SaveSeerr { .. }
+            | Effect::ForgetSeerr
+            | Effect::SeerrRow { .. }
+            | Effect::SeerrTitle { .. }
+            | Effect::SeerrRequest { .. }) => self.run_seerr(effect),
+
             effect @ (Effect::CheckAppUpdate { .. }
             | Effect::CleanAppUpdates(_)
             | Effect::DownloadAppUpdate { .. }
@@ -655,6 +667,7 @@ impl Runner {
             radarr: self.arr(Service::Radarr).as_ref().map(arr_info),
             sonarr: self.arr(Service::Sonarr).as_ref().map(arr_info),
             qbit: self.load_qbit(),
+            seerr: self.load_seerr(),
             installed: self.updater.as_ref().map(|u| u.installed()),
             app_update: setting::<SavedUpdate>(store, app_update::APP_UPDATE),
             database_reset: self.database_reset,

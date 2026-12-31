@@ -185,7 +185,85 @@ impl QbitForm {
     }
 }
 
-pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, qbit: &mut QbitForm, top: f32) -> f32 {
+/// Address and key being typed, for Seerr.
+#[derive(Default)]
+pub struct SeerrForm {
+    url: String,
+    key: String,
+    editing: bool,
+    sent: bool,
+}
+
+impl SeerrForm {
+    fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, s: &State, mut y: f32) -> f32 {
+        let screen = ui.max_rect();
+        let (left, w) = (screen.left() + MARGIN, screen.width() - 2.0 * MARGIN);
+        let seerr = &s.seerr;
+        if self.sent && !seerr.test.refreshing {
+            self.sent = false;
+            if seerr.test.error.is_none() {
+                *self = Self::default();
+            }
+        }
+        text(ui.painter(), pos2(left, y), "Seerr", HEADING, TEXT, w, 1);
+        y += 34.0;
+        let id = cx.page.with("seerr");
+        if let Some(info) = seerr.config.as_ref().filter(|_| !self.editing) {
+            let failed = seerr.rows.iter().find_map(|r| r.error.as_ref());
+            let ok = failed.is_none();
+            icon(ui.painter(), pos2(left + 9.0, y + 10.0), if ok { ph::CHECK_CIRCLE } else { ph::WARNING }, 18.0, if ok { ACCENT } else { GOLD }, ok);
+            y = text(ui.painter(), pos2(left + 26.0, y), &info.url, BODY, TEXT, w - 26.0, 1).bottom() + 2.0;
+            let mut state = match (failed, &seerr.test.value) {
+                (Some(e), _) => e.message.clone(),
+                (None, Some(c)) => format!("Version {} \u{00b7} requests as {}", c.version, c.user),
+                (None, None) => "Set up".to_owned(),
+            };
+            if !info.encrypted {
+                state.push_str(" \u{00b7} not encrypted");
+            }
+            y = text(ui.painter(), pos2(left + 26.0, y), &state, CAPTION, TEXT_2, w - 26.0, 2).bottom() + 12.0;
+            let half = (w - 10.0) / 2.0;
+            let r = Rect::from_min_size(pos2(left, y), vec2(half, 44.0));
+            if button(ui, cx, r, "Change", None, Tone::Clear, id.with("change")) {
+                (self.editing, self.url) = (true, info.url.clone());
+            }
+            cx.mark("change Seerr", r);
+            let r = r.translate(vec2(half + 10.0, 0.0));
+            if button(ui, cx, r, "Remove", None, Tone::Danger, id.with("forget")) {
+                cx.send(Msg::ForgetSeerr);
+            }
+            cx.mark("forget Seerr", r);
+            return r.bottom() + 28.0;
+        }
+        let r = Rect::from_min_size(pos2(left, y), vec2(w, 52.0));
+        field(ui, cx, r, "seerr-url", &mut self.url, "Seerr address, e.g. 192.168.0.111:5055", Keyboard::Address, true);
+        let r = r.translate(vec2(0.0, 62.0));
+        let hint = if seerr.config.is_some() { "Seerr API key (unchanged)" } else { "Seerr API key" };
+        let entered = field(ui, cx, r, "seerr-key", &mut self.key, hint, Keyboard::Plain, true);
+        y = r.bottom() + 8.0;
+        let help = "In Seerr: Settings, General, API Key. It acts as the administrator, so requests are approved at once.";
+        y = text(ui.painter(), pos2(left + 2.0, y), help, CAPTION, TEXT_3, w - 4.0, 3).bottom() + 10.0;
+        y = trouble_with(ui, y, "Seerr", &seerr.test);
+        let filled = !self.url.trim().is_empty() && (seerr.config.is_some() || !self.key.trim().is_empty());
+        let r = Rect::from_min_size(pos2(left, y), vec2(if self.editing { w - 110.0 } else { w }, 48.0));
+        if seerr.test.refreshing {
+            waiting(ui, r, cx.time);
+        } else {
+            let pressed = button(ui, cx, r, "Test and save Seerr", None, if filled { Tone::Accent } else { Tone::Clear }, id.with("save"));
+            if (pressed || entered) && filled {
+                ui.memory_mut(|m| m.stop_text_input());
+                self.sent = true;
+                cx.send(Msg::SaveSeerr { url: self.url.trim().to_owned(), api_key: Secret(self.key.trim().to_owned()) });
+            }
+        }
+        if self.editing && button(ui, cx, Rect::from_min_size(pos2(r.right() + 10.0, y), vec2(100.0, 48.0)), "Cancel", None, Tone::Clear, id.with("cancel")) {
+            *self = Self::default();
+        }
+        r.bottom() + 28.0
+    }
+}
+
+pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, qbit: &mut QbitForm, seerr: &mut SeerrForm, top: f32) -> f32 {
     let screen = ui.max_rect();
     let (left, w) = (screen.left() + MARGIN, screen.width() - 2.0 * MARGIN);
     let mut y = title(ui, cx, top, "Settings");
@@ -212,6 +290,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, qbit
         y = form.draw(ui, cx, s, service, y);
     }
     y = qbit.draw(ui, cx, s, y);
+    y = seerr.draw(ui, cx, s, y);
 
     let all = card(ui, y, 2, ROW).shrink2(vec2(16.0, 0.0));
     let r = Rect::from_min_size(all.min, vec2(all.width(), ROW));

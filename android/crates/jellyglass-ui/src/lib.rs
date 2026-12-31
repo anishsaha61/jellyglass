@@ -20,7 +20,7 @@ use jellyglass_app::{
     core::{images::Artwork, models::Item, models::Kind},
     Collection, Msg, PlayFrom, Route, State, Tab,
 };
-use screens::{add::Add, library, login::Login, releases::Releases, requests::Requests, search::Search, settings::{ArrForms, QbitForm}, torrents::Torrents};
+use screens::{add::Add, library, login::Login, discover::Discover, releases::Releases, requests::Requests, search::Search, settings::{ArrForms, QbitForm, SeerrForm}, torrents::Torrents};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -190,6 +190,8 @@ struct Forms {
     arr: ArrForms,
     qbit: QbitForm,
     torrents: Torrents,
+    discover: Discover,
+    seerr: SeerrForm,
 }
 
 pub struct Ui {

@@ -77,7 +77,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, top: f32, id: Id) -> f32
     if let Some(e) = page.and_then(|p| p.error.as_ref()).filter(|_| s.connection != Connection::Offline) {
         y = failure(ui, cx, y, &e.message);
     }
-    y
+    super::discover::rows(ui, cx, s, y, id)
 }
 
 /// The spinner lives in the gap that the pull opens.

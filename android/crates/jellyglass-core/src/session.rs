@@ -26,6 +26,7 @@ pub const JELLYFIN: &str = "jellyfin";
 pub const RADARR: &str = "radarr";
 pub const SONARR: &str = "sonarr";
 pub const QBITTORRENT: &str = "qbittorrent";
+pub const SEERR: &str = "seerr";
 
 /// Stores opaque secret strings by name (lowercase ASCII letters).
 pub trait SecretStore: Send + Sync {

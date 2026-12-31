@@ -187,6 +187,11 @@ impl App {
     pub fn arr(&self, service: Service) -> Option<ArrClient> {
         self.runner.arr(service)
     }
+
+    /// For posters from Seerr (`seerr::Client::poster`).
+    pub fn seerr(&self) -> Option<jellyglass_seerr::Client> {
+        self.runner.seerr()
+    }
 }
 
 impl Drop for App {

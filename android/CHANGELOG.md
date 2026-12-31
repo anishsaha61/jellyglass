@@ -5,6 +5,12 @@ The web app (PWA) is not covered here.
 
 ## [Unreleased]
 
+### Added
+
+- Seerr: Settings takes its address and API key. Home then has rows of what is trending, popular and upcoming, with
+  what is already there or requested marked on the poster. A tap shows details and requests it; for series, the
+  seasons can be chosen.
+
 ## [0.2.0] - 2026-12-31
 
 The first release. Until now there were only test builds.
