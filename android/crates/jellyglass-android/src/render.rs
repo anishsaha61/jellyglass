@@ -140,7 +140,7 @@ pub fn run(config: Config) {
         // ---- afterwards
         next_frame = if gone { Some(Instant::now()) } else { Instant::now().checked_add(frame.repaint_after) };
         // Also after every tap, because the person may have closed the keyboard themselves.
-        if frame.keyboard != keyboard || (lifted && frame.keyboard.is_some()) {
+        if frame.keyboard != keyboard || ((lifted || frame.restart_input) && frame.keyboard.is_some()) {
             r.bridge.keyboard(frame.keyboard, frame.keyboard != keyboard || frame.restart_input);
             keyboard = frame.keyboard;
         }

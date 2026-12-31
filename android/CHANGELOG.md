@@ -28,7 +28,7 @@ No version has been released yet. This is what the test builds contain.
 
 - Scrolling: a flick now starts at the speed of the finger and goes as far as in other Android apps. Before, about half
   the speed was lost, on a slow phone all of it, and swiping harder hardly made a difference.
-- A swipe that starts at an angle scrolls the page.
+- A swipe that starts at an angle scrolls the page. One that starts on a text field no longer opens the keyboard.
 - Asks for the display's highest refresh rate while scrolling, instead of keeping the one it had when the app was opened.
 
 ### Known limits

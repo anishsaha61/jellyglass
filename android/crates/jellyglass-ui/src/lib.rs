@@ -105,6 +105,9 @@ pub struct Cx {
     pub views: HashMap<Id, View>,
     pub(crate) hero: screens::hero::Carousel,
     keyboard: Keyboard,
+    /// The text field that was tapped. It gets the focus when the next frame begins: in this one, egui
+    /// takes the focus from everything that the tap was not on.
+    focus: Option<Id>,
     pasted: Option<(Id, String)>,
     /// Field and keyboard height the page was last scrolled for.
     revealed: Option<(Id, i32)>,
@@ -203,6 +206,8 @@ pub struct Ui {
     /// Speed of the finger that has just left, from the platform.
     lifted: Option<Vec2>,
     readout: Readout,
+    /// The keyboard after the last frame.
+    shown: Option<Keyboard>,
     /// Whose text is in `forms`.
     user: Option<String>,
 }
@@ -248,6 +253,7 @@ impl Ui {
                 views: HashMap::new(),
                 hero: Default::default(),
                 keyboard: Keyboard::Plain,
+                focus: None,
                 pasted: None,
                 revealed: None,
                 trace: config.trace,
@@ -263,6 +269,7 @@ impl Ui {
             bar: Default::default(),
             lifted: None,
             readout: Default::default(),
+            shown: None,
             user: None,
         }
     }
@@ -307,7 +314,9 @@ impl Ui {
         again |= self.settle_wallpaper();
         again |= self.cx.images.end_frame();
         let restart_input = out.platform_output.ime.as_ref().is_some_and(|i| i.should_interrupt_composition);
-        let keyboard = out.platform_output.ime.map(|_| self.cx.keyboard);
+        // From one field to another, the keyboard stays.
+        let keyboard = if self.cx.focus.is_some() { self.shown } else { out.platform_output.ime.map(|_| self.cx.keyboard) };
+        self.shown = keyboard;
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         let repaint_after = if again { Duration::ZERO } else { delay };
         let ppp = out.pixels_per_point;
@@ -323,6 +332,9 @@ impl Ui {
         cx.dt = ctx.input(|i| i.stable_dt).min(0.05);
         cx.ppp = ctx.pixels_per_point();
         cx.images.begin_frame(ctx);
+        if let Some(id) = cx.focus.take() {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
         let lifted = self.lifted.take();
         gpu::set_reduced(s.settings.reduce_glass);
         // Scrolling is exact for any time step. A shorter limit would make it slow motion on a slow phone.
