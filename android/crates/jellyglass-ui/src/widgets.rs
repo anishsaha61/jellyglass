@@ -186,7 +186,8 @@ pub fn collapsed_hero(ui: &Ui, cx: &mut Cx, full: Rect, height: f32, image: Opti
         }
         None => {
             let mut mesh = Mesh::default();
-            band(&mut mesh, Rect::from_min_size(egui::epaint::WHITE_UV, egui::Vec2::ZERO), 0.06);
+            let grey = if cx.oled_black { 0.0 } else { 0.06 };
+            band(&mut mesh, Rect::from_min_size(egui::epaint::WHITE_UV, egui::Vec2::ZERO), grey);
             over(ui).add(Shape::mesh(mesh));
         }
     }
@@ -219,6 +220,19 @@ fn watched_badge(ui: &Ui, rect: Rect, item: &Item) {
     }
 }
 
+/// What the file is, bottom left of a picture, above a progress bar. A plain slab, not glass:
+/// there can be dozens.
+fn quality_badge(ui: &Ui, cx: &mut Cx, art: Rect, item: &Item) {
+    let Some(label) = item.quality_label().filter(|_| cx.quality_labels) else { return };
+    let p = ui.painter();
+    let g = layout(p, label, QUALITY, TEXT, art.width() - 16.0, 1);
+    let lift = if item.progress().is_some() { 17.0 } else { 7.0 };
+    let r = Rect::from_min_size(art.left_bottom() + vec2(7.0, -lift - 16.0), vec2(g.size().x + 10.0, 16.0));
+    p.rect_filled(r, 5.0, Color32::from_black_alpha(175));
+    p.galley(r.center() - g.size() / 2.0, g, TEXT);
+    cx.mark(&format!("quality {label}: {}", item.name), r);
+}
+
 pub fn poster_height(width: f32) -> f32 {
     width * 1.5 + 41.0
 }
@@ -237,6 +251,7 @@ pub fn poster(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
         centred(ui.painter(), art.center(), &item.name, LABEL, TEXT_2, width - 14.0);
     }
     watched_badge(ui, art, item);
+    quality_badge(ui, cx, art, item);
     if let Some(v) = item.progress() {
         progress_bar(ui, Rect::from_min_max(art.left_bottom() + vec2(9.0, -12.0), art.right_bottom() + vec2(-9.0, -8.5)), v);
     }
@@ -273,6 +288,7 @@ pub fn wide(ui: &Ui, cx: &mut Cx, at: Pos2, width: f32, item: &Item, id: Id) {
     let play = art.right_bottom() + vec2(-27.0, -31.0);
     let (play_tapped, pk) = tap(ui, cx, Rect::from_center_size(play, vec2(50.0, 50.0)), id.with("play"));
     play_bead(ui, play, 18.0, pk, false);
+    quality_badge(ui, cx, art, item);
     if let Some(v) = item.progress() {
         progress_bar(ui, Rect::from_min_max(art.left_bottom() + vec2(12.0, -11.0), art.right_bottom() + vec2(-12.0, -7.5)), v);
     }

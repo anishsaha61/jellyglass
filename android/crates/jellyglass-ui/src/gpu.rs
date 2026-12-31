@@ -57,6 +57,18 @@ pub fn set_reduced(on: bool) {
     REDUCED.store(on, Relaxed);
 }
 
+static BLACK: AtomicBool = AtomicBool::new(false);
+
+/// The page is pure black: glass has nothing to bend there, so it gets some light of its own.
+pub fn set_black(on: bool) {
+    BLACK.store(on, Relaxed);
+}
+
+/// A little white over the tint.
+fn lift(tint: Color32) -> Color32 {
+    tint.blend(Color32::from_white_alpha(16))
+}
+
 /// Where the controls of the page are painted: over all of the page, below everything that floats.
 pub fn controls_layer() -> LayerId {
     LayerId::new(Order::Middle, Id::unique("controls"))
@@ -94,6 +106,9 @@ pub fn glass(painter: &Painter, rect: Rect, mut style: Glass) {
     if !control && style.shadow <= 0.0 {
         // Lies on another panel, which has already blurred what is behind.
         style.melt = 0.92;
+    }
+    if BLACK.load(Relaxed) {
+        style.tint = lift(style.tint);
     }
     if REDUCED.load(Relaxed) {
         let own = style.tint.a() as f32 / 255.0;
@@ -479,4 +494,19 @@ pub mod headless {
 /// What every GLES 3 class phone has, plus the device's own texture size.
 pub fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glass_stands_out_from_black() {
+        for style in [Glass::CLEAR, Glass::BAR, Glass::CONTROL, Glass::BEAD, Glass::SHEET] {
+            let lit = lift(style.tint);
+            // Premultiplied over black, the colour is what is seen.
+            assert!(lit.r() >= style.tint.r() + 8 && lit.r() >= 16, "{lit:?}");
+            assert!(lit.a() < 200, "still glass: {lit:?}");
+        }
+    }
 }

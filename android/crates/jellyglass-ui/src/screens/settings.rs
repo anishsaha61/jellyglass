@@ -292,8 +292,16 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, qbit
     y = qbit.draw(ui, cx, s, y);
     y = seerr.draw(ui, cx, s, y);
 
-    let all = card(ui, y, 2, ROW).shrink2(vec2(16.0, 0.0));
+    let all = card(ui, y, 4, ROW).shrink2(vec2(16.0, 0.0));
     let r = Rect::from_min_size(all.min, vec2(all.width(), ROW));
+    if switch(ui, cx, r, "Quality labels on posters", s.settings.quality_labels, cx.page.with("quality")) {
+        cx.send(Msg::SetSettings(Settings { quality_labels: !s.settings.quality_labels, ..s.settings.clone() }));
+    }
+    let r = r.translate(vec2(0.0, ROW));
+    if switch(ui, cx, r, "OLED black", s.settings.oled_black, cx.page.with("oled")) {
+        cx.send(Msg::SetSettings(Settings { oled_black: !s.settings.oled_black, ..s.settings.clone() }));
+    }
+    let r = r.translate(vec2(0.0, ROW));
     if switch(ui, cx, r, "Less glass", s.settings.reduce_glass, cx.page.with("glass")) {
         cx.send(Msg::SetSettings(Settings { reduce_glass: !s.settings.reduce_glass, ..s.settings.clone() }));
     }

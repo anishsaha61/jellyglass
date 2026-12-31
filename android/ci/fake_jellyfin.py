@@ -39,6 +39,17 @@ def source(i):
 MOVIES = [movie(1, 60)] + [movie(i) for i in range(2, 31)]
 
 
+def listed(item, fields):
+    """As Jellyfin does: streams only when asked for. Made up, to have every quality label:
+    4K HDR, 4K Dolby Vision, 1080p HDR and nothing, in turns."""
+    if "MediaStreams" not in fields.split(","):
+        return item
+    i = int(item["Id"][1:])
+    width, height, video_range, kind = [(1920, 1080, "SDR", "SDR"), (3840, 2160, "HDR", "HDR10"), (3840, 1600, "HDR", "DOVIWithHDR10"), (1920, 1080, "HDR", "HDR10")][i % 4]
+    video = {"Type": "Video", "Index": 0, "Width": width, "Height": height, "VideoRange": video_range, "VideoRangeType": kind}
+    return {**item, "MediaStreams": [video] + source(i)["MediaStreams"][1:]}
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -100,15 +111,16 @@ class H(BaseHTTPRequestHandler):
         if not signed_in:
             return self.reply({}, status=401)
         page = lambda items: self.reply({"Items": items, "TotalRecordCount": len(items), "StartIndex": 0})
+        films = lambda some: [listed(m, q.get("fields", "")) for m in some]
         if path == "/UserViews":
             return page([{"Id": "lib", "Name": "Films", "Type": "CollectionFolder", "CollectionType": "movies", "ImageTags": {"Primary": "p"}}])
         if path == "/UserItems/Resume":
-            return page(MOVIES[:1])
+            return page(films(MOVIES[:1]))
         if path == "/Items/Latest":
-            return self.reply(MOVIES[1:12])
+            return self.reply(films(MOVIES[1:12]))
         if path == "/Items":
             a, n = int(q.get("startIndex", 0)), int(q.get("limit", 60))
-            return self.reply({"Items": MOVIES[a:a + n], "TotalRecordCount": len(MOVIES), "StartIndex": a})
+            return self.reply({"Items": films(MOVIES[a:a + n]), "TotalRecordCount": len(MOVIES), "StartIndex": a})
         if "/Images/" in path:
             return self.file("poster.jpg", "image/jpeg")
         if re.fullmatch(r"/Videos/m\d+/Trickplay/320/0\.jpg", path):
@@ -130,7 +142,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/System/Configuration":
             return self.reply({"MinResumePct": 5, "MaxResumePct": 90, "MinResumeDurationSeconds": 60})
         if m := re.fullmatch(r"/Items/m(\d+)", path):
-            return self.reply(MOVIES[int(m[1]) - 1])
+            return self.reply(listed(MOVIES[int(m[1]) - 1], q.get("fields", "")))
         if path.startswith("/Sessions/"):
             self.send_response(204)
             return self.end_headers()

@@ -40,6 +40,7 @@ pub const BODY: T = T(15.0, 22.0, Weight::Regular);
 pub const BODY_SEMI: T = T(15.0, 21.0, Weight::Semi);
 pub const LABEL: T = T(13.5, 18.0, Weight::Semi);
 pub const CAPTION: T = T(12.5, 17.0, Weight::Regular);
+pub const QUALITY: T = T(10.0, 13.0, Weight::Bold);
 pub const TAB: T = T(11.0, 14.0, Weight::Semi);
 
 fn family(w: Weight) -> FontFamily {

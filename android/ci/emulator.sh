@@ -399,6 +399,35 @@ await_ui "hero Test Film"; sleep 3; alive "Seerr down"; shot 74-seerr-down
 rm "$SRV/seerr-down"
 adb shell "grep -rl '$SEERR' /data/data/$PKG" | grep . && fail "the Seerr key is stored in plain text"
 
+echo "== quality labels on posters, and OLED black"
+# How bright the page is at its left edge, at $2 % of the height: 0 to 255 in each colour, summed.
+margin() { local y=$((H * ${2:-50} / 100)); convert "$OUT/$1.png" -format "%[fx:round(255*(p{5,$y}.r+p{5,$y}.g+p{5,$y}.b))]" info:; }
+# On the home page the neighbouring cards show at the edges, so look above them.
+black_home() { [ "$(margin "$1" 10)" = 0 ] || fail "$1 is not black: $(margin "$1" 10)"; }
+films() { press "Home"; press "Home"; sleep 3; reach "See all"; await_ui "Test Film 4"; sleep 3; }
+labels() { screen | cut -d' ' -f3- | grep -c '^quality ' || true; }
+: > "$REQ"; films
+await "the list asks for stream data" '.path=="/Items" and (.query.fields|contains("MediaStreams"))'
+await_ui "quality 4K · HDR: Test Film 1"; await_ui "quality 4K · DV: Test Film 2"; await_ui "quality HDR: Test Film 3"
+showing ": Test Film 4" && fail "a film without anything special has a label"
+shot 80-quality-labels
+[ "$(margin 80-quality-labels)" -gt 0 ] || fail "the usual background is already black"
+press "Settings"; press "Quality labels on posters"; press "OLED black"; sleep 2; shot 81-settings
+: > "$REQ"; films
+await "no stream data while labels are off" '.path=="/Items" and (.query.fields|contains("MediaStreams")|not)'
+[ "$(labels)" = 0 ] || fail "labels are shown although switched off"
+shot 82-black-library-without-labels
+[ "$(margin 82-black-library-without-labels)" = 0 ] || fail "the background is not black: $(margin 82-black-library-without-labels)"
+press "Settings"; press "Quality labels on posters"
+films; await_ui "quality 4K · DV: Test Film 2"; shot 83-black-library
+press "Home"; press "Home"; await_ui "hero details"; sleep 3; shot 84-black-home
+black_home 84-black-home
+press "Search"; sleep 2; shot 85-black-search
+# It is remembered.
+adb shell am force-stop "$PKG"; fresh_log; open_app; press "Home"; press "Home"; await_ui "hero details"; sleep 3; shot 86-black-after-restart
+black_home 86-black-after-restart
+press "Settings"; press "OLED black"; press "Home"; press "Home"; sleep 3
+
 echo "== log"
 fresh_log
 grep -E "GPU:|AndroidRuntime" "$OUT/logcat.txt" | tail -20 || true

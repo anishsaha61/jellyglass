@@ -651,6 +651,10 @@ pub struct Settings {
     pub reduce_glass: bool,
     /// Frame rate and speed of the last flick, over every page.
     pub show_stats: bool,
+    /// 4K, HDR and Dolby Vision on posters.
+    pub quality_labels: bool,
+    /// Black behind everything, no wallpaper.
+    pub oled_black: bool,
     /// Last choices in the request sheets.
     pub add_movie: Option<arr::AddMovieOptions>,
     pub add_series: Option<arr::AddSeriesOptions>,
@@ -663,6 +667,8 @@ impl Default for Settings {
             parallel_downloads: 1,
             reduce_glass: false,
             show_stats: false,
+            quality_labels: true,
+            oled_black: false,
             add_movie: None,
             add_series: None,
         }
@@ -850,4 +856,17 @@ pub(crate) fn duration_ms(i: &Item) -> Option<i64> {
 
 pub(crate) fn is_offline(e: &AppError) -> bool {
     e.kind == ErrorKind::Offline
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::Settings;
+
+    #[test]
+    fn settings_saved_before_labels_and_black_get_the_defaults() {
+        let old: Settings = serde_json::from_str(r#"{"reduce_glass":true}"#).unwrap();
+        assert!(old.reduce_glass && old.quality_labels && !old.oled_black);
+        let chosen = Settings { quality_labels: false, oled_black: true, ..Settings::default() };
+        assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&chosen).unwrap()).unwrap(), chosen);
+    }
 }
