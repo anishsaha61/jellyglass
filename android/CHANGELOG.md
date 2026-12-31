@@ -5,13 +5,16 @@ The web app (PWA) is not covered here.
 
 ## [Unreleased]
 
-No version has been released yet. This is what the test builds contain.
+## [0.2.0] - 2026-12-31
+
+The first release. Until now there were only test builds.
 
 ### Added
 
 - Sign-in to a Jellyfin server, including one whose private CA the user installed in Android. Other untrusted
   certificates are refused.
-- Home, browsing, search, resume and marking as watched. Pages seen before open without the server.
+- Home with large cards for what to continue and what is new (artwork, description, Play and Details), then rows.
+- Browsing, search, resume and marking as watched. Pages seen before open without the server.
 - Playback with ExoPlayer: choice of audio and subtitles; converts audio, or video after asking, if the phone cannot
   decode it.
 - Player controls: gestures, speed, chapters, skipping of intros and credits, thumbnails while seeking, single frames,
@@ -21,7 +24,6 @@ No version has been released yet. This is what the test builds contain.
 - Updates from within the app: it looks for new releases on GitHub when opened (twice a day at most) or from Settings,
   shows what is new and, after a tap, downloads, checks and installs them. Not in test builds with a throw-away key.
 - qBittorrent 4.1 and newer: follow, pause, force, check, reorder, limit, delete and add torrents.
-
 - Settings: "Show scrolling speed" shows the frame rate and the last flick over every page.
 
 ### Fixed
@@ -33,9 +35,13 @@ No version has been released yet. This is what the test builds contain.
 
 ### Known limits
 
-- arm64 phones with Android 8 or newer only.
+- arm64 only. It asks for Android 8 or newer, but only 14 and 15 are tested. In an Android 11 emulator, which has no
+  Vulkan, it crashes when it starts to draw.
 - Tested automatically in Android 14 and 15 emulators against fake servers. That proves nothing about a real Jellyfin,
-  Radarr or Sonarr server.
+  Radarr or Sonarr server. CI never starts the arm64 APK itself.
+- The qBittorrent client was also run against real 4.6.3 and 5.1.2 servers, not against other versions.
+- The new scrolling is checked by simulation and in emulators. How it feels was not measured on a real phone.
+- Updating from a real GitHub release is untried, as this is the first one; CI tests it against a fake server.
 - No audio delay. Downloads keep no seek thumbnails.
 - From Android 15 on, background downloads get six hours a day, then the app has to be opened again.
 - Before the first update, Android wants a permission to install apps, and it may ask to confirm each update. The app
