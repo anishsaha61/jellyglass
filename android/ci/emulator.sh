@@ -246,17 +246,24 @@ press "Settings"; await_ui "no self-update" # this build has a throw-away key
 
 echo "== a harder flick goes farther"
 flicks() { adb logcat -d -s Jellyglass:I | tr -d '\r-' | sed -n 's/.*FLICK //p'; }
-# Prints speed and distance once the page rests, which takes the slow emulator a while.
+# Leaves speed and distance in $V and $D once the page rests, which takes the slow emulator a while.
 flick() {
-  local before; before=$(flicks | wc -l)
+  local before; before=$(flicks | wc -l); V=none D=none
   adb shell input swipe $((W / 2)) $((H * $1 / 100)) $((W / 2)) $((H * $2 / 100)) "$3"
-  for _ in $(seq 25); do sleep 1; [ "$(flicks | wc -l)" -gt "$before" ] && { flicks | tail -1; return; }; done
-  echo "0 0"
+  for _ in $(seq 25); do sleep 1; [ "$(flicks | wc -l)" -gt "$before" ] && { read -r V D < <(flicks | tail -1); break; }; done
+  echo "swipe over $(($1 - $2))% in $3 ms: $V dp/s, went on for $D dp"
+  [ "$V" != none ] || fail "a swipe was lost"
 }
-read -r SOFT SOFT_WENT < <(flick 60 40 400); flick 30 80 100 >/dev/null
-read -r HARD HARD_WENT < <(flick 60 40 60); flick 30 80 100 >/dev/null; flick 30 80 100 >/dev/null
-echo "soft: $SOFT dp/s, went $SOFT_WENT dp; hard: $HARD dp/s, went $HARD_WENT dp"
-[ "${HARD:-0}" -gt $((${SOFT:-9999} * 3)) ] && [ "${HARD_WENT:-0}" -gt $((${SOFT_WENT:-9999} * 3)) ] || fail "a hard flick is no faster than a soft one"
+flick 60 40 400; SOFT=$V SOFT_WENT=$D
+[ "$SOFT" -gt 0 ] || fail "a soft flick has no speed"
+# "input" sends no movement at all, just the two ends, if the emulator is busy for that long. Then
+# Android itself says 0, and it is tried again.
+for _ in 1 2 3 4; do
+  flick 30 80 400; flick 30 80 400 # back to the top
+  flick 60 40 80; [ "$V" = 0 ] || break
+done
+[ "$V" -gt $((SOFT * 3)) ] && [ "$D" -gt $((SOFT_WENT * 3)) ] || fail "a hard flick is no faster than a soft one"
+flick 30 80 400; flick 30 80 400
 await_ui "no self-update"
 
 arr_up Radarr 7878 8444 wrong; sleep 3; shot 21-wrong-key

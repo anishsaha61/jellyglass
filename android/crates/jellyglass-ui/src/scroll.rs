@@ -222,15 +222,18 @@ pub struct Scroll {
     /// What was flicked, how fast, and from where, until it rests.
     flick: Option<(Id, f32, f32)>,
     last_flick: Option<Flick>,
+    flicks: u32,
 }
 
-/// How a flick went, for tests and the readout in Settings.
+/// How a flick, or any other end of a drag, went: for tests and the readout in Settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flick {
     /// Points per second when the finger left.
     pub speed: f32,
     /// How far the page went on by itself.
     pub distance: f32,
+    /// Counts them, so that two equal ones can be told apart.
+    pub serial: u32,
 }
 
 pub struct Touch {
@@ -285,7 +288,8 @@ impl Scroll {
                 g.last = p;
                 if !t.down {
                     s.release(-along(t.velocity));
-                    self.flick = (s.velocity != 0.0).then_some((id, s.velocity, s.offset));
+                    self.flicks += 1;
+                    self.flick = Some((id, -along(t.velocity), s.offset));
                     self.released = Some((id, s.overshoot()));
                 }
             }
@@ -302,7 +306,7 @@ impl Scroll {
         }
         if let Some((id, speed, from)) = self.flick {
             if let Some(s) = self.states.get(&id).filter(|s| s.velocity == 0.0) {
-                self.last_flick = Some(Flick { speed, distance: s.offset - from });
+                self.last_flick = Some(Flick { speed, distance: s.offset - from, serial: self.flicks });
                 self.flick = None;
             }
         }
