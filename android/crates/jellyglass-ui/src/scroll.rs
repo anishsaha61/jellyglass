@@ -7,11 +7,14 @@ use std::collections::HashMap;
 
 /// Movement before a touch becomes a drag, points. Below this it is a tap.
 pub const SLOP: f32 = 8.0;
-/// Fling friction, 1/s. Velocity decays as e^(-k t), like iOS's normal deceleration rate.
-const FRICTION: f32 = 2.1;
 /// Stiffness of the bounce back from beyond the end.
 const SPRING: f32 = 13.0;
-const MAX_FLING: f32 = 9000.0;
+/// Only against nonsense: Android has already applied the phone's own limit, usually 8000.
+const MAX_FLING: f32 = 24000.0;
+/// Slower than this is letting go, not a flick. Android's default.
+const MIN_FLING: f32 = 50.0;
+/// Speed at which a fling may run into the end, or the page would leave most of the screen.
+const MAX_BOUNCE: f32 = 3000.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Axis {
@@ -19,10 +22,54 @@ pub enum Axis {
     Y,
 }
 
+/// Android's own fling (`OverScroller`), so that a flick goes as far as in every other app: the
+/// distance grows with speed^1.74. A plain exponential decay grows only with speed, which makes hard
+/// flicks feel no faster than soft ones.
+#[derive(Clone, Copy, Debug)]
+struct Fling {
+    from: f32,
+    distance: f32,
+    duration: f32,
+    time: f32,
+}
+
+impl Fling {
+    /// Scroll friction x gravity x points per metre x a tuning factor, as in `OverScroller`.
+    const DRAG: f32 = 0.015 * 9.80665 * 39.37 * 160.0 * 0.84;
+    /// ln 0.78 / ln 0.9
+    const RATE: f32 = 2.358_201_8;
+    const INFLEXION: f32 = 0.35;
+
+    fn new(from: f32, velocity: f32) -> Self {
+        let l = (Self::INFLEXION * velocity.abs() / Self::DRAG).ln();
+        let distance = Self::DRAG * (Self::RATE / (Self::RATE - 1.0) * l).exp();
+        Self { from, distance: distance.copysign(velocity), duration: (l / (Self::RATE - 1.0)).exp(), time: 0.0 }
+    }
+
+    /// Position and velocity now. The curve is a Bezier in x, for time and for distance.
+    fn at(&self) -> (f32, f32) {
+        if self.time >= self.duration {
+            return (self.from + self.distance, 0.0);
+        }
+        let t = self.time / self.duration;
+        let curve = |x: f32, a: f32, b: f32| 3.0 * x * (1.0 - x) * ((1.0 - x) * a + x * b) + x * x * x;
+        let slope = |x: f32, a: f32, b: f32| 3.0 * (1.0 - x) * (1.0 - x) * a + 6.0 * x * (1.0 - x) * (b - a) + 3.0 * x * x * (1.0 - b);
+        let (a, b) = (0.5 * Self::INFLEXION, Self::INFLEXION);
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..22 {
+            let x = (low + high) / 2.0;
+            if curve(x, a, b) < t { low = x } else { high = x }
+        }
+        let x = (low + high) / 2.0;
+        (self.from + self.distance * curve(x, 0.5, 1.0), self.distance / self.duration * slope(x, 0.5, 1.0) / slope(x, a, b))
+    }
+}
+
 #[derive(Default, Clone, Copy, Debug)]
 struct State {
     offset: f32,
     velocity: f32,
+    fling: Option<Fling>,
     max: f32,
     pages: Option<Pages>,
 }
@@ -50,6 +97,7 @@ impl State {
     }
 
     fn drag(&mut self, delta: f32, extent: f32) {
+        self.fling = None;
         // The further past the end, the heavier it gets.
         let past = (self.overshoot().abs() / extent.max(1.0)).min(1.0);
         let target = self.offset + delta;
@@ -61,6 +109,26 @@ impl State {
         let outward = self.overshoot() * delta > 0.0 || !(0.0..=self.max).contains(&target);
         self.offset += if outward { delta * 0.5 * (1.0 - past).powi(2) } else { delta };
         self.velocity = 0.0;
+    }
+
+    fn stop(&mut self) {
+        self.velocity = 0.0;
+        self.fling = None;
+    }
+
+    /// The finger is off, at this speed.
+    fn release(&mut self, velocity: f32) {
+        self.stop();
+        self.velocity = velocity.clamp(-MAX_FLING, MAX_FLING);
+        if self.pages.is_some() {
+            self.turn();
+        } else if self.overshoot() != 0.0 {
+            self.velocity = self.velocity.clamp(-MAX_BOUNCE, MAX_BOUNCE);
+        } else if velocity.abs() < MIN_FLING {
+            self.velocity = 0.0;
+        } else {
+            self.fling = Some(Fling::new(self.offset, self.velocity));
+        }
     }
 
     /// The finger is off: choose the page to stop at, never more than one from where it was.
@@ -86,6 +154,7 @@ impl State {
             None => (self.overshoot(), SPRING),
         };
         if over != 0.0 {
+            self.fling = None;
             // Critically damped spring towards the edge, or the page.
             let b = self.velocity + k * over;
             let e = (-k * dt).exp();
@@ -101,17 +170,28 @@ impl State {
             self.offset = edge + next;
             return true;
         }
-        if self.velocity == 0.0 || self.pages.is_some() {
+        let Some(f) = &mut self.fling else {
             self.velocity = 0.0;
             return false;
+        };
+        f.time += dt;
+        let ended = f.time >= f.duration;
+        (self.offset, self.velocity) = f.at();
+        let past = self.overshoot();
+        if past != 0.0 {
+            // Reached the end during this step: from there on it is the spring that moves it.
+            let v = self.velocity.clamp(-MAX_BOUNCE, MAX_BOUNCE);
+            let late = (past / self.velocity).clamp(0.001, dt.max(0.001));
+            let e = (-SPRING * late).exp();
+            self.offset += v * late * e - past;
+            self.velocity = v * (1.0 - SPRING * late) * e;
+            self.fling = None;
+            return true;
         }
-        let e = (-FRICTION * dt).exp();
-        self.offset += self.velocity * (1.0 - e) / FRICTION;
-        self.velocity *= e;
-        if self.velocity.abs() < 12.0 {
-            self.velocity = 0.0;
+        if ended {
+            self.stop();
         }
-        self.velocity != 0.0 || self.overshoot() != 0.0
+        !ended
     }
 }
 
@@ -125,6 +205,8 @@ struct Gesture {
     origin: Pos2,
     last: Pos2,
     axis: Option<Axis>,
+    /// Too far for a tap, whether or not anything scrolls.
+    moved: bool,
     target: Option<Id>,
 }
 
@@ -137,6 +219,21 @@ pub struct Scroll {
     /// The current touch stopped a fling, so lifting the finger must not count as a tap.
     caught: bool,
     released: Option<(Id, f32)>,
+    /// What was flicked, how fast, and from where, until it rests.
+    flick: Option<(Id, f32, f32)>,
+    last_flick: Option<Flick>,
+    flicks: u32,
+}
+
+/// How a flick, or any other end of a drag, went: for tests and the readout in Settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flick {
+    /// Points per second when the finger left.
+    pub speed: f32,
+    /// How far the page went on by itself.
+    pub distance: f32,
+    /// Counts them, so that two equal ones can be told apart.
+    pub serial: u32,
 }
 
 pub struct Touch {
@@ -145,6 +242,7 @@ pub struct Touch {
     /// moved on since, or even left.
     pub pressed: Option<Pos2>,
     pub pos: Option<Pos2>,
+    /// Of the finger as it leaves the screen.
     pub velocity: Vec2,
     pub dt: f32,
 }
@@ -160,11 +258,11 @@ impl Scroll {
         if let Some(p) = t.pressed {
             self.caught = false;
             if !blocked {
-                self.gesture = Some(Gesture { origin: p, last: p, axis: None, target: None });
+                self.gesture = Some(Gesture { origin: p, last: p, axis: None, moved: false, target: None });
                 for axis in [Axis::X, Axis::Y] {
                     if let Some(s) = find(p, axis).and_then(|r| self.states.get_mut(&r.id)) {
                         self.caught |= s.velocity.abs() > 60.0;
-                        s.velocity = 0.0;
+                        s.stop();
                     }
                 }
             }
@@ -172,10 +270,15 @@ impl Scroll {
         if let (Some(g), Some(p)) = (&mut self.gesture, t.pos) {
             let moved = p - g.origin;
             if g.axis.is_none() && moved.length() > SLOP {
-                let axis = if moved.x.abs() > moved.y.abs() { Axis::X } else { Axis::Y };
-                g.axis = Some(axis);
-                g.target = find(g.origin, axis).map(|r| r.id);
-                g.last = g.origin + moved.normalized() * SLOP; // swallow the slop, so the page does not jump
+                g.moved = true;
+                let (axis, other) = if moved.x.abs() > moved.y.abs() { (Axis::X, Axis::Y) } else { (Axis::Y, Axis::X) };
+                // Swallow the slop, so the page does not jump.
+                if let Some(r) = find(g.origin, axis) {
+                    (g.axis, g.target, g.last) = (Some(axis), Some(r.id), g.origin + moved.normalized() * SLOP);
+                } else if let Some(r) = find(g.origin, other).filter(|_| moved.x.abs().min(moved.y.abs()) > SLOP) {
+                    // A thumb often starts at an angle. Nothing scrolls that way, but this way it does.
+                    (g.axis, g.target, g.last) = (Some(other), Some(r.id), g.origin + moved.clamp(Vec2::splat(-SLOP), Vec2::splat(SLOP)));
+                }
             }
             if let (Some(axis), Some(id)) = (g.axis, g.target) {
                 let along = |v: Vec2| if axis == Axis::X { v.x } else { v.y };
@@ -184,8 +287,9 @@ impl Scroll {
                 s.drag(-along(p - g.last), extent);
                 g.last = p;
                 if !t.down {
-                    s.velocity = -along(t.velocity).clamp(-MAX_FLING, MAX_FLING);
-                    s.turn();
+                    s.release(-along(t.velocity));
+                    self.flicks += 1;
+                    self.flick = Some((id, -along(t.velocity), s.offset));
                     self.released = Some((id, s.overshoot()));
                 }
             }
@@ -200,7 +304,18 @@ impl Scroll {
                 moving |= s.step(t.dt);
             }
         }
+        if let Some((id, speed, from)) = self.flick {
+            if let Some(s) = self.states.get(&id).filter(|s| s.velocity == 0.0) {
+                self.last_flick = Some(Flick { speed, distance: s.offset - from, serial: self.flicks });
+                self.flick = None;
+            }
+        }
         moving
+    }
+
+    /// The last flick that has come to rest.
+    pub fn last_flick(&self) -> Option<Flick> {
+        self.last_flick
     }
 
     pub fn offset(&self, id: Id) -> f32 {
@@ -240,7 +355,7 @@ impl Scroll {
     pub fn set_page(&mut self, id: Id, page: f32) {
         if let Some((s, p)) = self.states.get_mut(&id).and_then(|s| s.pages.map(|p| (s, p))) {
             s.offset = page * p.width;
-            s.velocity = 0.0;
+            s.stop();
             s.pages = Some(Pages { target: page, ..p });
         }
     }
@@ -259,19 +374,19 @@ impl Scroll {
     pub fn nudge(&mut self, id: Id, by: f32) {
         let s = self.states.entry(id).or_default();
         s.offset = (s.offset + by).max(0.0);
-        s.velocity = 0.0;
+        s.stop();
     }
 
     /// Smoothly return to the top, for a second tap on the current tab.
     pub fn glide_to_top(&mut self, id: Id) {
-        if let Some(s) = self.states.get_mut(&id) {
-            s.velocity = -(s.offset + 8.0) * FRICTION;
+        if let Some(s) = self.states.get_mut(&id).filter(|s| s.offset > 0.0) {
+            s.fling = Some(Fling { from: s.offset, distance: -s.offset, duration: 0.7, time: 0.0 });
         }
     }
 
     /// Whether a press should not be shown as pressed.
     pub fn is_dragging(&self) -> bool {
-        self.caught || self.gesture.as_ref().is_some_and(|g| g.axis.is_some())
+        self.caught || self.gesture.as_ref().is_some_and(|g| g.moved)
     }
 
     /// Whether a click reported this frame is a real tap.
@@ -415,5 +530,106 @@ mod tests {
         let stopped = s.offset(page);
         assert!(tap(&mut s));
         assert_eq!(s.offset(page), stopped);
+    }
+
+    /// Flick upwards over `by` points at `speed`, and let it run out. Returns how far the page or row
+    /// went by itself, how long that took, and its fastest step in points per second.
+    fn flick(id: Id, axis: Axis, by: f32, speed: f32, dt: f32) -> (f32, f32, f32) {
+        let mut s = Scroll::default();
+        let along = |v: f32| if axis == Axis::Y { vec2(0.0, -v) } else { vec2(-v, 0.0) };
+        let declare = |s: &mut Scroll| s.region(id, axis, Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0)), 1e6);
+        declare(&mut s);
+        let start = pos2(350.0, 700.0);
+        for (i, down) in [true, true, false].into_iter().enumerate() {
+            s.update(&Touch { down, pressed: (i == 0).then_some(start), pos: Some(start + along(by * i as f32 / 2.0)), velocity: along(speed), dt }, false);
+            declare(&mut s);
+        }
+        let (from, mut last, mut time, mut fastest) = (by - SLOP, s.offset(id), dt, 0.0f32);
+        while s.update(&Touch { down: false, pressed: None, pos: None, velocity: Vec2::ZERO, dt }, false) {
+            declare(&mut s);
+            fastest = fastest.max((s.offset(id) - last) / dt);
+            (last, time) = (s.offset(id), time + dt);
+        }
+        let went = s.offset(id) - from;
+        let told = s.last_flick().map_or(0.0, |f| f.distance);
+        assert!((told - went).abs() < 0.5, "{told} {went}");
+        (went, time, fastest)
+    }
+
+    #[test]
+    fn a_flick_goes_as_far_as_androids_own() {
+        // Speed, distance and time from the formulas of android.widget.OverScroller, in dp.
+        for (speed, distance, time) in [(500.0, 58.0, 0.33), (1000.0, 194.0, 0.56), (3000.0, 1309.0, 1.25), (5000.0, 3178.0, 1.82), (8000.0, 7186.0, 2.57)] {
+            for axis in [Axis::X, Axis::Y] {
+                for dt in [1.0 / 30.0, 1.0 / 60.0, DT] {
+                    let (d, t, fastest) = flick(Id::unique("a"), axis, 100.0, speed, dt);
+                    assert!((d - distance).abs() < 2.0 + distance * 0.003, "{speed}: {d}");
+                    assert!((t - time).abs() < 0.02 + dt, "{speed}: {t}");
+                    assert!(fastest < speed * 1.01 && fastest > speed * 0.75, "{speed}: starts at the finger's speed, {fastest}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_harder_flick_goes_much_farther_and_faster() {
+        for axis in [Axis::X, Axis::Y] {
+            let id = Id::unique("a");
+            let (soft, hard) = (flick(id, axis, 100.0, 1000.0, DT), flick(id, axis, 100.0, 4000.0, DT));
+            assert!(hard.0 > soft.0 * 8.0, "farther: {soft:?} {hard:?}");
+            assert!(hard.2 > soft.2 * 3.5, "faster: {soft:?} {hard:?}");
+        }
+    }
+
+    #[test]
+    fn a_drag_follows_the_finger_exactly() {
+        let (mut s, page, row) = setup();
+        for i in 0..100 {
+            let y = 700.0 - i as f32 * 6.5;
+            s.update(&Touch { down: true, pressed: (i == 0).then_some(pos2(200.0, 700.0)), pos: Some(pos2(200.0, y)), velocity: Vec2::ZERO, dt: DT }, false);
+            declare(&mut s, page, row);
+            let want = (700.0 - y - SLOP).max(0.0);
+            assert!((s.offset(page) - want).abs() < 0.01, "{} {want}", s.offset(page));
+        }
+    }
+
+    #[test]
+    fn a_flick_into_the_end_bounces_only_a_little() {
+        for dt in [1.0 / 30.0, DT] {
+            let (mut s, page, row) = setup();
+            let end = 2200.0;
+            s.nudge(page, 2100.0);
+            let mut furthest = 0.0f32;
+            for i in 0..600 {
+                let up = i >= 2;
+                let y = 700.0 - 100.0 * (i.min(2) as f32 / 2.0);
+                s.update(&Touch { down: !up, pressed: (i == 0).then_some(pos2(200.0, 700.0)), pos: (i <= 2).then_some(pos2(200.0, y)), velocity: vec2(0.0, -8000.0), dt }, false);
+                declare(&mut s, page, row);
+                furthest = furthest.max(s.offset(page));
+            }
+            assert!(furthest > end + 20.0 && furthest < end + 130.0, "{furthest}");
+            assert_eq!(s.offset(page), end);
+        }
+    }
+
+    #[test]
+    fn a_thumb_that_starts_sideways_still_scrolls_the_page() {
+        let (mut s, page, row) = setup();
+        // Below the row, where nothing scrolls sideways.
+        for (i, p) in [pos2(200.0, 600.0), pos2(212.0, 597.0), pos2(230.0, 588.0), pos2(232.0, 500.0)].into_iter().enumerate() {
+            s.update(&Touch { down: true, pressed: (i == 0).then_some(p), pos: Some(p), velocity: Vec2::ZERO, dt: DT }, false);
+            declare(&mut s, page, row);
+        }
+        assert!(s.is_dragging());
+        assert!((s.offset(page) - 92.0).abs() < 1.0, "{}", s.offset(page));
+    }
+
+    #[test]
+    fn a_second_tap_on_the_tab_returns_to_the_top() {
+        let (mut s, page, row) = setup();
+        s.nudge(page, 1500.0);
+        s.glide_to_top(page);
+        settle(&mut s, page, row);
+        assert_eq!(s.offset(page), 0.0);
     }
 }

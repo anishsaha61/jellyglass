@@ -610,6 +610,8 @@ pub struct Settings {
     pub parallel_downloads: usize,
     /// Tinted panels instead of refracting glass.
     pub reduce_glass: bool,
+    /// Frame rate and speed of the last flick, over every page.
+    pub show_stats: bool,
     /// Last choices in the request sheets.
     pub add_movie: Option<arr::AddMovieOptions>,
     pub add_series: Option<arr::AddSeriesOptions>,
@@ -621,6 +623,7 @@ impl Default for Settings {
             download_connections: 4,
             parallel_downloads: 1,
             reduce_glass: false,
+            show_stats: false,
             add_movie: None,
             add_series: None,
         }

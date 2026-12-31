@@ -213,9 +213,14 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, qbit
     }
     y = qbit.draw(ui, cx, s, y);
 
-    let r = card(ui, y, 1, ROW).shrink2(vec2(16.0, 0.0));
+    let all = card(ui, y, 2, ROW).shrink2(vec2(16.0, 0.0));
+    let r = Rect::from_min_size(all.min, vec2(all.width(), ROW));
     if switch(ui, cx, r, "Less glass", s.settings.reduce_glass, cx.page.with("glass")) {
         cx.send(Msg::SetSettings(Settings { reduce_glass: !s.settings.reduce_glass, ..s.settings.clone() }));
+    }
+    let r = r.translate(vec2(0.0, ROW));
+    if switch(ui, cx, r, "Show scrolling speed", s.settings.show_stats, cx.page.with("stats")) {
+        cx.send(Msg::SetSettings(Settings { show_stats: !s.settings.show_stats, ..s.settings.clone() }));
     }
     y = r.bottom() + 24.0;
 

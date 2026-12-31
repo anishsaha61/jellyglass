@@ -22,6 +22,15 @@ No version has been released yet. This is what the test builds contain.
   shows what is new and, after a tap, downloads, checks and installs them. Not in test builds with a throw-away key.
 - qBittorrent 4.1 and newer: follow, pause, force, check, reorder, limit, delete and add torrents.
 
+- Settings: "Show scrolling speed" shows the frame rate and the last flick over every page.
+
+### Fixed
+
+- Scrolling: a flick now starts at the speed of the finger and goes as far as in other Android apps. Before, about half
+  the speed was lost, on a slow phone all of it, and swiping harder hardly made a difference.
+- A swipe that starts at an angle scrolls the page. One that starts on a text field no longer opens the keyboard.
+- Asks for the display's highest refresh rate while scrolling, instead of keeping the one it had when the app was opened.
+
 ### Known limits
 
 - arm64 phones with Android 8 or newer only.

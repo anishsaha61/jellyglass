@@ -532,14 +532,21 @@ pub fn field(ui: &mut Ui, cx: &mut Cx, rect: Rect, id: &str, value: &mut String,
     // Selecting text by touch is not possible here, so a filled field can be emptied at once.
     let clear = !value.is_empty() && keyboard != Keyboard::Password;
     let inner = Rect::from_min_max(rect.min + vec2(16.0, 0.0), rect.max - vec2(if offer { 90.0 } else if clear { 46.0 } else { 12.0 }, 0.0));
+    // egui would focus it at the first touch, so that scrolling with the finger on a field opened the keyboard.
+    let tapped = !focused && tap(ui, cx, inner, id.with("tap")).0;
     let edit = TextEdit::singleline(value)
         .id(id)
+        .interactive(focused)
         .password(keyboard == Keyboard::Password)
         .font(font(T(16.0, 22.0, Weight::Regular)))
         .frame(egui::Frame::NONE)
         .hint_text(hint)
         .align(egui::Align2::LEFT_CENTER);
     let r = raise(ui, |ui| ui.put(inner, edit));
+    if tapped {
+        cx.focus = Some(id);
+        ui.ctx().request_repaint();
+    }
     if offer {
         let at = pos2(rect.right() - 11.0 - link_width(ui, "Paste") / 2.0, rect.center().y);
         if link(ui, cx, at, "Paste", Tone::Lit, id.with("paste")) {

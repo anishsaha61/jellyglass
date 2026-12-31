@@ -243,6 +243,29 @@ echo "== sets up Radarr and Sonarr"
 arr_up() { fill "$1 address, e.g. 192.168.0.111:$2" "https://10.0.2.2:$3"; fill "$1 API key" "$4"; }
 RADARR=0123456789abcdef0123456789abcdef SONARR=fedcba9876543210fedcba9876543210
 press "Settings"; await_ui "no self-update" # this build has a throw-away key
+
+echo "== a harder flick goes farther"
+flicks() { adb logcat -d -s Jellyglass:I | tr -d '\r-' | sed -n 's/.*FLICK //p'; }
+# Leaves speed and distance in $V and $D once the page rests, which takes the slow emulator a while.
+flick() {
+  local before; before=$(flicks | wc -l); V=none D=none
+  adb shell input swipe $((W / 2)) $((H * $1 / 100)) $((W / 2)) $((H * $2 / 100)) "$3"
+  for _ in $(seq 25); do sleep 1; [ "$(flicks | wc -l)" -gt "$before" ] && { read -r V D < <(flicks | tail -1); break; }; done
+  echo "swipe over $(($1 - $2))% in $3 ms: $V dp/s, went on for $D dp"
+  [ "$V" != none ] || fail "a swipe was lost"
+}
+flick 60 40 400; SOFT=$V SOFT_WENT=$D
+[ "$SOFT" -gt 0 ] || fail "a soft flick has no speed"
+# "input" sends no movement at all, just the two ends, if the emulator is busy for that long. Then
+# Android itself says 0, and it is tried again.
+for _ in 1 2 3 4; do
+  flick 30 80 400; flick 30 80 400 # back to the top
+  flick 60 40 80; [ "$V" = 0 ] || break
+done
+[ "$V" -gt $((SOFT * 3)) ] && [ "$D" -gt $((SOFT_WENT * 3)) ] || fail "a hard flick is no faster than a soft one"
+flick 30 80 400; flick 30 80 400; sleep 3 # until the places of the buttons are logged again
+await_ui "no self-update"
+
 arr_up Radarr 7878 8444 wrong; sleep 3; shot 21-wrong-key
 asked '.app=="Radarr" and (.auth|not)' || fail "Radarr was not asked"
 fill "clear Radarr API key" "$RADARR"; await_ui "change Radarr"

@@ -43,6 +43,8 @@ struct Inbox {
     events: Vec<egui::Event>,
     /// Sent one frame later: egui forgets the finger's speed when the pointer leaves.
     lifted: bool,
+    /// Of that finger, pixels per second.
+    speed: egui::Vec2,
     backs: u32,
     insets_px: [f32; 5],
     size: [u32; 2],
