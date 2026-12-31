@@ -64,6 +64,21 @@ object Bridge {
         main.post { activity.get()?.moveTaskToBack(true) }
     }
 
+    /** JSON about an APK file, or null if it is none. */
+    @JvmStatic
+    fun inspectApk(path: String): String? = SelfUpdate.inspect(app, path)?.toString()
+
+    @JvmStatic
+    fun installApk(path: String, sha256: String) = SelfUpdate.install(app, path, sha256)
+
+    @JvmStatic
+    fun cancelInstall() = SelfUpdate.cancel(app)
+
+    @JvmStatic
+    fun askInstallPermission() {
+        main.post { SelfUpdate.askPermission(app) }
+    }
+
     @JvmStatic
     fun clipboard(): String? =
         app.getSystemService(ClipboardManager::class.java).primaryClip

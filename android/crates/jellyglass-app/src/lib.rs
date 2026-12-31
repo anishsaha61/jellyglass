@@ -14,7 +14,7 @@ mod state;
 mod update;
 mod watch;
 
-pub use app::{App, Platform, Ports};
+pub use app::{App, Installer, Platform, Ports, SelfUpdate};
 pub use codec::OfflineItem;
 pub use error::{Action, AppError, ErrorKind};
 pub use msg::*;
@@ -26,5 +26,5 @@ pub use watch::{judge, Thresholds};
 /// The crates whose types appear in [`State`] and [`Msg`], so that users need no version of their own.
 pub use {
     jellyglass_arr as arr, jellyglass_core as core, jellyglass_downloads as downloads,
-    jellyglass_qbit as qbit, jellyglass_store as store,
+    jellyglass_qbit as qbit, jellyglass_store as store, jellyglass_updates as updates,
 };

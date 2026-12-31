@@ -7,8 +7,10 @@ use jellyglass_core::{
 };
 use jellyglass_downloads::{DownloadEngine, Event};
 use jellyglass_store::Store;
+use jellyglass_updates::{Package, Source};
 use std::{
     collections::VecDeque,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard},
 };
 
@@ -26,6 +28,28 @@ pub trait Platform: Send + Sync {
     fn move_to_back(&self);
 }
 
+/// Installing a new version of the app itself. Decides nothing; what may be installed is checked
+/// before.
+pub trait Installer: Send + Sync {
+    /// What Android reads from this APK file. May take a moment.
+    fn inspect(&self, apk: &Path) -> Result<Package, String>;
+    /// Give the file to Android, unless its SHA-256 has changed. Returns at once; answered by
+    /// `Msg::AppInstall`, if the update does not end this process first.
+    fn install(&self, apk: &Path, sha256: &str);
+    fn cancel(&self);
+    /// Open Android's page where the user allows this app to install apps.
+    fn ask_permission(&self);
+}
+
+/// What the app needs to update itself.
+pub struct SelfUpdate {
+    pub installed: Package,
+    pub source: Source,
+    /// For downloaded APKs. Android may empty it.
+    pub dir: PathBuf,
+    pub installer: Arc<dyn Installer>,
+}
+
 pub struct Ports {
     pub platform: Arc<dyn Platform>,
     pub secrets: Arc<dyn SecretStore>,
@@ -38,6 +62,8 @@ pub struct Ports {
     pub artwork: Arc<Artwork>,
     pub device: DeviceInfo,
     pub decoders: Decoders,
+    /// `None`: no part of the app mentions updates.
+    pub self_update: Option<SelfUpdate>,
 }
 
 /// Messages waiting for `update`.

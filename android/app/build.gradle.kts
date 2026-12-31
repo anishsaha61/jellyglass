@@ -21,6 +21,10 @@ android {
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         // CI: X.Y.Z from the tag android-vX.Y.Z, otherwise 0.0.0-dev.N (ci/release.sh).
         versionName = System.getenv("VERSION_NAME") ?: "0.0.0-dev.$versionCode"
+        // Only for ci/update.sh: a server to ask for releases instead of GitHub. Empty in every published APK.
+        resValue("string", "test_releases", System.getenv("TEST_RELEASES") ?: "")
+        // Also for that test: do not try to update without Android's question.
+        resValue("bool", "test_always_ask", (System.getenv("TEST_ALWAYS_ASK") == "yes").toString())
         // The native libraries are built by build-native.sh, not by Gradle.
         ndk { abiFilters += (System.getenv("ABIS") ?: "arm64-v8a").split(",") }
     }

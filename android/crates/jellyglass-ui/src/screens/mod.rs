@@ -1,4 +1,5 @@
 pub mod add;
+pub mod app_update;
 pub mod detail;
 pub mod downloads;
 pub mod hero;
@@ -27,7 +28,7 @@ pub(crate) fn id(tab: usize, depth: usize, route: Option<&Route>) -> Id {
 
 /// Overlays that need the whole screen are drawn like pages.
 pub(crate) fn is_sheet(o: &Overlay) -> bool {
-    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits)
+    matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits | Overlay::AppUpdate)
 }
 
 pub(crate) fn sheet(s: &State) -> Option<&Overlay> {
@@ -41,6 +42,7 @@ pub(crate) fn sheet_id(o: &Overlay) -> Id {
         Overlay::Torrent { hash } => Id::unique(("torrent", hash)),
         Overlay::AddTorrent => Id::unique("add-torrent"),
         Overlay::TorrentLimits => Id::unique("torrent-limits"),
+        Overlay::AppUpdate => Id::unique("app-update-page"),
         _ => Id::unique("dialog"),
     }
 }
@@ -55,6 +57,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: I
         Overlay::Torrent { hash } => forms.torrents.draw_one(ui, cx, s, hash, top),
         Overlay::AddTorrent => forms.torrents.draw_add(ui, cx, s, top),
         Overlay::TorrentLimits => forms.torrents.draw_limits(ui, cx, s, top),
+        Overlay::AppUpdate => app_update::draw(ui, cx, s, top),
         _ => top,
     });
     let end = match (s.nav.top(), s.nav.tab) {
@@ -83,6 +86,7 @@ pub(crate) fn draw_chrome(ctx: &Context, cx: &mut Cx, s: &State, forms: &mut For
             Overlay::Torrent { .. } => "Torrent",
             Overlay::AddTorrent => "Add torrent",
             Overlay::TorrentLimits => "Speed limits",
+            Overlay::AppUpdate => "What's new",
             _ => "Releases",
         };
         return chrome::title_capsule(ctx, cx, name, 1.0);

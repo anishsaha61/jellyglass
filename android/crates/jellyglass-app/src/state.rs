@@ -14,6 +14,7 @@ use jellyglass_core::{
 use jellyglass_downloads::{RecoveryIssue, Snapshot, Status};
 use jellyglass_qbit as qbit;
 use jellyglass_store::{PlaybackSession, Progress};
+use jellyglass_updates::{Package, Release, Unavailable};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -534,6 +535,71 @@ impl Qbit {
     }
 }
 
+// ---- updates of the app itself ---------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum UpdateStage {
+    #[default]
+    Idle,
+    /// Also while the finished file is being checked.
+    Downloading {
+        done: u64,
+    },
+    /// Downloaded and checked, waiting for the user.
+    Ready,
+    /// Android wants the user to allow this app to install apps.
+    NeedsPermission,
+    /// Handed to Android, which usually asks the user.
+    Installing,
+    Failed(AppError),
+}
+
+/// Survives the process, which ends with every update, and on some Android versions also when the
+/// user allows the app to install apps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedUpdate {
+    /// Newest release known, if it is newer than what was installed then.
+    pub offer: Option<Release>,
+    /// Unix ms.
+    pub checked_at: Option<i64>,
+    /// Not before this do we ask GitHub without being told to.
+    pub next_check: i64,
+    /// "Later": when to bring it up again.
+    pub remind_at: i64,
+    pub skipped: Option<String>,
+    /// The user chose "Update" and it has not happened yet.
+    pub wanted: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AppUpdate {
+    /// `None`: this build says nothing about updates.
+    pub installed: Option<Package>,
+    pub unavailable: Option<Unavailable>,
+    pub check: Load<()>,
+    pub stage: UpdateStage,
+    /// Show the offer, or how it is going, on every screen.
+    pub prompt: bool,
+    pub saved: SavedUpdate,
+    /// The user asked for the running check.
+    pub(crate) by_hand: bool,
+    /// Go on from the download to the installation without another tap.
+    pub(crate) straight_on: bool,
+    pub(crate) generation: u64,
+}
+
+impl AppUpdate {
+    pub fn offer(&self) -> Option<&Release> {
+        self.saved.offer.as_ref()
+    }
+
+    /// Working on it, so the offer must not change.
+    pub(crate) fn is_busy(&self) -> bool {
+        !matches!(self.stage, UpdateStage::Idle | UpdateStage::Failed(_))
+    }
+}
+
 // ---- the whole ------------------------------------------------------------------------------------
 
 /// Kept as one JSON value, so new fields need no database migration.
@@ -594,6 +660,7 @@ pub struct State {
     pub preparing: Option<Preparing>,
     pub requests: Requests,
     pub qbit: Qbit,
+    pub app_update: AppUpdate,
     pub settings: Settings,
     pub notices: Vec<Notice>,
     /// Watch state the server does not know yet, by item id. Laid over every page.

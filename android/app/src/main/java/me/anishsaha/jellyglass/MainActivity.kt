@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this) { Native.back() }
         Bridge.activity = WeakReference(this)
+        SelfUpdate.opened(this)
         view.requestFocus()
     }
 

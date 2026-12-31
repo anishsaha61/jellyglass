@@ -30,6 +30,9 @@ object Native {
     @JvmStatic external fun downloadService(what: Int)
     @JvmStatic external fun pauseDownloads()
 
+    /** [status]: PackageInstaller's, or one of SelfUpdate's own. */
+    @JvmStatic external fun appInstall(status: Int, detail: String)
+
     /** May wait a moment: not on the main thread. */
     @JvmStatic external fun downloadStatus(): String
 }

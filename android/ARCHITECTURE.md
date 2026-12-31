@@ -28,6 +28,7 @@ android/
     jellyglass-downloads/  download engine and its own on-disk records
     jellyglass-arr/        Sonarr/Radarr client and pure view logic
     jellyglass-qbit/       qBittorrent Web API client (its version differences: `lib.rs`), list, filters, sorting
+    jellyglass-updates/    releases of this app on GitHub: which is newer, download, what may be installed
     jellyglass-store/      NEW  SQLite: cached pages, progress outbox, playback sessions, settings
     jellyglass-app/        NEW  State, Msg, Effect, update(), navigation, effect runner, ports (traits)
     jellyglass-ui/         toolkit code: widgets, glass renderer, State -> screen, input -> Msg
@@ -309,6 +310,21 @@ means a wrong API key and must not.
 Logs: `log` -> logcat + a 1 MB ring file for "Copy diagnostics". **One redaction function in `core`** filters every line:
 known secret values, `ApiKey`/`api_key`/`apikey` parameters, `Authorization` and `X-Api-Key` headers. Secret types get a manual
 `Debug`. Titles and server addresses are private too: replace them in copied diagnostics.
+
+## 11a. Updates of the app
+
+`jellyglass-updates` (what is newer, download, `judge`) -> `update/app_update.rs` (when to ask, what is offered) ->
+`SelfUpdate.kt` (describes APKs, runs a `PackageInstaller` session). Kotlin only reports facts; whether an APK may be
+installed is decided in Rust and tested on the host.
+
+- Only `api.github.com`, `github.com` and `*.githubusercontent.com`, https, every redirect checked. Anonymous: 60 requests per
+  hour and internet address, hence the 12 hours between checks; after a refusal not before the time GitHub names.
+- The file comes in parts of 2 MiB, so it resumes and each part has its own time limit. It lies in `cacheDir/updates`.
+- The session copies the file and hashes the same bytes again, so nothing can change between check and installation.
+- `USER_ACTION_NOT_REQUIRED` is only a wish, from API 31 on. If Android wants to ask, it sends an `Intent` that we open.
+- The process ends with every update, and on some versions (reported for Android 11) also when the permission is given. So `SavedUpdate` is written
+  first. After a restart the finished file is offered; it is never installed unasked, nor during playback.
+- The address of the test server is a build-time resource (`TEST_RELEASES`), so no setting or intent can redirect a released app.
 
 ## 12. Tests, CI, signing
 

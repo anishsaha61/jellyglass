@@ -164,6 +164,36 @@ impl From<jellyglass_downloads::Error> for AppError {
     }
 }
 
+impl From<jellyglass_updates::Error> for AppError {
+    fn from(e: jellyglass_updates::Error) -> Self {
+        use jellyglass_updates::ErrorKind as K;
+        let (kind, message) = match e.kind {
+            K::Offline | K::Cancelled => (ErrorKind::Offline, "Can't reach GitHub, where updates come from. Is this phone on the internet?"),
+            K::Tls => (ErrorKind::CertificateUntrusted, "This connection doesn't lead to the real GitHub: its certificate is not trusted."),
+            K::RateLimited => (ErrorKind::ServerRefused, "GitHub allows only so many requests per hour from one internet connection. Try again in an hour."),
+            K::Server => (ErrorKind::ServerRefused, "GitHub has a problem right now. Try again later."),
+            K::BadRelease => (ErrorKind::ServerRefused, "The release on GitHub is incomplete or damaged. Nothing was installed."),
+            K::Checksum => (ErrorKind::ServerRefused, "The downloaded file is not the published one. It was deleted and nothing was installed."),
+            K::DiskFull => (ErrorKind::StorageFull, "Not enough free space on this phone for the update."),
+            K::Storage => (ErrorKind::Platform, "Couldn't save the update on this phone."),
+        };
+        Self::new(kind, message, e.to_string())
+    }
+}
+
+impl From<jellyglass_updates::Refusal> for AppError {
+    fn from(r: jellyglass_updates::Refusal) -> Self {
+        use jellyglass_updates::Refusal as R;
+        let message = match r {
+            R::OtherApp => "The published file is another app. Nothing was installed.",
+            R::OtherSigner => "The published file is not signed with the key of the installed app. Nothing was installed.",
+            R::NotNewer => "The published file is an older build than the installed one. Nothing was installed.",
+            R::OtherVersion => "The published file is not the version it is said to be. Nothing was installed.",
+        };
+        Self::new(ErrorKind::ServerRefused, message, format!("{r:?}"))
+    }
+}
+
 impl From<jellyglass_store::Error> for AppError {
     fn from(e: jellyglass_store::Error) -> Self {
         match e {

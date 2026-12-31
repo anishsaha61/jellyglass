@@ -1,4 +1,5 @@
 use super::{
+    app_update,
     requests::{trouble, trouble_with, BOTH},
     title,
 };
@@ -205,6 +206,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, arr: &mut ArrForms, qbit
         ui.painter().galley(pos2(left + w - 16.0 - g.size().x, ry + 15.0), g, TEXT);
     }
     y = r.bottom() + 24.0;
+    y = app_update::section(ui, cx, s, y);
 
     for (service, form) in BOTH.into_iter().zip(&mut arr.0) {
         y = form.draw(ui, cx, s, service, y);

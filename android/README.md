@@ -16,6 +16,8 @@ Android refuses the older one, whatever its version name says.
 `jellyglass-debug.apk` is a build without the signing key: it installs as a separate app and every new build needs
 the old one uninstalled. What changed: [CHANGELOG.md](CHANGELOG.md). How to release: [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+The app updates itself from releases (not from test builds): [below](#updates).
+
 ### Set up signing (once)
 
 On a computer with Java:
@@ -59,6 +61,20 @@ the glass. winit is not used: it allows one event loop per process, and its Andr
 
 Downloads belong to the app: uninstalling deletes them. From Android 15 on, background downloads get six hours a day; after
 that the app has to be opened again. After a restart of the phone or a kill, downloads go on when the app is opened.
+
+## Updates
+
+When the app is opened, at most twice a day, it asks GitHub for a newer release (`android-vX.Y.Z`, no prereleases); Settings >
+App updates asks at once. It shows the notes with Update, Later (a day) and Skip this version. Nothing is downloaded or
+installed without a tap.
+
+- Before Android gets the file: SHA-256 as published, same app, same signing certificate, higher version and build number.
+- Android wants a permission first ("Install unknown apps" for Jellyglass) and may ask to confirm each update. Before
+  Android 12 it always does; from then on it decides.
+- Sign-in, settings and downloads stay. The app closes for the update; a notification opens the new version.
+- Requests go to GitHub over https, without an account or anything about the phone. GitHub sees the internet address.
+- `jellyglass-debug.apk` can't do this: each build has another key. Settings says so. A signed test build can move on to a
+  release if that has a higher build number.
 
 ## The player
 
