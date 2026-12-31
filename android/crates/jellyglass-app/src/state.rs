@@ -554,7 +554,7 @@ pub enum UpdateStage {
     Failed(AppError),
 }
 
-/// Survives the process, which ends with every update, and on Android 11 and later also when the
+/// Survives the process, which ends with every update, and on some Android versions also when the
 /// user allows the app to install apps.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

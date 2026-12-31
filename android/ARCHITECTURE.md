@@ -322,7 +322,7 @@ installed is decided in Rust and tested on the host.
 - The file comes in parts of 2 MiB, so it resumes and each part has its own time limit. It lies in `cacheDir/updates`.
 - The session copies the file and hashes the same bytes again, so nothing can change between check and installation.
 - `USER_ACTION_NOT_REQUIRED` is only a wish, from API 31 on. If Android wants to ask, it sends an `Intent` that we open.
-- The process ends with every update, and from Android 11 on also when the permission is given. So `SavedUpdate` is written
+- The process ends with every update, and on some versions (reported for Android 11) also when the permission is given. So `SavedUpdate` is written
   first. After a restart the finished file is offered; it is never installed unasked, nor during playback.
 - The address of the test server is a build-time resource (`TEST_RELEASES`), so no setting or intent can redirect a released app.
 

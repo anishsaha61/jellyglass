@@ -187,7 +187,7 @@ object SelfUpdate {
         report(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty())
     }
 
-    /** Android's page "Install unknown apps" for this app. Android 11 and later end the app when it is allowed. */
+    /** Android's page "Install unknown apps" for this app. Some versions end the app when it is allowed (reported for Android 11). */
     fun askPermission(context: Context) {
         val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.packageName, null))
         try {
