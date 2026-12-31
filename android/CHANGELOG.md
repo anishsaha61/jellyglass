@@ -29,5 +29,5 @@ No version has been released yet. This is what the test builds contain.
   Radarr or Sonarr server.
 - No audio delay. Downloads keep no seek thumbnails.
 - From Android 15 on, background downloads get six hours a day, then the app has to be opened again.
-- Android usually asks to confirm an update, and once for the permission to install apps. The app closes for an update
-  and has to be opened again.
+- Before the first update, Android wants a permission to install apps, and it may ask to confirm each update. The app
+  closes for an update and has to be opened again.

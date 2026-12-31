@@ -106,7 +106,7 @@ object SelfUpdate {
         params.setSize(apk.length())
         params.setInstallReason(PackageManager.INSTALL_REASON_USER)
         // A wish. Android asks the user anyway whenever its own conditions are not met.
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (Build.VERSION.SDK_INT >= 31 && !context.resources.getBoolean(R.bool.test_always_ask)) {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)

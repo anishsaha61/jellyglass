@@ -160,8 +160,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 30: Android always asks the user. 35: it may update without asking.
-        api: [30, 35]
+        # yes: as on phones where Android asks the user to confirm. no: Android decides.
+        include:
+          - { api: 34, asks: "yes" }
+          - { api: 35, asks: "no" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -174,6 +176,7 @@ jobs:
         env:
           ABIS: x86_64
           TEST_RELEASES: https://10.0.2.2:8448
+          TEST_ALWAYS_ASK: ${{ matrix.asks }}
           ANDROID_KEYSTORE_PASSWORD: only-for-this-run
           ANDROID_KEY_PASSWORD: only-for-this-run
           ANDROID_KEY_ALIAS: test
@@ -204,7 +207,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android
-          script: ./ci/update.sh "$RUNNER_TEMP/old.apk" "$RUNNER_TEMP/new.apk" "$RUNNER_TEMP/other.apk" smoke me.anishsaha.jellyglass "$RUNNER_TEMP/server"
+          script: ASKS=${{ matrix.asks }} ./ci/update.sh "$RUNNER_TEMP/old.apk" "$RUNNER_TEMP/new.apk" "$RUNNER_TEMP/other.apk" smoke me.anishsaha.jellyglass "$RUNNER_TEMP/server"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "update-${{ matrix.api }}", path: android/smoke }

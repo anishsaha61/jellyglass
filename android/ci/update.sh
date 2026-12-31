@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs inside the CI emulator: a build with a "release" key updates itself from ci/fake_releases.py.
 # The APKs are built with TEST_RELEASES, versions 0.1.0 (build 1) and 0.2.0 (build 2); OTHER is 0.2.0 with another key.
+# ASKS=yes: the builds have TEST_ALWAYS_ASK, so Android must ask the user. Otherwise it decides.
 # Usage: update.sh OLD NEW OTHER OUTDIR PACKAGE SERVERDIR
 set -euo pipefail
 OLD=$1 NEW=$2 OTHER=$3 OUT=$4 PKG=$5 SRV=$6
 . "$(dirname "$0")/lib.sh"
-RELEASES="$SRV/releases" LOG="$SRV/updates.jsonl"
+ASKS=${ASKS:-no} RELEASES="$SRV/releases" LOG="$SRV/updates.jsonl"
 SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 touch "$LOG"
 
@@ -70,10 +71,19 @@ await_ui "Android needs your permission" 60; shot 08-permission
 is_code 1 || fail "installed without permission"
 press "Open settings"; sleep 3; shot 09-android-settings
 android_tap "Allow from this source"; sleep 3; back; sleep 2
-if [ -z "$(adb shell pidof "$PKG")" ]; then echo "Android ended the app when it got the permission"; fi
-open_app; sleep 4; shot 10-allowed
+# The app goes on by itself, unless Android ended it when it got the permission. Do not open it if it is updated
+# already: that would remove the notification.
+for _ in $(seq 10); do
+  is_code 2 && break
+  if [ -z "$(adb shell pidof "$PKG")" ]; then
+    sleep 5; ! is_code 2 || break # it was the update that ended it
+    echo "Android ended the app when it got the permission"; open_app; break
+  fi
+  [ -z "$(dialog "Cancel")" ] || break
+  sleep 1
+done
+shot 10-allowed
 
-# Either the app went on by itself, or it was ended and offers the finished file.
 CONFIRMED=no DECLINED=no
 for _ in $(seq 60); do
   is_code 2 && break
@@ -87,8 +97,9 @@ for _ in $(seq 60); do
 done
 is_code 2 || fail "the update was not installed"
 echo "RESULT: API $SDK updated, Android asked: $CONFIRMED"
-sleep 4; shot 12-after
-adb shell dumpsys notification --noredact | grep -q "android.title=String (Jellyglass is now version 0.2.0)" || fail "no notification after the update"
+[ "$ASKS" != yes ] || [ "$CONFIRMED$DECLINED" = yesyes ] || fail "expected to be asked, and asked again after a no"
+note() { adb shell dumpsys notification --noredact | grep "android.title=String (Jellyglass is now version 0.2.0)" >/dev/null; }
+until_ok "a notification from the new version" note; shot 12-after
 
 echo "== sign-in and download survived"
 fresh_log; : > "$REQ"; open_app

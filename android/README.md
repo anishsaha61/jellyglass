@@ -69,8 +69,8 @@ App updates asks at once. It shows the notes with Update, Later (a day) and Skip
 installed without a tap.
 
 - Before Android gets the file: SHA-256 as published, same app, same signing certificate, higher version and build number.
-- Android wants a permission first ("Install unknown apps" for Jellyglass) and usually asks to confirm. Android 12 and later
-  may skip that question; this is Android's decision.
+- Android wants a permission first ("Install unknown apps" for Jellyglass) and may ask to confirm each update. Before
+  Android 12 it always does; from then on it decides.
 - Sign-in, settings and downloads stay. The app closes for the update; a notification opens the new version.
 - Requests go to GitHub over https, without an account or anything about the phone. GitHub sees the internet address.
 - `jellyglass-debug.apk` can't do this: each build has another key. Settings says so. A signed test build can move on to a
