@@ -236,7 +236,10 @@ within "earlier, as set to $SET" $((EARLY - BEFORE - SET)) -200 200; [ "$SET" -l
 player_press "Subtitles"; steps "Delay reset" 1; steps "Size reset" 1; back
 
 echo "== player: speed, chapters"
-player_press "Speed"; steps "Fine more" 2; shot 47-speed-menu; back
+# One tap at a time until it says 1.1: a quick second tap is sometimes lost.
+player_press "Speed"; from_now
+for _ in 1 2 3 4; do said '^SET Fine 1\.1([^0-9]|$)' && break; player_press "Fine more"; done
+shot 47-speed-menu; back
 # A key that comes while the menu is still closing is lost.
 from_now; for i in 1 2 3; do key RIGHT_BRACKET; echo "] pressed ($i)"; sleep 4; said "^HINT 1" && break; done
 await_said "fine speed" "^HINT 1.15"
@@ -420,7 +423,7 @@ touch "$SRV/qbit-expire"; until_ok "signs in again" eval '[ "$(jq -s "map(select
 sleep 3; adb shell am force-stop "$PKG"; fresh_log; open_app; press "Requests"; press "section Torrents"; await_ui "torrent $NEON"
 [ "$(jq -s 'map(select(.path=="/api/v2/auth/login"))|length' "$SRV/qbit.jsonl")" = 3 ] || fail "signed in again although the session was saved"
 adb shell "grep -rlE '$QBIT|QBT_SID|$NEON' /data/data/$PKG" | grep . && fail "something of qBittorrent is stored in plain text"
-press "Settings"; press "change qBittorrent"; press "clear qBittorrent address, e.g. 192.168.0.111:8080"; adb shell input text "https://10.0.2.2:8447/qbit/"; sleep 1; enter
+press "Settings"; press "change qBittorrent"; press "clear qBittorrent address, e.g. 192.168.0.111:8080"; sleep 3; adb shell input text "https://10.0.2.2:8447/qbit/"; sleep 1; enter
 press "Test and save qBittorrent"; await_ui "sign out of qBittorrent"
 press "Requests"; press "section Torrents"; press "Pause $NEON"; await_ui "Resume $NEON"
 torrents_asked '.version=="4.6" and .path=="/qbit/api/v2/torrents/pause"' || fail "not paused the old way"
