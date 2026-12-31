@@ -110,6 +110,11 @@ pub struct MediaStream {
 }
 
 impl MediaStream {
+    /// Widescreen films are cropped in height, so judge by width too.
+    pub fn is_4k(&self) -> bool {
+        self.width.unwrap_or(0) >= 3200 || self.height.unwrap_or(0) >= 2000
+    }
+
     pub fn label(&self) -> String {
         [&self.display_title, &self.title, &self.language]
             .into_iter()
@@ -146,9 +151,8 @@ impl MediaSource {
     pub fn badges(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(v) = self.streams("Video").next() {
-            // Widescreen films are cropped in height, so judge by width too.
             match (v.width.unwrap_or(0), v.height.unwrap_or(0)) {
-                (w, h) if w >= 3200 || h >= 2000 => out.push("4K".into()),
+                _ if v.is_4k() => out.push("4K".into()),
                 (w, h) if w >= 1800 || h >= 1000 => out.push("1080p".into()),
                 (w, h) if w >= 1200 || h >= 700 => out.push("720p".into()),
                 (_, h) if h > 0 => out.push(format!("{h}p")),
@@ -169,6 +173,32 @@ impl MediaSource {
             }
         }
         out
+    }
+}
+
+/// Audio and subtitle streams are dropped at once: a page of a library would hold thousands.
+fn video_only<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<MediaStream>, D::Error> {
+    let mut all = Option::<Vec<MediaStream>>::deserialize(d)?.unwrap_or_default();
+    all.retain(|s| s.kind == "Video");
+    all.shrink_to_fit();
+    Ok(all)
+}
+
+impl Item {
+    /// "4K", "HDR", "DV" (Dolby Vision) or two of them, as far as the video stream says so.
+    /// `None` without stream data, as for a series.
+    pub fn quality_label(&self) -> Option<&'static str> {
+        let v = self.media_streams.first().or_else(|| self.media_sources.first()?.streams("Video").next())?;
+        let dolby = v.video_range_type.as_deref().is_some_and(|t| t.starts_with("DOVI") && t != "DOVIInvalid");
+        let hdr = v.video_range.as_deref() == Some("HDR");
+        match (v.is_4k(), dolby, hdr) {
+            (true, true, _) => Some("4K \u{00b7} DV"),
+            (true, false, true) => Some("4K \u{00b7} HDR"),
+            (true, false, false) => Some("4K"),
+            (false, true, _) => Some("DV"),
+            (false, false, true) => Some("HDR"),
+            (false, false, false) => None,
+        }
     }
 }
 
@@ -221,6 +251,9 @@ pub struct Item {
     pub user_data: UserData,
     #[serde(deserialize_with = "nullable")]
     pub media_sources: Vec<MediaSource>,
+    /// Only the video streams, for the quality label. Lists carry no `media_sources`.
+    #[serde(deserialize_with = "video_only")]
+    pub media_streams: Vec<MediaStream>,
     #[serde(deserialize_with = "nullable")]
     pub chapters: Vec<ChapterInfo>,
     /// By media source id, then by width.
@@ -410,5 +443,32 @@ mod tests {
     fn badges_describe_the_file() {
         let s: MediaSource = serde_json::from_str(r#"{"Id":"a","MediaStreams":[{"Type":"Video","Index":0,"Codec":"hevc","Width":3840,"Height":1600,"VideoRange":"HDR"},{"Type":"Audio","Index":1,"Channels":6,"IsDefault":true}]}"#).unwrap();
         assert_eq!(s.badges(), ["4K", "HDR", "HEVC", "5.1"]);
+    }
+
+    #[test]
+    fn quality_labels_follow_the_video_stream() {
+        let label = |width: u32, height: u32, range: &str, kind: &str| {
+            let json = format!(r#"{{"MediaStreams":[{{"Type":"Audio","Channels":6}},{{"Type":"Video","Width":{width},"Height":{height},"VideoRange":"{range}","VideoRangeType":"{kind}"}}]}}"#);
+            serde_json::from_str::<Item>(&json).unwrap().quality_label()
+        };
+        assert_eq!(label(3840, 1600, "SDR", "SDR"), Some("4K"));
+        assert_eq!(label(3840, 2160, "HDR", "HDR10"), Some("4K \u{00b7} HDR"));
+        assert_eq!(label(3840, 2160, "HDR", "DOVIWithHDR10"), Some("4K \u{00b7} DV"));
+        assert_eq!(label(1920, 1080, "HDR", "HLG"), Some("HDR"));
+        assert_eq!(label(1920, 1080, "SDR", "DOVIWithSDR"), Some("DV"));
+        assert_eq!(label(1920, 1080, "HDR", "DOVIInvalid"), Some("HDR"));
+        assert_eq!(label(1920, 1080, "SDR", "SDR"), None);
+    }
+
+    #[test]
+    fn lists_keep_only_video_streams_and_series_have_no_label() {
+        let film: Item = serde_json::from_str(r#"{"MediaStreams":[{"Type":"Audio"},{"Type":"Video","Width":3840},{"Type":"Subtitle"}]}"#).unwrap();
+        assert_eq!(film.media_streams.len(), 1);
+        for text in [r#"{"Type":"Series"}"#, r#"{"Type":"Series","MediaStreams":null,"MediaSources":null}"#] {
+            assert_eq!(serde_json::from_str::<Item>(text).unwrap().quality_label(), None);
+        }
+        // A detail answer or a download made earlier has the sources only.
+        let old: Item = serde_json::from_str(r#"{"MediaSources":[{"MediaStreams":[{"Type":"Video","Width":3840,"VideoRange":"HDR"}]}]}"#).unwrap();
+        assert_eq!(old.quality_label(), Some("4K \u{00b7} HDR"));
     }
 }

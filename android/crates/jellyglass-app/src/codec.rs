@@ -49,6 +49,7 @@ pub(crate) fn item(i: &Item) -> Value {
             "IsFavorite": u.is_favorite, "UnplayedItemCount": u.unplayed_item_count,
         },
         "MediaSources": i.media_sources.iter().map(source).collect::<Vec<_>>(),
+        "MediaStreams": i.media_streams.iter().map(stream).collect::<Vec<_>>(),
         "Chapters": i.chapters.iter().map(|c| json!({ "StartPositionTicks": c.start_position_ticks, "Name": c.name })).collect::<Vec<_>>(),
     })
 }
@@ -172,7 +173,7 @@ mod tests {
         "DefaultAudioStreamIndex":1,"DefaultSubtitleStreamIndex":2,"MediaStreams":[{"Type":"Video","Index":1,"Codec":"hevc","Language":"en",
         "Title":"T","DisplayTitle":"D","IsDefault":true,"IsForced":true,"IsExternal":true,"IsTextSubtitleStream":true,"Width":1,"Height":2,
         "Channels":6,"VideoRange":"HDR","VideoRangeType":"HDR10","Profile":"Main 10","Level":153,"BitRate":9,"BitDepth":10,"AverageFrameRate":24,
-        "RealFrameRate":25,"ChannelLayout":"5.1","SampleRate":48000}],"Bitrate":7}],"Chapters":[{"StartPositionTicks":3,"Name":"C"}]}"#;
+        "RealFrameRate":25,"ChannelLayout":"5.1","SampleRate":48000}],"Bitrate":7}],"MediaStreams":[{"Type":"Video","Width":3840,"VideoRangeType":"DOVI"}],"Chapters":[{"StartPositionTicks":3,"Name":"C"}]}"#;
 
     #[test]
     fn items_survive_a_round_trip() {

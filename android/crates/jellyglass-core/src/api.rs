@@ -9,7 +9,13 @@ use crate::{
     Error, Result,
 };
 use serde::{de::DeserializeOwned, Serialize};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 pub const CLIENT_NAME: &str = "Jellyglass Android";
 
@@ -28,6 +34,8 @@ pub struct Client {
     agent: ureq::Agent,
     device: Arc<DeviceInfo>,
     session: Option<Arc<Session>>,
+    /// Shared by all clones: whether poster lists ask for stream data.
+    quality: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -45,12 +53,15 @@ const LIST_FIELDS: &str = "PrimaryImageAspectRatio";
 /// For the large cards on the home page, which also show what a title is about.
 const HOME_FIELDS: &str = "PrimaryImageAspectRatio,Overview,Genres";
 const DETAIL_FIELDS: &str = "Overview,Genres,People,Taglines,MediaSources,MediaStreams,ChildCount,Chapters,Trickplay";
+/// Added for the quality labels. Much lighter than `MediaSources`, but still every stream of every
+/// film, so it is only asked for where posters are shown, and only while labels are on.
+const QUALITY_FIELD: &str = ",MediaStreams";
 const LIST_IMAGES: &str = "Primary,Backdrop,Thumb,Logo";
 
 impl Client {
     pub fn new(device: DeviceInfo) -> Self {
         let agent = http::agent(&format!("JellyglassAndroid/{}", device.version), Some(Duration::from_secs(30)));
-        Self { agent, device: Arc::new(device), session: None }
+        Self { agent, device: Arc::new(device), session: None, quality: Arc::new(AtomicBool::new(true)) }
     }
 
     pub fn with_session(&self, session: Session) -> Self {
@@ -59,6 +70,10 @@ impl Client {
 
     pub fn signed_out(&self) -> Self {
         Self { session: None, ..self.clone() }
+    }
+
+    pub fn set_quality_labels(&self, on: bool) {
+        self.quality.store(on, Ordering::Relaxed);
     }
 
     pub fn session(&self) -> Option<&Session> {
@@ -184,10 +199,19 @@ impl Client {
         ]
     }
 
+    /// For lists that are shown as posters or cards.
+    fn poster_query(&self, limit: usize) -> Vec<(&'static str, String)> {
+        self.fields_for_posters(self.list_query(limit), LIST_FIELDS)
+    }
+
     fn home_query(&self, limit: usize) -> Vec<(&'static str, String)> {
-        let mut q = self.list_query(limit);
+        self.fields_for_posters(self.list_query(limit), HOME_FIELDS)
+    }
+
+    fn fields_for_posters(&self, mut q: Vec<(&'static str, String)>, fields: &str) -> Vec<(&'static str, String)> {
+        let quality = if self.quality.load(Ordering::Relaxed) { QUALITY_FIELD } else { "" };
         q.retain(|(k, _)| *k != "fields");
-        q.push(("fields", HOME_FIELDS.into()));
+        q.push(("fields", format!("{fields}{quality}")));
         q
     }
 
@@ -220,7 +244,7 @@ impl Client {
     }
 
     pub fn items(&self, query: &ItemsQuery) -> Result<Page<Item>> {
-        let mut q = self.list_query(query.limit);
+        let mut q = self.poster_query(query.limit);
         q.extend([
             ("parentId", query.parent_id.clone().unwrap_or_default()),
             ("includeItemTypes", query.types.into()),
@@ -235,7 +259,7 @@ impl Client {
 
     /// Children of a collection are links, so they must be listed non-recursively.
     pub fn collection_items(&self, id: &str) -> Result<Vec<Item>> {
-        let mut q = self.list_query(200);
+        let mut q = self.poster_query(200);
         q.extend([("parentId", id.to_string()), ("sortBy", "PremiereDate,SortName".into())]);
         Ok(self.get::<Page<Item>>("/Items", &q)?.items)
     }
@@ -260,7 +284,7 @@ impl Client {
     }
 
     pub fn similar(&self, id: &str, limit: usize) -> Result<Vec<Item>> {
-        Ok(self.get::<Page<Item>>(&format!("/Items/{}/Similar", encode(id)), &self.list_query(limit))?.items)
+        Ok(self.get::<Page<Item>>(&format!("/Items/{}/Similar", encode(id)), &self.poster_query(limit))?.items)
     }
 
     pub fn set_played(&self, id: &str, played: bool) -> Result<()> {
@@ -292,5 +316,28 @@ impl Client {
     pub(crate) fn playback_info(&self, id: &str, body: &serde_json::Value) -> Result<PlaybackInfo> {
         let path = format!("/Items/{}/PlaybackInfo", encode(id));
         Self::decode(self.post(self.base()?, &path, &[("userId", self.user())], body)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields(q: Vec<(&'static str, String)>) -> Vec<String> {
+        q.into_iter().filter(|(k, _)| *k == "fields").map(|(_, v)| v).collect()
+    }
+
+    #[test]
+    fn poster_lists_ask_for_streams_only_while_labels_are_on() {
+        let client = Client::new(DeviceInfo { name: "n".into(), id: "i".into(), version: "1".into() });
+        assert_eq!(fields(client.poster_query(1)), ["PrimaryImageAspectRatio,MediaStreams"]);
+        assert_eq!(fields(client.home_query(1)), ["PrimaryImageAspectRatio,Overview,Genres,MediaStreams"]);
+        // Seasons and episodes are no posters.
+        assert_eq!(fields(client.list_query(1)), ["PrimaryImageAspectRatio"]);
+        // A clone made earlier follows too.
+        let clone = client.clone();
+        client.set_quality_labels(false);
+        assert_eq!(fields(clone.poster_query(1)), ["PrimaryImageAspectRatio"]);
+        assert_eq!(fields(clone.home_query(1)), ["PrimaryImageAspectRatio,Overview,Genres"]);
     }
 }

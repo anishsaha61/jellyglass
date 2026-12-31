@@ -96,6 +96,9 @@ pub struct Cx {
     pub insets: Insets,
     pub acts: Vec<Act>,
     pub wallpaper: Option<Art>,
+    /// From the settings.
+    pub quality_labels: bool,
+    pub oled_black: bool,
     pub version: String,
     pub ppp: f32,
     pub time: f64,
@@ -247,6 +250,8 @@ impl Ui {
                 insets: Default::default(),
                 acts: Vec::new(),
                 wallpaper: None,
+                quality_labels: true,
+                oled_black: false,
                 version: config.version,
                 ppp: 1.0,
                 time: 0.0,
@@ -339,6 +344,9 @@ impl Ui {
         }
         let lifted = self.lifted.take();
         gpu::set_reduced(s.settings.reduce_glass);
+        gpu::set_black(s.settings.oled_black);
+        cx.quality_labels = s.settings.quality_labels;
+        cx.oled_black = s.settings.oled_black;
         // Scrolling is exact for any time step. A shorter limit would make it slow motion on a slow phone.
         let touch = ctx.input(|i| scroll::Touch { down: i.pointer.primary_down(), pressed: press(&i.events), pos: i.pointer.latest_pos(), velocity: lifted.unwrap_or_else(|| i.pointer.velocity()), dt: i.stable_dt.min(0.25) });
         let blocked = touch.pressed.or(touch.pos).and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order != egui::Order::Background);
@@ -455,6 +463,11 @@ impl Ui {
 
     fn draw_wallpaper(&mut self, ui: &egui::Ui) {
         let (p, rect) = (ui.painter(), ui.max_rect());
+        if self.cx.oled_black {
+            // Unlit pixels: no tint and no glow.
+            p.rect_filled(rect, 0.0, egui::Color32::BLACK);
+            return;
+        }
         p.rect_filled(rect, 0.0, egui::Color32::from_rgb(13, 14, 19));
         let (w, images) = (&mut self.wallpaper, &mut self.cx.images);
         if w.waiting && w.shown.as_ref().is_some_and(|i| images.ambient(i).is_some()) {

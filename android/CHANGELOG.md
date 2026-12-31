@@ -10,6 +10,9 @@ The web app (PWA) is not covered here.
 - Seerr: Settings takes its address and API key. Home then has rows of what is trending, popular and upcoming, with
   what is already there or requested marked on the poster. A tap shows details and requests it; for series, the
   seasons can be chosen.
+- Quality labels on posters and on the cards of Continue watching and Next up: 4K, HDR and DV (Dolby Vision), where
+  the server knows the video stream. Series have none. On by default; Settings: "Quality labels on posters".
+- Settings: "OLED black" for a true black background without the wallpaper's glow.
 
 ## [0.2.0] - 2026-12-31
 

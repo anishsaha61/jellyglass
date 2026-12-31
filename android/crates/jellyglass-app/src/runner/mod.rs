@@ -473,7 +473,11 @@ impl Runner {
             Effect::DownloadService(false) => self.platform.stop_download_service(),
 
             Effect::SaveNav(nav) => self.save_setting(NAV, &nav),
-            Effect::SaveSettings(settings) => self.save_setting(SETTINGS, &settings),
+            Effect::SaveSettings(settings) => {
+                // Before any page is asked for again.
+                self.signed_out.set_quality_labels(settings.quality_labels);
+                self.save_setting(SETTINGS, &settings);
+            }
 
             Effect::SaveArr {
                 generation,
@@ -649,8 +653,10 @@ impl Runner {
             .as_ref()
             .and_then(|a| store.outbox(&a.server_id, &a.user_id).ok())
             .unwrap_or_default();
+        let settings = setting::<Settings>(store, SETTINGS);
+        self.signed_out.set_quality_labels(settings.quality_labels);
         LocalData {
-            settings: setting::<Settings>(store, SETTINGS),
+            settings,
             nav: setting::<Nav>(store, NAV),
             outbox: outbox.into_iter().map(|r| r.progress).collect(),
             playbacks: store.playbacks().unwrap_or_default(),
