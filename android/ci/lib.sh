@@ -42,7 +42,8 @@ press() {
 # Something further down the page, which is not on screen until scrolled to.
 reach() {
   for _ in $(seq 8); do
-    [ -n "$(place "$1")" ] && break
+    # Twice: the page may still be gliding, e.g. back to its top.
+    [ -n "$(place "$1")" ] && sleep 1.5 && [ -n "$(place "$1")" ] && break
     adb shell input swipe $((W / 2)) $((H * 65 / 100)) $((W / 2)) $((H * 40 / 100)) 600; sleep 2
   done
   press "$1"
