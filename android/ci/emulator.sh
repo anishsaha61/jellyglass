@@ -245,7 +245,14 @@ RADARR=0123456789abcdef0123456789abcdef SONARR=fedcba9876543210fedcba9876543210
 press "Settings"; await_ui "no self-update" # this build has a throw-away key
 
 echo "== a harder flick goes farther"
-flick() { adb shell input swipe $((W / 2)) $((H * $1 / 100)) $((W / 2)) $((H * $2 / 100)) "$3"; sleep 4; adb logcat -d -s Jellyglass:I | tr -d '\r-' | sed -n 's/.*FLICK //p' | tail -1; }
+flicks() { adb logcat -d -s Jellyglass:I | tr -d '\r-' | sed -n 's/.*FLICK //p'; }
+# Prints speed and distance once the page rests, which takes the slow emulator a while.
+flick() {
+  local before; before=$(flicks | wc -l)
+  adb shell input swipe $((W / 2)) $((H * $1 / 100)) $((W / 2)) $((H * $2 / 100)) "$3"
+  for _ in $(seq 25); do sleep 1; [ "$(flicks | wc -l)" -gt "$before" ] && { flicks | tail -1; return; }; done
+  echo "0 0"
+}
 read -r SOFT SOFT_WENT < <(flick 60 40 400); flick 30 80 100 >/dev/null
 read -r HARD HARD_WENT < <(flick 60 40 60); flick 30 80 100 >/dev/null; flick 30 80 100 >/dev/null
 echo "soft: $SOFT dp/s, went $SOFT_WENT dp; hard: $HARD dp/s, went $HARD_WENT dp"

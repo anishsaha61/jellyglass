@@ -325,7 +325,8 @@ impl Ui {
         cx.images.begin_frame(ctx);
         let lifted = self.lifted.take();
         gpu::set_reduced(s.settings.reduce_glass);
-        let touch = ctx.input(|i| scroll::Touch { down: i.pointer.primary_down(), pressed: press(&i.events), pos: i.pointer.latest_pos(), velocity: lifted.unwrap_or_else(|| i.pointer.velocity()), dt: cx.dt });
+        // Scrolling is exact for any time step. A shorter limit would make it slow motion on a slow phone.
+        let touch = ctx.input(|i| scroll::Touch { down: i.pointer.primary_down(), pressed: press(&i.events), pos: i.pointer.latest_pos(), velocity: lifted.unwrap_or_else(|| i.pointer.velocity()), dt: i.stable_dt.min(0.25) });
         let blocked = touch.pressed.or(touch.pos).and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order != egui::Order::Background);
         let flick = cx.scroll.last_flick();
         if cx.scroll.update(&touch, blocked) {
