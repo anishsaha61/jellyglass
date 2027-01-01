@@ -544,6 +544,16 @@ pub struct SeerrInfo {
     pub encrypted: bool,
 }
 
+/// What the page of a title asks for besides the title itself. Each is shown if and when it comes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SeerrExtras {
+    pub ratings: Load<seerr::Ratings>,
+    pub recommended: Load<Vec<seerr::Title>>,
+    pub similar: Load<Vec<seerr::Title>>,
+    /// Films of a collection only.
+    pub collection: Load<seerr::Collection>,
+}
+
 /// Discovery and requests. Its failures stay in here: nothing of it says anything about Jellyfin.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seerr {
@@ -554,6 +564,8 @@ pub struct Seerr {
     pub rows: [Load<Vec<seerr::Title>>; 3],
     /// Of the titles that were opened.
     pub details: HashMap<(seerr::Kind, i64), Load<seerr::Details>>,
+    /// Beside [`Self::details`].
+    pub extras: HashMap<(seerr::Kind, i64), SeerrExtras>,
     /// Requests on their way.
     pub busy: HashSet<(seerr::Kind, i64)>,
     pub(crate) setup: u64,
@@ -564,11 +576,18 @@ impl Seerr {
         &self.rows[row as usize]
     }
 
-    /// A title as some row has it, to show while its details load.
+    /// A title as some row, of the home page or of a title's page, has it, to show while its
+    /// details load.
     pub fn title(&self, kind: seerr::Kind, id: i64) -> Option<&seerr::Title> {
-        self.rows
-            .iter()
-            .filter_map(|r| r.value.as_ref())
+        let home = self.rows.iter().filter_map(|r| r.value.as_ref());
+        let pages = self.extras.values().flat_map(|x| {
+            [
+                x.recommended.value.as_ref(),
+                x.similar.value.as_ref(),
+                x.collection.value.as_ref().map(|c| &c.parts),
+            ]
+        });
+        home.chain(pages.flatten())
             .flatten()
             .find(|t| (t.kind, t.id) == (kind, id))
     }

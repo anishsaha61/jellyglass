@@ -88,4 +88,8 @@ impl Host for Android {
     fn clipboard(&self) -> Option<String> {
         self.bridge.clipboard()
     }
+
+    fn open_url(&self, url: &str) {
+        self.bridge.open_url(url);
+    }
 }

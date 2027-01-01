@@ -9,6 +9,7 @@ use jellyglass_app::{
         images::{bucket_width, cache_key, fetch, Artwork, DiskCache},
         models::ImageRef,
     },
+    seerr::Picture as SeerrPicture,
     App,
 };
 use std::{
@@ -29,8 +30,8 @@ pub enum Art {
     Jellyfin(ImageRef),
     /// The poster of something in Radarr or Sonarr: on their server, or on a public one.
     Arr { service: Service, url: Option<String>, remote: Option<String> },
-    /// A poster of TMDB, by the path Seerr gives.
-    Seerr(String),
+    /// A picture of TMDB, by the path Seerr gives.
+    Seerr(String, SeerrPicture),
 }
 
 impl From<ImageRef> for Art {
@@ -248,10 +249,10 @@ fn load((art, usage): &Key, cache: &DiskCache, app: &App, artwork: &Artwork) -> 
             });
             (bytes?, Some(key))
         }
-        Art::Seerr(path) => {
-            let key = format!("seerr|{path}");
+        Art::Seerr(path, which) => {
+            let key = format!("seerr|{which:?}|{path}");
             let bytes = cache.get(&key).or_else(|| {
-                let bytes = app.seerr()?.poster(path).map_err(|e| log::debug!("poster: {e}")).ok()?;
+                let bytes = app.seerr()?.picture(path, *which).map_err(|e| log::debug!("picture: {e}")).ok()?;
                 cache.put(&key, &bytes);
                 Some(bytes)
             });

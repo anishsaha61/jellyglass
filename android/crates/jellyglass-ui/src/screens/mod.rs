@@ -32,11 +32,13 @@ pub(crate) fn is_sheet(o: &Overlay) -> bool {
     matches!(o, Overlay::AddMedia { .. } | Overlay::Releases { .. } | Overlay::Torrent { .. } | Overlay::AddTorrent | Overlay::TorrentLimits | Overlay::AppUpdate | Overlay::Seerr { .. })
 }
 
-pub(crate) fn sheet(s: &State) -> Option<&Overlay> {
-    s.nav.overlays.iter().rev().find(|o| is_sheet(o))
+/// The one on screen, and how many are below it.
+pub(crate) fn sheet(s: &State) -> Option<(usize, &Overlay)> {
+    s.nav.overlays.iter().enumerate().rev().find(|(_, o)| is_sheet(o))
 }
 
-pub(crate) fn sheet_id(o: &Overlay) -> Id {
+/// `depth`: a title of Seerr can be open twice, one page leading to the next, each scrolled apart.
+pub(crate) fn sheet_id(depth: usize, o: &Overlay) -> Id {
     match o {
         Overlay::AddMedia { service, index } => Id::unique(("add", *service, *index)),
         Overlay::Releases { target, .. } => Id::unique(("releases", *target)),
@@ -44,23 +46,24 @@ pub(crate) fn sheet_id(o: &Overlay) -> Id {
         Overlay::AddTorrent => Id::unique("add-torrent"),
         Overlay::TorrentLimits => Id::unique("torrent-limits"),
         Overlay::AppUpdate => Id::unique("app-update-page"),
-        Overlay::Seerr { kind, id } => Id::unique(("seerr", *kind, *id)),
+        Overlay::Seerr { kind, id } => Id::unique(("seerr", depth, *kind, *id)),
         _ => Id::unique("dialog"),
     }
 }
 
 /// Returns nothing; tells the scroller how long the page turned out to be.
 pub(crate) fn draw(ui: &mut Ui, cx: &mut Cx, s: &State, forms: &mut Forms, id: Id) {
+    let page = id;
     let screen = ui.max_rect();
     let top = screen.top() - cx.scroll.offset(id);
-    let sheet = sheet(s).map(|o| match o {
+    let sheet = sheet(s).map(|(_, o)| match o {
         Overlay::AddMedia { service, index } => forms.add.draw(ui, cx, s, *service, *index, top),
         Overlay::Releases { target, title } => forms.releases.draw(ui, cx, s, *target, title, top),
         Overlay::Torrent { hash } => forms.torrents.draw_one(ui, cx, s, hash, top),
         Overlay::AddTorrent => forms.torrents.draw_add(ui, cx, s, top),
         Overlay::TorrentLimits => forms.torrents.draw_limits(ui, cx, s, top),
         Overlay::AppUpdate => app_update::draw(ui, cx, s, top),
-        Overlay::Seerr { kind, id } => forms.discover.draw(ui, cx, s, *kind, *id, top),
+        Overlay::Seerr { kind, id } => forms.discover.draw(ui, cx, s, *kind, *id, top, page),
         _ => top,
     });
     let end = match (s.nav.top(), s.nav.tab) {
@@ -83,14 +86,16 @@ pub(crate) fn draw_chrome(ctx: &Context, cx: &mut Cx, s: &State, forms: &mut For
     if s.nav.top().is_some() || sheet.is_some() {
         chrome::back_button(ctx, cx);
     }
-    if let Some(o) = sheet {
+    if let Some((_, o)) = sheet {
+        if let Overlay::Seerr { kind, id: title } = o {
+            return forms.discover.draw_chrome(ctx, cx, s, *kind, *title, id);
+        }
         let name = match o {
             Overlay::AddMedia { .. } => "Add",
             Overlay::Torrent { .. } => "Torrent",
             Overlay::AddTorrent => "Add torrent",
             Overlay::TorrentLimits => "Speed limits",
             Overlay::AppUpdate => "What's new",
-            Overlay::Seerr { kind, .. } => discover::kind_name(*kind),
             _ => "Releases",
         };
         return chrome::title_capsule(ctx, cx, name, 1.0);

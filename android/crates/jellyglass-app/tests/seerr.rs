@@ -110,3 +110,41 @@ fn removing_seerr_drops_its_rows_and_late_answers() {
     }
     assert!(Row::ALL.iter().all(|r| s.seerr.row(*r).value.is_none()));
 }
+
+#[test]
+fn the_extras_of_a_title_come_one_by_one_and_a_failed_one_stays_empty() {
+    let (mut s, _) = start(Some(info()));
+    let (kind, id) = (Kind::Movie, 1);
+    let fx = update(&mut s, Msg::Show(Overlay::Seerr { kind, id }));
+    let parts: Vec<_> = fx
+        .iter()
+        .filter_map(|e| match e {
+            Effect::SeerrExtra { generation, part, .. } => Some((*generation, *part)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(parts.iter().map(|p| p.1).collect::<Vec<_>>(), [SeerrPart::Recommended, SeerrPart::Similar, SeerrPart::Ratings]);
+    for (generation, part) in parts {
+        let result = match part {
+            SeerrPart::Recommended => Ok(SeerrExtra::Titles(vec![Title { id: 8, ..title() }])),
+            _ => Err(AppError::new(ErrorKind::ServerRefused, "No.", "")),
+        };
+        update(&mut s, Msg::SeerrExtra { generation, kind, id, part, result, at: 1 });
+    }
+    let x = &s.seerr.extras[&(kind, id)];
+    assert!(x.recommended.value.is_some() && x.similar.value.is_none() && x.ratings.value.is_none());
+    assert!(s.seerr.title(kind, 8).is_some(), "to show while its own page loads");
+    assert!(s.notices.is_empty());
+
+    // On to another title: a request there also refreshes the page below, and Back returns to it.
+    update(&mut s, Msg::Show(Overlay::Seerr { kind, id: 8 }));
+    let fx = update(&mut s, Msg::RequestSeerr { kind, id: 8, seasons: Seasons::All });
+    let Some(Effect::SeerrRequest { setup, .. }) = fx.first() else { panic!("{fx:?}") };
+    let done = Msg::SeerrRequested { setup: *setup, kind, id: 8, result: Ok(Requested::Approved) };
+    let fx = update(&mut s, done);
+    assert!(fx.iter().any(|e| matches!(e, Effect::SeerrExtra { id: 1, part: SeerrPart::Recommended, .. })));
+    update(&mut s, Msg::Back);
+    assert_eq!(s.nav.overlays, [Overlay::Seerr { kind, id }]);
+    update(&mut s, Msg::Back);
+    assert!(s.nav.overlays.is_empty());
+}

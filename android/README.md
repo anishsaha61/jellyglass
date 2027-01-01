@@ -124,10 +124,13 @@ The key acts as Seerr's first administrator: requests carry that name and are ap
 Signing in as another Seerr user is not supported.
 
 - Home gets the rows Trending, Popular and Upcoming below Jellyfin's. A poster says if a title is requested or there
-  already; a tap shows details and "Request". For series, choose the seasons (if Seerr allows single ones).
+  already; a tap opens its page, with "Request" at the top. For series, choose the seasons (if Seerr allows single
+  ones); "Request" for them floats at the bottom.
+- The page shows what Seerr knows; a part that it has nothing for, or fails to answer, is left out. The certification
+  is that of the region set in Seerr, else of the US. "Trailer" opens YouTube in the phone's own app for it.
 - "CSRF protection is on": Seerr then refuses every request made with a key. Switch off Settings > Network > "Enable
   CSRF Protection" and restart it.
-- Posters come from Seerr if it caches images, else from image.tmdb.org, as on its web page.
+- Posters and other pictures come from Seerr if it caches images, else from image.tmdb.org, as on its web page.
 - The key is kept like the other secrets. With `http://` it travels unencrypted. A private CA works like elsewhere.
 - Not there: searching Seerr, 4K requests, choosing profile or folder, approving or cancelling requests.
 

@@ -7,7 +7,7 @@
 mod client;
 mod types;
 
-pub use client::{normalize_url, Client, Config, TIMEOUT, TMDB_IMAGES};
+pub use client::{normalize_url, Client, Config, Picture, TIMEOUT, TMDB_IMAGES};
 pub use types::*;
 
 /// Re-exported for [`Client::with_agent`].

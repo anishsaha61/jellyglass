@@ -103,11 +103,72 @@ impl Season {
     }
 }
 
+/// A member of the cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub name: String,
+    pub role: Option<String>,
+    /// TMDB's picture path.
+    pub photo: Option<String>,
+}
+
+/// What a title's own page adds to its name and overview. Anything Seerr leaves out is empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    /// TMDB's path of the wide artwork.
+    pub backdrop: Option<String>,
+    pub tagline: Option<String>,
+    /// `YYYY-MM-DD`: the release of a film, the first episode of a series.
+    pub released: Option<String>,
+    /// Series only, as are the next two.
+    pub last_aired: Option<String>,
+    pub next_episode: Option<String>,
+    pub creators: Vec<String>,
+    /// "Released", "Returning Series", ...
+    pub status: Option<String>,
+    pub language: Option<String>,
+    /// Content rating, e.g. "PG-13", of the region set in Seerr, else of the US.
+    pub certification: Option<String>,
+    /// TMDB's score in tenths: 78 is 7.8.
+    pub score: Option<i64>,
+    pub votes: i64,
+    pub studios: Vec<String>,
+    pub networks: Vec<String>,
+    pub directors: Vec<String>,
+    pub writers: Vec<String>,
+    pub cast: Vec<Person>,
+    /// A YouTube page.
+    pub trailer: Option<String>,
+    /// The film series it belongs to: its number and name.
+    pub collection: Option<(i64, String)>,
+    /// US dollars.
+    pub budget: Option<i64>,
+    pub revenue: Option<i64>,
+    pub keywords: Vec<String>,
+}
+
+/// Scores of others, which Seerr looks up separately.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ratings {
+    /// Rotten Tomatoes, percent.
+    pub critics: Option<i64>,
+    pub audience: Option<i64>,
+    /// IMDb, in tenths. Films only.
+    pub imdb: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Collection {
+    pub name: String,
+    pub parts: Vec<Title>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Details {
     pub title: Title,
+    pub about: About,
     pub genres: Vec<String>,
-    /// Films only.
+    /// Of the film, or of an episode.
     pub minutes: Option<i64>,
     /// Series only: those that have episodes, without specials unless Seerr offers them.
     pub seasons: Vec<Season>,
@@ -249,6 +310,172 @@ fn waiting(request: &Value) -> Availability {
     }
 }
 
+const MOST_CAST: usize = 20;
+const MOST_NAMES: usize = 4;
+const MOST_KEYWORDS: usize = 12;
+
+/// Without repeats, in the order given.
+fn names<'a>(all: impl Iterator<Item = &'a Value>, most: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in all.filter_map(|v| text(v, "name")) {
+        if out.len() < most && !out.iter().any(|n| n == name) {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
+fn date(v: &Value) -> Option<String> {
+    v.as_str()
+        .and_then(|d| d.get(..10))
+        .filter(|d| d.split('-').count() == 3)
+        .map(str::to_owned)
+}
+
+/// A score out of ten, in tenths. Zero means that nobody voted.
+fn tenths(v: &Value) -> Option<i64> {
+    v.as_f64()
+        .filter(|s| *s > 0.0 && *s <= 10.0)
+        .map(|s| (s * 10.0).round() as i64)
+}
+
+fn percent(v: &Value) -> Option<i64> {
+    v.as_f64()
+        .filter(|p| (0.0..=100.0).contains(p))
+        .map(|p| p.round() as i64)
+}
+
+/// The certification in the first of `regions` that has one.
+fn certification(v: &Value, kind: Kind, regions: &[&str]) -> Option<String> {
+    let all = match kind {
+        Kind::Movie => list(&v["releases"]["results"]),
+        Kind::Tv => list(&v["contentRatings"]["results"]),
+    };
+    regions.iter().find_map(|region| {
+        let of = all
+            .iter()
+            .find(|r| r["iso_3166_1"].as_str() == Some(region))?;
+        match kind {
+            Kind::Movie => list(&of["release_dates"])
+                .iter()
+                .find_map(|d| text(d, "certification")),
+            Kind::Tv => text(of, "rating"),
+        }
+        .map(str::to_owned)
+    })
+}
+
+/// Only YouTube, and the address is put together here, so that the server can't open anything else.
+fn trailer(v: &Value) -> Option<String> {
+    let videos = list(&v["relatedVideos"]);
+    ["Trailer", "Teaser"].iter().find_map(|kind| {
+        videos
+            .iter()
+            .filter(|x| x["type"].as_str() == Some(kind) && x["site"].as_str() == Some("YouTube"))
+            .filter_map(|x| {
+                let key = text(x, "key")?;
+                let plain = key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
+                plain.then(|| (x["size"].as_i64().unwrap_or(0), key))
+            })
+            // The sharpest; of those the first.
+            .rev()
+            .max_by_key(|x| x.0)
+            .map(|(_, key)| format!("https://www.youtube.com/watch?v={key}"))
+    })
+}
+
+fn about(v: &Value, kind: Kind, settings: &Value) -> About {
+    let regions: Vec<&str> = ["discoverRegion", "streamingRegion"]
+        .iter()
+        .filter_map(|k| text(settings, k))
+        .chain(["US"])
+        .collect();
+    let crew = list(&v["credits"]["crew"]);
+    let with_job = |jobs: &'static [&str]| {
+        let of_job = crew
+            .iter()
+            .filter(move |c| c["job"].as_str().is_some_and(|j| jobs.contains(&j)));
+        names(of_job, MOST_NAMES)
+    };
+    let code = text(v, "originalLanguage");
+    let language = code.map(|code| {
+        list(&v["spokenLanguages"])
+            .iter()
+            .find(|l| l["iso_639_1"].as_str() == Some(code))
+            .and_then(|l| {
+                ["englishName", "english_name", "name"]
+                    .iter()
+                    .find_map(|k| text(l, k))
+            })
+            .map_or_else(|| code.to_uppercase(), str::to_owned)
+    });
+    let money = |key: &str| v[key].as_i64().filter(|n| *n > 0);
+    let films = kind == Kind::Movie;
+    About {
+        backdrop: poster_path(&v["backdropPath"]),
+        tagline: text(v, "tagline").map(str::to_owned),
+        released: date(&v[if films {
+            "releaseDate"
+        } else {
+            "firstAirDate"
+        }]),
+        last_aired: date(&v["lastAirDate"]),
+        next_episode: date(&v["nextEpisodeToAir"]["airDate"]),
+        creators: names(list(&v["createdBy"]).iter(), MOST_NAMES),
+        status: text(v, "status").map(str::to_owned),
+        language,
+        certification: certification(v, kind, &regions),
+        score: tenths(&v["voteAverage"]),
+        votes: v["voteCount"].as_i64().unwrap_or(0),
+        studios: names(list(&v["productionCompanies"]).iter(), MOST_NAMES),
+        networks: names(list(&v["networks"]).iter(), MOST_NAMES),
+        directors: with_job(&["Director"]),
+        writers: with_job(&["Screenplay", "Writer", "Story"]),
+        cast: list(&v["credits"]["cast"])
+            .iter()
+            .filter_map(|p| {
+                Some(Person {
+                    name: text(p, "name")?.to_owned(),
+                    role: text(p, "character").map(str::to_owned),
+                    photo: poster_path(&p["profilePath"]),
+                })
+            })
+            .take(MOST_CAST)
+            .collect(),
+        trailer: trailer(v),
+        collection: v["collection"]["id"]
+            .as_i64()
+            .zip(text(&v["collection"], "name"))
+            .map(|(id, name)| (id, name.to_owned())),
+        budget: money("budget"),
+        revenue: money("revenue"),
+        keywords: names(list(&v["keywords"]).iter(), MOST_KEYWORDS),
+    }
+}
+
+/// `/ratingscombined` of a film, or `/ratings`, which has Rotten Tomatoes alone. `None`: nothing.
+pub(crate) fn ratings(v: &Value) -> Option<Ratings> {
+    let rt = if v["rt"].is_object() { &v["rt"] } else { v };
+    let found = Ratings {
+        critics: percent(&rt["criticsScore"]),
+        audience: percent(&rt["audienceScore"]),
+        imdb: tenths(&v["imdb"]["criticsScore"]),
+    };
+    (found != Ratings::default()).then_some(found)
+}
+
+pub(crate) fn collection(v: &Value) -> Option<Collection> {
+    Some(Collection {
+        name: text(v, "name")?.to_owned(),
+        parts: list(&v["parts"])
+            .iter()
+            .filter_map(|p| title(p, Some(Kind::Movie)))
+            .collect(),
+    })
+}
+
 /// The same rules as Seerr's own request dialog.
 pub(crate) fn details(v: &Value, kind: Kind, settings: &Value) -> Option<Details> {
     let mut title = title(v, Some(kind))?;
@@ -289,15 +516,18 @@ pub(crate) fn details(v: &Value, kind: Kind, settings: &Value) -> Option<Details
             title.availability = waiting(r);
         }
     }
+    let minutes = match kind {
+        Kind::Movie => v["runtime"].as_i64(),
+        Kind::Tv => v["episodeRunTime"][0].as_i64(),
+    };
     Some(Details {
         title,
+        about: about(v, kind, settings),
         genres: list(&v["genres"])
             .iter()
             .filter_map(|g| text(g, "name").map(str::to_owned))
             .collect(),
-        minutes: v["runtime"]
-            .as_i64()
-            .filter(|m| *m > 0 && kind == Kind::Movie),
+        minutes: minutes.filter(|m| *m > 0),
         seasons,
         pick_seasons: settings["partialRequestsEnabled"].as_bool() != Some(false),
     })

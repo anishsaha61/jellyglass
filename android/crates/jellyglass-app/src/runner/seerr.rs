@@ -120,6 +120,34 @@ impl Runner {
                     at: now(),
                 }
             }),
+            Effect::SeerrExtra {
+                generation,
+                kind,
+                id,
+                part,
+            } => self.with_seerr(move |c| {
+                let result = c.and_then(|c| {
+                    Ok(match part {
+                        SeerrPart::Ratings => SeerrExtra::Ratings(c.ratings(kind, id)?),
+                        SeerrPart::Recommended => {
+                            SeerrExtra::Titles(c.recommendations(kind, id)?)
+                        }
+                        SeerrPart::Similar => SeerrExtra::Titles(c.similar(kind, id)?),
+                        SeerrPart::Collection(n) => SeerrExtra::Collection(c.collection(n)?),
+                    })
+                });
+                if let Err(e) = &result {
+                    log::debug!("Seerr {part:?}: {}", e.message);
+                }
+                Msg::SeerrExtra {
+                    generation,
+                    kind,
+                    id,
+                    part,
+                    result,
+                    at: now(),
+                }
+            }),
             Effect::SeerrRequest {
                 setup,
                 kind,

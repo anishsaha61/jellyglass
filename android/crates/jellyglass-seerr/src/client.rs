@@ -10,7 +10,25 @@ use crate::types::*;
 const USER_AGENT: &str = concat!("Jellyglass/", env!("CARGO_PKG_VERSION"));
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
-const POSTER_SIZE: &str = "w342";
+
+/// Which of TMDB's pictures, and so how large.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Picture {
+    Poster,
+    Backdrop,
+    /// Of a person.
+    Face,
+}
+
+impl Picture {
+    fn size(self) -> &'static str {
+        match self {
+            Picture::Poster => "w342",
+            Picture::Backdrop => "w1280",
+            Picture::Face => "w185",
+        }
+    }
+}
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Where posters come from if Seerr does not cache them itself.
@@ -289,12 +307,43 @@ impl Client {
 
     pub fn details(&self, kind: Kind, id: i64) -> Result<Details, Error> {
         let v = self.get(&format!("/{}/{id}", kind.name()))?;
-        let settings = match kind {
-            Kind::Movie => Value::Null,
-            Kind::Tv => self.get("/settings/public")?,
+        // A series' seasons depend on them; for a film only the certification's region does.
+        let settings = match (kind, self.get("/settings/public")) {
+            (Kind::Movie, s) => s.unwrap_or_default(),
+            (Kind::Tv, s) => s?,
         };
         crate::types::details(&v, kind, &settings)
             .ok_or_else(|| self.error(ErrorKind::NotSeerr, "It sent no title."))
+    }
+
+    /// Rotten Tomatoes, and for films IMDb. Seerr answers 404 when it finds none.
+    pub fn ratings(&self, kind: Kind, id: i64) -> Result<Ratings, Error> {
+        let base = format!("/{}/{id}", kind.name());
+        let found = match kind {
+            // Older servers have no combined one.
+            Kind::Movie => self
+                .get(&format!("{base}/ratingscombined"))
+                .or_else(|_| self.get(&format!("{base}/ratings")))?,
+            Kind::Tv => self.get(&format!("{base}/ratings"))?,
+        };
+        crate::types::ratings(&found).ok_or_else(|| self.error(ErrorKind::Refused, "No ratings."))
+    }
+
+    pub fn recommendations(&self, kind: Kind, id: i64) -> Result<Vec<Title>, Error> {
+        let path = format!("/{}/{id}/recommendations?page=1", kind.name());
+        self.page(&path, Some(kind))
+    }
+
+    pub fn similar(&self, kind: Kind, id: i64) -> Result<Vec<Title>, Error> {
+        let path = format!("/{}/{id}/similar?page=1", kind.name());
+        self.page(&path, Some(kind))
+    }
+
+    /// The films of a collection, oldest first.
+    pub fn collection(&self, id: i64) -> Result<Collection, Error> {
+        let v = self.get(&format!("/collection/{id}"))?;
+        crate::types::collection(&v)
+            .ok_or_else(|| self.error(ErrorKind::NotSeerr, "It sent no collection."))
     }
 
     pub fn request(&self, kind: Kind, id: i64, seasons: &Seasons) -> Result<Requested, Error> {
@@ -317,26 +366,28 @@ impl Client {
         })
     }
 
-    /// Where a poster is looked for, best first. `path` is a [`Title::poster`].
-    fn poster_urls(&self, path: &str) -> [String; 2] {
+    /// Where a picture is looked for, best first.
+    fn picture_urls(&self, path: &str, which: Picture) -> [String; 2] {
+        let size = which.size();
         [
-            format!("{}/imageproxy/tmdb/t/p/{POSTER_SIZE}{path}", self.config.url),
-            format!("{}/t/p/{POSTER_SIZE}{path}", self.images),
+            format!("{}/imageproxy/tmdb/t/p/{size}{path}", self.config.url),
+            format!("{}/t/p/{size}{path}", self.images),
         ]
     }
 
     /// From Seerr if it caches pictures (else it answers 404), else from TMDB, as its web page
-    /// does. Neither is sent the key.
-    pub fn poster(&self, path: &str) -> Result<Vec<u8>, Error> {
+    /// does. Neither is sent the key. `path` is a [`Title::poster`], [`About::backdrop`] or
+    /// [`Person::photo`].
+    pub fn picture(&self, path: &str, which: Picture) -> Result<Vec<u8>, Error> {
         if crate::types::poster_path(&path.into()).is_none() {
-            return Err(self.error(ErrorKind::Config, "Not a poster path."));
+            return Err(self.error(ErrorKind::Config, "Not a picture path."));
         }
-        let mut last = self.error(ErrorKind::Refused, "No poster.");
-        for url in self.poster_urls(path) {
+        let mut last = self.error(ErrorKind::Refused, "No picture.");
+        for url in self.picture_urls(path, which) {
             match self.send(Method::GET, &url, false, None, MAX_IMAGE_BYTES) {
                 Ok((200, bytes)) => return Ok(bytes),
                 Ok((status, _)) => {
-                    last = self.error(ErrorKind::Refused, format!("Poster: HTTP {status}."))
+                    last = self.error(ErrorKind::Refused, format!("Picture: HTTP {status}."))
                 }
                 Err(e) => last = e,
             }

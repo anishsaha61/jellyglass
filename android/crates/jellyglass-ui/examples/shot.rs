@@ -93,6 +93,9 @@ impl Host for Fake {
     fn clipboard(&self) -> Option<String> {
         None
     }
+    fn open_url(&self, url: &str) {
+        self.note(format!("open {url}"));
+    }
 }
 
 struct Phone {
