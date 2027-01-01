@@ -36,6 +36,8 @@ pub trait Host: Send + Sync {
     /// Back was pressed on the sign-in screen, where there is nothing left to close.
     fn leave(&self);
     fn clipboard(&self) -> Option<String>;
+    /// Show a web page in whatever app the phone has for it.
+    fn open_url(&self, url: &str);
 }
 
 pub struct Config {
@@ -72,6 +74,8 @@ pub enum Act {
     /// Glide to the start of the current screen.
     Top,
     Menu(Option<Menu>),
+    /// Leave for a web page.
+    OpenUrl(String),
 }
 
 /// Small menus that the app's state need not know about.
@@ -369,7 +373,8 @@ impl Ui {
 
         // Forget screens that were closed.
         let mut open: Vec<Id> = Tab::ALL.iter().map(|t| screens::id(*t as usize, 0, None)).collect();
-        open.extend(screens::sheet(s).map(screens::sheet_id));
+        let sheets = s.nav.overlays.iter().enumerate().filter(|(_, o)| screens::is_sheet(o));
+        open.extend(sheets.map(|(depth, o)| screens::sheet_id(depth, o)));
         open.extend(s.nav.open_screens().map(|(tab, depth, r)| screens::id(tab, depth, Some(r))));
         let scroll = &mut cx.scroll;
         cx.views.retain(|id, _| {
@@ -403,7 +408,7 @@ impl Ui {
             let (tab, stack) = (s.nav.tab, s.nav.stack());
             let sheet = screens::sheet(s);
             let id = match sheet {
-                Some(o) => screens::sheet_id(o),
+                Some((depth, o)) => screens::sheet_id(depth, o),
                 None => screens::id(tab as usize, stack.len(), stack.last()),
             };
             cx.page = id;
@@ -512,6 +517,7 @@ impl Ui {
             Act::Paste(field) => self.cx.pasted = self.host.clipboard().map(|t| (field, t.trim().to_owned())),
             Act::Top => self.cx.scroll.glide_to_top(self.cx.page),
             Act::Menu(m) => self.menu = m,
+            Act::OpenUrl(url) => self.host.open_url(&url),
         }
     }
 

@@ -30,7 +30,7 @@ press() {
   local x y again
   for _ in $(seq 25); do
     read -r x y < <(place "$1") || { sleep 1; continue; }
-    if [ "$y" -gt $((H - $(dp 118))) ] && [ "$y" -lt $((H * 9)) ] && ! [[ " Home Search Requests Downloads Settings " == *" $1 "* ]]; then
+    if [ "$y" -gt $((H - $(dp 118))) ] && [ "$y" -lt $((H * 9)) ] && ! [[ " Home Search Requests Downloads Settings " == *" $1 "* ]] && [[ "$1" != "Request "*season* ]]; then
       adb shell input swipe $((W / 2)) $((H * 65 / 100)) $((W / 2)) $((H * 45 / 100)) 600; sleep 2; continue
     fi
     sleep 0.7; again=$(place "$1")

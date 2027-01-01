@@ -236,6 +236,24 @@ pub enum InstallResult {
     Failed(AppError),
 }
 
+/// One of the things a title's page of Seerr asks for besides the title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeerrPart {
+    Ratings,
+    Recommended,
+    Similar,
+    /// By its number.
+    Collection(i64),
+}
+
+/// Its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeerrExtra {
+    Ratings(seerr::Ratings),
+    Titles(Vec<seerr::Title>),
+    Collection(seerr::Collection),
+}
+
 /// Fields named `at` are Unix milliseconds: `update` has no clock.
 #[derive(Debug)]
 pub enum Msg {
@@ -478,6 +496,14 @@ pub enum Msg {
         result: Result<Vec<seerr::Title>, AppError>,
         at: i64,
     },
+    SeerrExtra {
+        generation: u64,
+        kind: seerr::Kind,
+        id: i64,
+        part: SeerrPart,
+        result: Result<SeerrExtra, AppError>,
+        at: i64,
+    },
     SeerrLoaded {
         generation: u64,
         kind: seerr::Kind,
@@ -658,6 +684,12 @@ pub enum Effect {
     SeerrRow {
         generation: u64,
         row: seerr::Row,
+    },
+    SeerrExtra {
+        generation: u64,
+        kind: seerr::Kind,
+        id: i64,
+        part: SeerrPart,
     },
     SeerrTitle {
         generation: u64,

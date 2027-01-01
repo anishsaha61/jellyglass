@@ -382,12 +382,21 @@ adb shell am force-stop "$PKG"; fresh_log; open_app; press "Settings"
 fill "Seerr address, e.g. 192.168.0.111:5055" "https://10.0.2.2:8449"; fill "Seerr API key" "$SEERR"; await_ui "change Seerr"
 there() { [ -n "$(place "$1")" ]; }
 press "Home"; press "Home"; reach "Trending Amber Road" 24
-until_ok "the page of a film" there "Request"; sleep 2; shot 71-seerr-film
+until_ok "the page of a film" there "Request"; await_ui "IMDb 7.9"; await_ui "rated PG-13"; sleep 3; shot 71-seerr-film
 until_ok "posters through Seerr, without the key" seerr_asked '.path=="/imageproxy/tmdb/t/p/w342/poster1.jpg" and (.key|not)'
+until_ok "the wide artwork too" seerr_asked '.path=="/imageproxy/tmdb/t/p/w1280/backdrop1.jpg" and (.key|not)'
+press "Trailer"
+linked() { adb logcat -d -s Jellyglass:I | grep 'link to www.youtube.com' >/dev/null; }
+until_ok "the trailer is handed to another app" linked
+sleep 5; adb shell am force-stop com.android.chrome; open_app; sleep 3; await_ui "Trailer"
 press "Request"
 until_ok "film requested" seerr_asked '.method=="POST" and .path=="/api/v1/request" and .auth and .body.mediaType=="movie" and .body.mediaId==1'
-await_ui "Requested"; back; sleep 3; shot 70-seerr-rows
-press "Trending Salt Marsh"; press "Season 2 (8 episodes)"; press "Season 3 (8 episodes)"; sleep 1; shot 72-seerr-series; press "Request 2 seasons"
+await_ui "Requested"
+reach "Recommended Quiet Comet" 20
+until_ok "from one title on to the next" seerr_asked '.path=="/api/v1/movie/5"'
+sleep 3; shot 75-seerr-recommended; back; sleep 2; await_ui "Recommendations"; shot 76-seerr-back
+back; sleep 3; shot 70-seerr-rows
+press "Trending Salt Marsh"; await_ui "Rotten Tomatoes 96%"; press "Choose seasons"; press "Season 2 (8 episodes)"; press "Season 3 (8 episodes)"; sleep 1; shot 72-seerr-series; press "Request 2 seasons"
 until_ok "seasons requested" seerr_asked '.method=="POST" and .body.mediaType=="tv" and .body.mediaId==2 and .body.seasons==[2,3]'
 sleep 3; shot 73-seerr-requested; back
 

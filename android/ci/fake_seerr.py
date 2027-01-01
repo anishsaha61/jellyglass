@@ -14,6 +14,34 @@ NAMES = {("movie", 1): "Amber Road", ("tv", 2): "Salt Marsh", ("movie", 3): "Pap
          ("movie", 5): "Quiet Comet", ("tv", 6): "Winter Ferry"}
 REQUESTS = {}  # (kind, id) -> seasons
 
+OVERVIEW = ("A lighthouse keeper's daughter follows an old trade road inland to find out who has been sending her "
+            "father's letters back, unopened, for twenty years.")
+CAST = [{"id": n, "name": who, "character": role, **({"profilePath": f"/face{n}.jpg"} if n < 4 else {})}
+        for n, (who, role) in enumerate((("Ada Example", "Mira"), ("Ben Sample", "The keeper"), ("Cleo Mock", "Juno"),
+                                          ("Dev Placeholder", "Ferryman"), ("Eli Stub", "Postmaster")), 1)]
+
+
+def details(kind, i):
+    """Everything for one film and one series; the others have little, as unknown titles do."""
+    if (kind, i) == ("movie", 1):
+        return {"overview": OVERVIEW, "tagline": "Every road goes back somewhere.", "backdropPath": "/backdrop1.jpg",
+                "releaseDate": "2026-03-01", "status": "Released", "runtime": 101, "voteAverage": 7.8, "voteCount": 412,
+                "originalLanguage": "en", "spokenLanguages": [{"iso_639_1": "en", "english_name": "English", "name": "English"}],
+                "budget": 24000000, "revenue": 131000000, "keywords": [{"name": "road trip"}, {"name": "letters"}],
+                "productionCompanies": [{"name": "Fake Pictures"}],
+                "releases": {"results": [{"iso_3166_1": "US", "release_dates": [{"certification": "PG-13", "type": 3}]}]},
+                "relatedVideos": [{"site": "YouTube", "type": "Trailer", "key": "fakeTrailer1", "size": 1080, "name": "Trailer"}],
+                "collection": {"id": 10, "name": "The Amber Collection"},
+                "credits": {"cast": CAST, "crew": [{"job": "Director", "name": "Noor Fixture"}, {"job": "Screenplay", "name": "Sam Dummy"}]}}
+    if (kind, i) == ("tv", 2):
+        return {"overview": OVERVIEW, "tagline": "The tide keeps the books.", "backdropPath": "/backdrop2.jpg",
+                "firstAirDate": "2023-09-14", "lastAirDate": "2026-02-19", "status": "Returning Series", "episodeRunTime": [48],
+                "voteAverage": 8.3, "originalLanguage": "en", "spokenLanguages": [{"iso_639_1": "en", "englishName": "English"}],
+                "contentRatings": {"results": [{"iso_3166_1": "US", "rating": "TV-14"}]},
+                "createdBy": [{"name": "Noor Fixture"}], "networks": [{"name": "Mock TV"}],
+                "credits": {"cast": CAST, "crew": []}}
+    return {}
+
 
 def media(kind, i):
     if (kind, i) == ("movie", 3):
@@ -64,7 +92,8 @@ class H(BaseHTTPRequestHandler):
         if down:
             return self.reply({"message": "Seerr is down on purpose."}, 500)
         if url.path.startswith("/imageproxy/"):
-            return self.reply(open(os.path.join(DIR, "poster.jpg"), "rb").read(), kind="image/jpeg")
+            picture = "backdrop.jpg" if "/w1280/" in url.path else "poster.jpg"
+            return self.reply(open(os.path.join(DIR, picture), "rb").read(), kind="image/jpeg")
         path = url.path.removeprefix("/api/v1")
         if path == "/status":
             return self.reply({"version": "3.0.0"})
@@ -86,10 +115,24 @@ class H(BaseHTTPRequestHandler):
             case ["discover", "tv", "upcoming"]:
                 return self.reply(page(title("tv", 6)))
             case ["movie" | "tv" as kind, i] if (kind, int(i)) in NAMES:
-                t = title(kind, int(i)) | {"genres": [{"id": 18, "name": "Drama"}]}
+                t = title(kind, int(i)) | {"genres": [{"id": 18, "name": "Drama"}]} | details(kind, int(i))
                 if kind == "movie":
-                    return self.reply(t | {"runtime": 101})
+                    return self.reply(t)
                 return self.reply(t | {"seasons": [{"seasonNumber": n, "episodeCount": 8} for n in (0, 1, 2, 3)]})
+            case ["movie", "1", "ratingscombined"]:
+                return self.reply({"rt": {"criticsScore": 91, "audienceScore": 84}, "imdb": {"criticsScore": 7.9}})
+            case ["tv", "2", "ratings"]:
+                return self.reply({"criticsScore": 96})
+            case ["movie", _, "recommendations"]:
+                return self.reply(page(title("movie", 3), title("movie", 5)))
+            case ["tv", _, "recommendations"]:
+                return self.reply(page(title("tv", 4), title("tv", 6)))
+            case ["movie", _, "similar"]:
+                return self.reply(page(title("movie", 5)))
+            case ["tv", _, "similar"]:  # broken on purpose: the page does without
+                return self.reply({"message": "Unable to retrieve similar series."}, 500)
+            case ["collection", "10"]:
+                return self.reply({"id": 10, "name": "The Amber Collection", "parts": [title("movie", 1), title("movie", 3)]})
             case ["request"] if self.command == "POST":
                 wanted = (body.get("mediaType"), body.get("mediaId"))
                 if wanted not in NAMES:

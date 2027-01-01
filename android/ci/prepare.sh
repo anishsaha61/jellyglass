@@ -22,3 +22,4 @@ mkdir -p hls
 ffmpeg -v error -y -i video.mkv -map 0:v -map 0:a:0 -c copy -t 60 -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_type fmp4 hls/main.m3u8
 printf '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS="avc1.42c01e,mp4a.40.2",RESOLUTION=640x360,FRAME-RATE=24\nmain.m3u8?ApiKey=ci-token\n' > hls/master.m3u8
 convert -size 400x600 gradient:'#ff5a3c-#24106e' -fill '#ffd36b' -draw 'circle 280,180 280,90' poster.jpg
+convert -size 1280x720 gradient:'#0f6b7a-#1b1035' -fill '#ffd36b' -draw 'circle 960,230 960,90' -fill '#123a4a' -draw 'polygon 0,720 360,330 720,720' -draw 'polygon 420,720 800,420 1280,720' backdrop.jpg

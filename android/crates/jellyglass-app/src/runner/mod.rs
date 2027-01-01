@@ -599,6 +599,7 @@ impl Runner {
             | Effect::ForgetSeerr
             | Effect::SeerrRow { .. }
             | Effect::SeerrTitle { .. }
+            | Effect::SeerrExtra { .. }
             | Effect::SeerrRequest { .. }) => self.run_seerr(effect),
 
             effect @ (Effect::CheckAppUpdate { .. }

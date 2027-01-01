@@ -27,7 +27,7 @@ android/
     jellyglass-core/       Jellyfin API, models, PlaybackInfo, device profile, image fetch + disk cache, TLS config, redaction
     jellyglass-downloads/  download engine and its own on-disk records
     jellyglass-arr/        Sonarr/Radarr client and pure view logic
-    jellyglass-seerr/      Seerr client: discovery rows, availability, requests
+    jellyglass-seerr/      Seerr client: discovery rows, a title's page, availability, requests
     jellyglass-qbit/       qBittorrent Web API client (its version differences: `lib.rs`), list, filters, sorting
     jellyglass-updates/    releases of this app on GitHub: which is newer, download, what may be installed
     jellyglass-store/      NEW  SQLite: cached pages, progress outbox, playback sessions, settings

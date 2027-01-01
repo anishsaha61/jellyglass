@@ -20,12 +20,12 @@ fn detail<'a>(s: &'a State, id: &str) -> Option<&'a Detail> {
     }
 }
 
-fn hero_height(screen: Rect) -> f32 {
+pub(crate) fn hero_height(screen: Rect) -> f32 {
     (screen.width() * 1.05).min(screen.height() * 0.56)
 }
 
 /// 0 while the artwork is open, 1 once the page has scrolled past the title.
-fn collapse(screen: Rect, cx: &Cx, offset: f32) -> f32 {
+pub(crate) fn collapse(screen: Rect, cx: &Cx, offset: f32) -> f32 {
     let title_bottom = hero_height(screen) - 50.0;
     ((offset - (title_bottom - cx.insets.top - chrome::HEADER)) / 40.0).clamp(0.0, 1.0)
 }

@@ -125,6 +125,13 @@ impl Bridge {
         self.call("askInstallPermission", |env, class| env.call_static_method(class, jni_str!("askInstallPermission"), jni_sig!(() -> void), &[])?.v());
     }
 
+    pub fn open_url(&self, url: &str) {
+        self.call("openUrl", |env, class| {
+            let url = env.new_string(url)?;
+            env.call_static_method(class, jni_str!("openUrl"), jni_sig!((JString) -> void), &[JValue::Object(&url)])?.v()
+        });
+    }
+
     pub fn leave(&self) {
         self.call("leave", |env, class| env.call_static_method(class, jni_str!("leave"), jni_sig!(() -> void), &[])?.v());
     }

@@ -1,15 +1,18 @@
 package me.anishsaha.jellyglass
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.Keep
 import java.lang.ref.WeakReference
 import java.security.GeneralSecurityException
@@ -62,6 +65,21 @@ object Bridge {
     @JvmStatic
     fun leave() {
         main.post { activity.get()?.moveTaskToBack(true) }
+    }
+
+    /** A web page, e.g. a trailer, in the app the phone has for it. */
+    @JvmStatic
+    fun openUrl(url: String) {
+        main.post {
+            val page = Uri.parse(url)
+            if (page.scheme != "https") return@post
+            Log.i("Jellyglass", "link to ${page.host}")
+            try {
+                app.startActivity(Intent(Intent.ACTION_VIEW, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: ActivityNotFoundException) {
+                Toast.makeText(app, "No app on this phone can open links", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** JSON about an APK file, or null if it is none. */

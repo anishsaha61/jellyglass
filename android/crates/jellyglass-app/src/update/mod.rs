@@ -386,6 +386,7 @@ fn step(s: &mut State, msg: Msg, fx: &mut Fx) {
         | Msg::SeerrSaved { .. }
         | Msg::SeerrRow { .. }
         | Msg::SeerrLoaded { .. }
+        | Msg::SeerrExtra { .. }
         | Msg::SeerrRequested { .. } => seerr::step(s, msg, fx),
 
         Msg::AppUpdate(_)

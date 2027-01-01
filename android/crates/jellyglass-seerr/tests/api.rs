@@ -199,10 +199,67 @@ fn testing_needs_the_key_and_posters_fall_back_to_tmdb_without_it() {
     let (tmdb, at_tmdb) = serve(|_| (200, "image/jpeg", "jpg".into()));
     let c = client(&url, &tmdb);
     assert_eq!(c.test(), Ok(Connected { version: "3.1.0".into(), user: "admin".into() }));
-    assert_eq!(c.poster("/a.jpg").unwrap(), b"jpg");
-    assert!(c.poster("/../x").is_err());
+    assert_eq!(c.picture("/a.jpg", Picture::Poster).unwrap(), b"jpg");
+    assert!(c.picture("/../x", Picture::Face).is_err());
     assert_eq!(log.lock().unwrap().last().unwrap().path, "/imageproxy/tmdb/t/p/w342/a.jpg");
     assert_eq!(log.lock().unwrap().last().unwrap().key, None);
     let at_tmdb = at_tmdb.lock().unwrap();
     assert_eq!((at_tmdb[0].path.as_str(), at_tmdb[0].key.as_deref()), ("/t/p/w342/a.jpg", None));
+}
+
+#[test]
+fn a_titles_page_takes_what_there_is_and_leaves_out_the_rest() {
+    let (url, _) = serve(|r| match r.path.as_str() {
+        "/api/v1/settings/public" => ok(json!({"discoverRegion": "IN"})),
+        "/api/v1/movie/1" => ok(json!({"id": 1, "title": "Film", "tagline": "Go.", "backdropPath": "/b.jpg",
+            "releaseDate": "2024-05-01", "status": "Released", "runtime": 101, "voteAverage": 7.84, "voteCount": 12,
+            "originalLanguage": "fr", "spokenLanguages": [{"iso_639_1": "fr", "english_name": "French", "name": "Fran\u{e7}ais"}],
+            "budget": 5000000, "revenue": 0,
+            "releases": {"results": [{"iso_3166_1": "US", "release_dates": [{"certification": "R"}]},
+                {"iso_3166_1": "IN", "release_dates": [{"certification": ""}, {"certification": "UA"}]}]},
+            "productionCompanies": [{"name": "Studio"}], "keywords": [{"name": "sea"}],
+            "collection": {"id": 10, "name": "Films"},
+            "relatedVideos": [
+                {"site": "YouTube", "type": "Clip", "key": "clip", "size": 1080},
+                {"site": "YouTube", "type": "Trailer", "key": "x&evil=1", "size": 2160},
+                {"site": "YouTube", "type": "Trailer", "key": "good_-1", "size": 1080, "url": "https://elsewhere/x"}],
+            "credits": {"cast": [{"name": "A", "character": "B", "profilePath": "/a.jpg"}, {"name": "C", "profilePath": "https://x/y"}],
+                "crew": [{"job": "Director", "name": "D"}, {"job": "Writer", "name": "W"}, {"job": "Screenplay", "name": "W"}, {"job": "Editor", "name": "E"}]}})),
+        "/api/v1/tv/2" => ok(json!({"id": 2, "name": "Show", "createdBy": [{"name": "Maker"}], "networks": [{"name": "Net"}],
+            "episodeRunTime": [45], "firstAirDate": "2023-01-01", "lastAirDate": "2024-02-02",
+            "nextEpisodeToAir": {"airDate": "2027-01-09"},
+            "contentRatings": {"results": [{"iso_3166_1": "DE", "rating": "12"}, {"iso_3166_1": "US", "rating": "TV-14"}]}})),
+        "/api/v1/movie/3" => ok(json!({"id": 3, "title": "Bare"})),
+        "/api/v1/movie/1/ratingscombined" => ok(json!({"rt": {"criticsScore": 91, "audienceScore": 80}, "imdb": {"criticsScore": 7.9}})),
+        "/api/v1/movie/3/ratings" => ok(json!({"criticsScore": 40})),
+        "/api/v1/movie/1/recommendations" => ok(json!({"results": [film(4, Some(5))]})),
+        "/api/v1/tv/2/similar" => ok(json!({"results": [show(5)]})),
+        "/api/v1/collection/10" => ok(json!({"id": 10, "name": "Films", "parts": [film(1, None), film(6, Some(2))]})),
+        _ => (404, "application/json", json!({"message": "Rotten Tomatoes ratings not found."}).to_string()),
+    });
+    let c = client(&url, "");
+    let a = c.details(Kind::Movie, 1).unwrap().about;
+    assert_eq!((a.tagline.as_deref(), a.backdrop.as_deref(), a.certification.as_deref()), (Some("Go."), Some("/b.jpg"), Some("UA")));
+    assert_eq!((a.released.as_deref(), a.status.as_deref(), a.language.as_deref()), (Some("2024-05-01"), Some("Released"), Some("French")));
+    assert_eq!((a.score, a.votes, a.budget, a.revenue), (Some(78), 12, Some(5_000_000), None));
+    assert_eq!((a.directors, a.writers, a.studios, a.keywords), (vec!["D".to_owned()], vec!["W".to_owned()], vec!["Studio".to_owned()], vec!["sea".to_owned()]));
+    assert_eq!(a.cast.iter().map(|p| (p.name.as_str(), p.photo.as_deref())).collect::<Vec<_>>(), [("A", Some("/a.jpg")), ("C", None)]);
+    assert_eq!(a.trailer.as_deref(), Some("https://www.youtube.com/watch?v=good_-1"));
+    assert_eq!(a.collection, Some((10, "Films".to_owned())));
+
+    let d = c.details(Kind::Tv, 2).unwrap();
+    assert_eq!(d.minutes, Some(45));
+    assert_eq!((d.about.certification.as_deref(), d.about.next_episode.as_deref()), (Some("TV-14"), Some("2027-01-09")));
+    assert_eq!((d.about.creators, d.about.networks), (vec!["Maker".to_owned()], vec!["Net".to_owned()]));
+
+    assert_eq!(c.details(Kind::Movie, 3).unwrap().about, About::default());
+
+    assert_eq!(c.ratings(Kind::Movie, 1), Ok(Ratings { critics: Some(91), audience: Some(80), imdb: Some(79) }));
+    assert_eq!(c.ratings(Kind::Movie, 3), Ok(Ratings { critics: Some(40), audience: None, imdb: None }), "older servers");
+    assert!(c.ratings(Kind::Tv, 2).is_err());
+    assert_eq!(c.recommendations(Kind::Movie, 1).unwrap()[0].id, 4);
+    assert_eq!(c.similar(Kind::Tv, 2).unwrap()[0].id, 5);
+    assert!(c.recommendations(Kind::Tv, 2).is_err());
+    let films = c.collection(10).unwrap();
+    assert_eq!((films.name.as_str(), films.parts.len(), films.parts[1].availability), ("Films", 2, Availability::Pending));
 }
