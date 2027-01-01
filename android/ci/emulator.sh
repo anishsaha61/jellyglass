@@ -396,7 +396,7 @@ reach "Recommended Quiet Comet" 20
 until_ok "from one title on to the next" seerr_asked '.path=="/api/v1/movie/5"'
 sleep 3; shot 75-seerr-recommended; back; sleep 2; await_ui "Recommendations"; shot 76-seerr-back
 back; sleep 3; shot 70-seerr-rows
-press "Trending Salt Marsh"; await_ui "Rotten Tomatoes 96%"; press "Choose seasons"; press "Season 2 (8 episodes)"; press "Season 3 (8 episodes)"; sleep 1; shot 72-seerr-series; press "Request 2 seasons"
+press "Trending Salt Marsh"; await_ui "Rotten Tomatoes 96%"; press "Choose seasons"; sleep 4; press "Season 2 (8 episodes)"; press "Season 3 (8 episodes)"; sleep 1; shot 72-seerr-series; press "Request 2 seasons"
 until_ok "seasons requested" seerr_asked '.method=="POST" and .body.mediaType=="tv" and .body.mediaId==2 and .body.seasons==[2,3]'
 sleep 3; shot 73-seerr-requested; back
 
